@@ -151,7 +151,7 @@ describe('폰 진단 상태 — 단계 목록(폰 화면용)', () => {
 
 describe('v0.4.0 설정 값 · v0.4.2 버전', () => {
   it('버전·이동 화면 재그리기 기준(8m · 15°)', () => {
-    expect(APP_VERSION).toBe('0.5.0')
+    expect(APP_VERSION).toBe('0.5.1')
     expect(MOVE_REDRAW_DISTANCE_M).toBe(8)
     expect(HEADING_REDRAW_DEG).toBe(15)
   })

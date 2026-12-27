@@ -209,15 +209,22 @@ function expectValidPage(plugin: ToiletGlassesPlugin): void {
 }
 
 describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
-  it('키가 없으면 이동 화면은 v0.3.0 그대로 — 길게 눌러도 호출 0회 + `폰에서 키 설정` 한 줄', async () => {
+  it('키가 없으면 이동 화면은 v0.3.0 그대로 — 탭은 키 안내(호출 0회) + `폰에서 키 설정` 한 줄', async () => {
     const s = await setup({ key: null })
     await toMove(s.plugin)
     let spec = s.plugin.buildSpec()
     expect(textOf(spec, 'dirState')).toBe('이동 중')
-    expect(textOf(spec, 'hintMove')).toBe('탭: 뒤로 · 더블탭: 종료')
+    expect(textOf(spec, 'hintMove')).toBe('탭: 키 안내')
     expect(s.plugin.snapshot().routingAvailable).toBe(false)
 
-    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    // v0.5.1 — 단독 롱프레스(9)는 기록만: 호출도 상태 변경도 없다
+    const lp = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    expect(lp).toBe('ignored')
+    expect(s.calls).toHaveLength(0)
+    expect(s.plugin.snapshot().routeStatus).toBe('idle')
+
+    // 탭 = 키 설정 안내(no_key 폴백 안내, API 호출 0회)
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     expect(res).toBe('route_failed')
     expect(s.calls).toHaveLength(0)
     spec = s.plugin.buildSpec()
@@ -225,30 +232,30 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     expect(s.plugin.snapshot().routeStatus).toBe('fallback')
     expect(s.plugin.snapshot().routeFallbackKind).toBe('no_key')
     expect(textOf(spec, 'dirState')).toBe('폰에서 키 설정\n직선 방향으로 전환')
-    expect(textOf(spec, 'hintMove')).toBe('탭: 뒤로 · 더블탭: 종료') // 키 없는 사용자: 기본 모드 그대로
+    expect(textOf(spec, 'hintMove')).toBe('탭: 키 안내') // 키 없는 사용자: 기본 모드 그대로
     expectValidPage(s.plugin)
   })
 
   it('키가 있는데 동의가 없으면 보내지 않는다 — no_key 폴백과 같은 안내', async () => {
     const s = await setup({ consent: false })
     await toMove(s.plugin)
-    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     expect(res).toBe('route_failed')
     expect(s.calls).toHaveLength(0)
     expect(s.plugin.snapshot().routeFallbackKind).toBe('no_key')
   })
 
-  it('키가 설정된 직선 이동 화면 — `직선 방향` 배지 + 길게: 길 따라 안내', async () => {
+  it('키가 설정된 직선 이동 화면 — `직선 방향` 배지 + 탭: 길 따라 안내', async () => {
     const s = await setup()
     await toMove(s.plugin)
     const spec = s.plugin.buildSpec()
     expect(s.plugin.snapshot().routingAvailable).toBe(true)
     expect(textOf(spec, 'dirState')).toBe('직선 방향\n이동 중')
-    expect(textOf(spec, 'hintMove')).toBe('탭: 뒤로 · 길게: 길 따라')
+    expect(textOf(spec, 'hintMove')).toBe('탭: 길 따라')
     expectValidPage(s.plugin)
   })
 
-  it('길게 누르기 → 첫 호출 안내(`경로 서비스로 좌표 전송 중…`) → 도보 경로 모드(50m 후 우회전 · 길 따라 · 경로 추적 · 남은 거리·출처)', async () => {
+  it('탭(직선·키 있음) → 첫 호출 안내(`경로 서비스로 좌표 전송 중…`) → 도보 경로 모드(50m 후 우회전 · 길 따라 · 경로 추적 · 남은 거리·출처)', async () => {
     let release!: (r: RouteResult) => void
     const s = await setup()
     s.manager.getDailyUsage()
@@ -265,14 +272,15 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     }
     const s2 = await setup({ routeImpl: pendingImpl })
     await toMove(s2.plugin)
-    const p = s2.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    const p = s2.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     await sleep(5)
-    // 요청 중 화면 — 첫 호출 고지 한 줄
+    // 요청 중 화면 — 첫 호출 고지 한 줄, 탭은 무시
     expect(s2.plugin.snapshot().routeStatus).toBe('requesting')
     let spec = s2.plugin.buildSpec()
     expect(textOf(spec, 'dirState')).toBe('길 따라\n경로 요청 중…')
     expect(textOf(spec, 'bodyInfo').split('\n')[0]).toBe('경로 서비스로 좌표 전송 중…')
-    expect(textOf(spec, 'hintMove')).toBe('탭: 뒤로 · 길게: 재탐색')
+    expect(textOf(spec, 'hintMove')).toBe('경로 요청 중')
+    expect(await s2.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('ignored')
     expectValidPage(s2.plugin)
 
     release(syntheticRoute({ origin: [BASE.lon, BASE.lat], destination: [F1.lon, F1.lat] }))
@@ -295,7 +303,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     const info = textOf(spec, 'bodyInfo').split('\n')
     expect(info[0]).toBe('남은 120m · 약 2분')
     expect(info[1]).toBe('ORS · OSM 도보경로')
-    expect(textOf(spec, 'hintMove')).toBe('탭: 뒤로 · 길게: 재탐색')
+    expect(textOf(spec, 'hintMove')).toBe('탭: 재탐색')
     // 다이얼: 다음 회전(우회전 90°) + 50m
     const dialModel = (s2.plugin as any).dialModel
     expect(dialModel).toMatchObject({ mode: 'arrow', arrowDeg: 90, distanceText: '50m' })
@@ -316,7 +324,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
   it('길 따라 추적 — 1초 위치 갱신은 API 호출 0회, 남은 거리·다음 회전이 바뀐다', async () => {
     const s = await setup()
     await toMove(s.plugin)
-    expect(await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })).toBe('routed')
+    expect(await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('routed')
     expect(s.calls).toHaveLength(1)
 
     // 동 20m(경로 20m 지점)로 이동
@@ -346,7 +354,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
   it('도착 판정은 경로 남은 거리 기준 — 남은 15m 에서 ◆ · 도착 · 주변 확인', async () => {
     const s = await setup()
     await toMove(s.plugin)
-    await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     // along 105m (동 50 → 북 40 → 동 15)
     const p = offset(BASE.lat, BASE.lon, 65, 40)
     s.advance(5000)
@@ -363,10 +371,10 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     expectValidPage(s.plugin)
   })
 
-  it('경로 이탈 — 30m 밖 10초 지속이면 `경로 이탈 · 재탐색`, 길게 누르면 수동 재탐색(호출 1회 추가)', async () => {
+  it('경로 이탈 — 30m 밖 10초 지속이면 `경로 이탈 · 재탐색`, 탭하면 수동 재탐색(호출 1회 추가)', async () => {
     const s = await setup()
     await toMove(s.plugin)
-    await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     expect(s.calls).toHaveLength(1)
     // 경로에서 북쪽 45m 떨어진 지점
     const off = offset(BASE.lat, BASE.lon, 10, 45)
@@ -382,9 +390,11 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     expect(textOf(s.plugin.buildSpec(), 'dirState')).toBe('길 따라\n경로 이탈 · 재탐색')
     expect(s.calls).toHaveLength(1) // 자동 재탐색 없음
 
-    // 최소 간격 30초 뒤 길게 누르기 → 수동 재탐색 1회
+    // 최소 간격 30초 뒤 탭 → 수동 재탐색 1회(단독 롱프레스는 무시)
     s.advance(31_000)
-    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    expect(await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })).toBe('ignored')
+    expect(s.calls).toHaveLength(1)
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     expect(res).toBe('routed')
     expect(s.calls).toHaveLength(2)
     expect(s.calls[1].req.origin[1]).toBeCloseTo(off[1], 5) // 현재 위치 기준
@@ -395,15 +405,15 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
   it('수동 재탐색은 여정당 3회 — 4번째는 호출 없이 폴백(`재탐색 한도 초과`)', async () => {
     const s = await setup()
     await toMove(s.plugin)
-    await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     expect(s.calls).toHaveLength(1)
     for (let i = 1; i <= 3; i++) {
-      // 35m 씩 이동(캐시 25m 밖) + 31초 뒤 수동 재탐색
+      // 35m 씩 이동(캐시 25m 밖) + 31초 뒤 수동 재탐색(탭)
       const p = offset(BASE.lat, BASE.lon, 35 * i, 0)
       s.fb.loc({ latitude: p[1], longitude: p[0], heading: 90, timestamp: s.nowMs() })
       await sleep(12)
       s.advance(31_000)
-      const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+      const res = await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
       expect(res).toBe('routed')
       expect(s.calls).toHaveLength(1 + i)
       expect(s.manager.manualReroutesUsed()).toBe(i)
@@ -412,7 +422,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     s.fb.loc({ latitude: p4[1], longitude: p4[0], heading: 90, timestamp: s.nowMs() })
     await sleep(12)
     s.advance(31_000)
-    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     expect(res).toBe('route_failed')
     expect(s.calls).toHaveLength(4) // 호출 없음
     expect(s.plugin.snapshot().moveMode).toBe('straight')
@@ -428,7 +438,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     })
     await toMove(s.plugin)
     // 이동 시작 거리 >15m 이므로 진행 막대가 있는 v0.3.0 직선 화면
-    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     expect(res).toBe('route_failed')
     expect(s.calls).toHaveLength(1) // 재시도 없음
     expect(s.plugin.snapshot().moveMode).toBe('straight')
@@ -437,7 +447,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     const info = textOf(spec, 'bodyInfo').split('\n')
     expect(info[0]).toBe('운영시간상 열림') // 직선 모드 하단 정보 그대로
     expect(info.at(-1)).toBe('약도 · 안내 아님')
-    expect(textOf(spec, 'hintMove')).toBe('탭: 뒤로 · 길게: 길 따라')
+    expect(textOf(spec, 'hintMove')).toBe('탭: 재시도')
     expect(s.plugin.snapshot().dialMode).toBe('arrow')
     expectValidPage(s.plugin)
 
@@ -462,47 +472,49 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     for (const [err, expected] of cases) {
       const s = await setup({ routeImpl: async () => { throw err } })
       await toMove(s.plugin)
-      await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+      await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
       expect(textOf(s.plugin.buildSpec(), 'dirState'), (err as RoutingError).kind).toBe(expected)
     }
   })
 
-  it('진행 중에 키를 삭제하면 즉시 차단 — 다음 길게 누르기는 호출 없이 `폰에서 키 설정`', async () => {
+  it('진행 중에 키를 삭제하면 즉시 차단 — 다음 탭은 호출 없이 `폰에서 키 설정`', async () => {
     const s = await setup()
     await toMove(s.plugin)
-    await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     expect(s.calls).toHaveLength(1)
     await s.store.deleteKey('ors')
     s.advance(31_000)
-    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    await sleep(5)
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     expect(res).toBe('route_failed')
     expect(s.calls).toHaveLength(1)
     expect(s.plugin.snapshot().routeFallbackKind).toBe('no_key')
     expect(textOf(s.plugin.buildSpec(), 'dirState')).toBe('폰에서 키 설정\n직선 방향으로 전환')
   })
 
-  it('기존 조작 유지 — 길 따라 모드에서도 탭=뒤로(상세) · 길게(상세)=목록 · 더블탭=종료', async () => {
+  it('v0.5.1 제스처 계약 — 길 따라에서 탭=재탐색, 더블탭=상세→목록, 루트 더블탭=종료 확인', async () => {
     const s = await setup()
     await toMove(s.plugin)
-    await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     expect(s.plugin.snapshot().moveMode).toBe('route')
 
-    // 더블탭 → 종료(exitMode 1)
-    expect(await s.plugin.handleEvent({ textEvent: { eventType: DOUBLE } })).toBe('exited')
-    expect(s.fb.calls.shutdown).toEqual([1])
-
-    // 탭 → 상세로 뒤로, 도보 경로 상태 초기화
-    const s2 = await setup()
-    await toMove(s2.plugin)
-    await s2.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
-    expect(await s2.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('back')
-    expect(s2.plugin.snapshot().view).toBe('detail')
-    expect(s2.plugin.snapshot().moveMode).toBe('straight')
-    expect(s2.plugin.snapshot().routeStatus).toBe('idle')
-    // 상세 길게 → 목록 (화면 전환 직후 unlock 대기)
+    // 길 따라 이동 중 더블탭 → 상세로(종료 아님)
     await sleep(5)
-    expect(await s2.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })).toBe('back')
-    expect(s2.plugin.snapshot().view).toBe('list')
+    expect(await s.plugin.handleEvent({ textEvent: { eventType: DOUBLE } })).toBe('back')
+    expect(s.plugin.snapshot().view).toBe('detail')
+    expect(s.plugin.snapshot().moveMode).toBe('straight')
+    expect(s.plugin.snapshot().routeStatus).toBe('idle')
+    expect(s.fb.calls.shutdown).toEqual([])
+
+    // 상세 더블탭 → 목록
+    await sleep(5)
+    expect(await s.plugin.handleEvent({ textEvent: { eventType: DOUBLE } })).toBe('back')
+    expect(s.plugin.snapshot().view).toBe('list')
+
+    // 목록(루트) 더블탭 → 종료 확인(exitMode 1)
+    await sleep(5)
+    expect(await s.plugin.handleEvent({ listEvent: { eventType: DOUBLE } })).toBe('exited')
+    expect(s.fb.calls.shutdown).toEqual([1])
   })
 
   it('오류·진단 문자열에 API 키가 남지 않는다 — REDACTED', async () => {
@@ -514,7 +526,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
       },
     })
     await toMove(s.plugin)
-    await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     const diag = s.plugin.getDiagnostics()
     const joined = diag.errors.join('\n')
     expect(joined).not.toContain(key)
@@ -524,29 +536,29 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
   it('영어·일본어 도보 경로 문구 — Follow route / Turn right in 50m / ルート案内 / 50m先を右折', async () => {
     const en = await setup({ lang: 'en' })
     await toMove(en.plugin)
-    await en.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    await en.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     let spec = en.plugin.buildSpec()
     expect(textOf(spec, 'dirWord')).toBe('Turn right in 50m')
     expect(textOf(spec, 'dirState')).toBe('Follow route\nTracking route')
     expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM walk route')
-    expect(textOf(spec, 'hintMove')).toBe('Tap: back · Hold: reroute')
+    expect(textOf(spec, 'hintMove')).toBe('Tap: reroute')
     expectValidPage(en.plugin)
 
     const ja = await setup({ lang: 'ja' })
     await toMove(ja.plugin)
-    await ja.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    await ja.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     spec = ja.plugin.buildSpec()
     expect(textOf(spec, 'dirWord')).toBe('50m先を右折')
     expect(textOf(spec, 'dirState')).toBe('ルート案内\nルート追跡')
     expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM 徒歩ルート')
-    expect(textOf(spec, 'hintMove')).toBe('タップ: 戻る · 長押し: 再検索')
+    expect(textOf(spec, 'hintMove')).toBe('タップ: 再検索')
     expectValidPage(ja.plugin)
   })
 
   it('TMAP 을 고르면 TMAP 보행자 어댑터로 요청하고 출처도 `TMAP 보행자`', async () => {
     const s = await setup({ provider: 'tmap', key: 'tmap-key-55667788' })
     await toMove(s.plugin)
-    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     expect(res).toBe('routed')
     expect(s.calls).toHaveLength(1)
     expect(s.calls[0].provider).toBe('tmap')
@@ -563,7 +575,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
       facilities: [paris], region: 'fr', roads: null,
     })
     await toMove(s.plugin)
-    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     expect(res).toBe('route_failed')
     expect(s.calls).toHaveLength(0) // TMAP 은 한국 전용 — 해외에서는 호출하지 않는다
     expect(s.plugin.snapshot().moveMode).toBe('straight')
@@ -591,7 +603,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     })
     await toMove(s.plugin)
     expect(textOf(s.plugin.buildSpec(), 'bodyInfo')).toContain('도로 약도 없음 · 직선 안내')
-    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     expect(res).toBe('routed')
     expect(s.calls).toHaveLength(1)
     expect(s.calls[0].provider).toBe('ors')
@@ -601,7 +613,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM 도보경로')
   })
 
-  it('첫 요청이 실패해 폴백된 뒤에도 다시 길게 눌러 재시도할 수 있다(쿨다운 뒤)', async () => {
+  it('첫 요청이 실패해 폴백된 뒤에도 다시 탭해 재시도할 수 있다(쿨다운 뒤)', async () => {
     let fail = true
     const s = await setup({
       routeImpl: async (req) => {
@@ -610,14 +622,16 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
       },
     })
     await toMove(s.plugin)
-    expect(await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })).toBe('route_failed')
+    expect(await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('route_failed')
     expect(s.plugin.snapshot().routeStatus).toBe('fallback')
     fail = false
     // 30초 안에는 쿨다운으로 호출 없음 — 직선 폴백 화면 유지
-    expect(await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })).toBe('ignored')
+    await sleep(5)
+    expect(await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('ignored')
     expect(s.calls).toHaveLength(1)
     s.advance(31_000)
-    expect(await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })).toBe('routed')
+    await sleep(5)
+    expect(await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('routed')
     expect(s.calls).toHaveLength(2)
     expect(s.plugin.snapshot().moveMode).toBe('route')
     expect(s.plugin.snapshot().routeFallbackKind).toBeNull()

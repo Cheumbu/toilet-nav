@@ -43,7 +43,7 @@ jobs:
       - run: npm ci
       - name: Type-check (tsc --noEmit)
         run: npm run typecheck
-      - name: Tests (vitest, 34 files / 396 tests incl. site/ global integration + geoindex + BYOK routing + dark-theme contrast)
+      - name: Tests (vitest, 35 files / 424 tests incl. site/ global integration + geoindex + BYOK routing + gesture contract v1 + dark-theme contrast)
         run: npm test
       - name: Production build (vite build)
         run: npm run build

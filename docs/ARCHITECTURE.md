@@ -124,7 +124,13 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
    markers joined by a 2 px dotted line; an off-screen facility is pinned to the screen edge. If anything fails (no road data,
    network error), the screen falls back to a point sketch on the same canvas.
 9. **Phone map (web companion build only)** — MapLibre GL JS with OpenFreeMap styles. Not part of the G2 package in v0.2.0.
-10. **Exit** — a double-tap on any screen (list, detail, move, loading, message) calls `shutDownPageContainer(1)`.
+10. **Hand gestures (gesture contract v1, v0.5.1)** — tap = the screen's single primary forward action (open detail · start
+    moving · direct: key notice / follow route · route: reroute · message: retry / expand); double-tap = one step back
+    (detail → list, move → detail, cancelling a pending route request); **only root screens (list · loading · message) call
+    `shutDownPageContainer(1)`** (system exit confirmation, guarded by `exitPending`). Tap-then-hold opens the OS context menu
+    (`menuObject`, declared per screen in `gesture-menu.ts`; attached to every create/rebuild payload). Standalone long-press
+    9·10 is recorded only; `FOREGROUND_EXIT (5)` is never treated as exit/reset. Every screen has one bottom hint line
+    (y=252, h=27, tc 1).
 11. **Worldwide (v0.5.0)** — search runs at any coordinate through the global spatial index. Outside Korea only the ODbL layer is
     loaded; the road sketch is a dot sketch (`No road sketch · straight guide`), ORS walking routes work worldwide and TMAP
     (Korea only) shows `TMAP Korea only` without an API call. Hong Kong/Macau facilities are in the `cn` region packs.

@@ -7,7 +7,7 @@
  *  - dirState(tc3): 2줄 — `길 따라` 배지 + `경로 추적` / `경로 이탈 · 재탐색` / `재탐색 중…`
  *  - dirBasis(tc2): `진행 방향` / `북쪽 기준`
  *  - bodyInfo(tc2): `남은 320m · 약 5분` + 축약 출처(`ORS · OSM 도보경로` / `TMAP 보행자`)
- *  - hintMove(tc1): `탭: 뒤로 · 길게: 재탐색`
+ *  - hintMove(tc1, y=252): `탭: 재탐색` (요청 중 `경로 요청 중` · 도착 `도착 · 더블탭: 상세` — v0.5.1 제스처 계약)
  */
 import { ROUTE_FALLBACK_SWITCH_MS } from '../config.ts'
 import { formatDistance } from '../core/geo.ts'

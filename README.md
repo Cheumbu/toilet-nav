@@ -3,8 +3,8 @@
 [한국어 README](README.ko.md) · Source: `https://github.com/Cheumbu/toilet-nav` · Site: `https://cheumbu.github.io/toilet-nav/`
 
 > **Unofficial community project.** Not affiliated with or endorsed by Even Realities, OpenStreetMap, Seoul Metropolitan Government,
-> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.5.0, data `2026.12.27.3`) — public repository and Pages, plus private
-> (not public) Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 for testing on the author's own glasses.**
+> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.5.1, data `2026.12.27.3`) — public repository and Pages, plus private
+> (not public) Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 / v0.5.1 for testing on the author's own glasses.**
 
 **Toilet Nav** is a free, open-source companion app for Even Realities G2 smart glasses.
 The phone does the computing (through the Even Hub bridge); the glasses show a short list, distance and direction, and a tiny road sketch.
@@ -12,7 +12,7 @@ No account, no ads, and **in the default mode (no API key) your exact location i
 The optional **walking-directions mode is BYOK** (bring your own key): if you save your own ORS/HeiGIT or TMAP key, start and end coordinates go
 **directly from your phone to that provider only when you start a route** — no developer server, no bundled key, no shared free routing server.
 
-## What it does (v0.5.0 G2 build · worldwide 212 regions · global spatial index · B UI/UX + BYOK walking directions)
+## What it does (v0.5.1 G2 build · worldwide 212 regions · global spatial index · gesture contract v1 + BYOK walking directions)
 
 1. **Nearest public toilets first** — sorted from the phone's location in any of the 212 covered regions. Opening status is *hours-based*:
    derived from each facility's published schedule in its own timezone — *Hours-based open* / *Hours-based closed* /
@@ -25,7 +25,7 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
    ◎ self / ◆ facility markers joined by a 2 px dotted line, a progress bar (`To go ██▁▁`), and the
    “Sketch · not directions” notice. *Almost there · look around* inside 20–30 m, *Arrived · look around* within 20 m
    (GPS accuracy aware; never claims you are at the entrance).
-   **Double-tap exits from every screen** (`shutDownPageContainer(1)`); single tap opens detail, starts moving, or goes back.
+   **Gesture contract v1 (v0.5.1):** tap = the screen's single forward action (open detail · start moving · direct: key help / follow route · route: reroute · message: retry), double-tap = one step back (detail → list, move → detail; only root screens — list, loading, message — call `shutDownPageContainer(1)` exit confirmation), tap-then-hold = OS context menu (`menuObject`: to details, reroute, switch direct, refresh …), standalone long-press is recorded only, and every screen has one bottom hint line (y=252, tc1).
 3. **Honest labels** — wheelchair `limited` is shown as “limited use”, not “accessible”; fee unknown is “Fee unknown”;
    `access=customers` is shown as customer-only, `private`/`no` are excluded from search; when no toilet is within
    1.5 km the app says “No toilets nearby” (no automatic long-distance suggestion — expand only on user action).
@@ -42,8 +42,8 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
    MapLibre GL JS + OpenFreeMap phone map for a later phase; it is not shipped in the v0.2.1 `.ehpk`.
 7. **Optional walking directions — BYOK (v0.4.0)** — the default guide (no key) is the same v0.3.0 straight-direction screen and makes
    **0 route API calls**. If you open the phone routing settings and save **your own** key for **ORS / HeiGIT** (worldwide · no card ·
-   2,000/day · `api.heigit.org`) or **TMAP** (Korea only · no card · 1,000/day · `apis.openapi.sk.com`), then **long-press on the glasses
-   move screen** to request a real walking route (explicit action only). The glasses switch to **`길 따라` / `Follow route`** mode:
+   2,000/day · `api.heigit.org`) or **TMAP** (Korea only · no card · 1,000/day · `apis.openapi.sk.com`), then **tap on the glasses
+   move screen** (or `Follow route` in the tap-then-hold menu) to request a real walking route (explicit action only). The glasses switch to **`길 따라` / `Follow route`** mode:
    next-turn arrow dial + distance to the turn, `50m 후 우회전` instruction, heading-up route sketch (ahead route 14 · 3 px, passed
    route 6 · 2 px on the same 288×144 buffer), remaining walking distance + ETA + source (`ORS · OSM 도보경로` / `TMAP 보행자`).
    Arrival is judged by **remaining route distance** (20 m / 30 m, never claims the entrance). Failure falls back immediately to the

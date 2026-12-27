@@ -1,6 +1,6 @@
 # Even Hub submission checklist — Toilet Nav (공공 화장실 내비)
 
-Status: **v0.5.0 G2 build (worldwide 212 regions — global spatial index, koreaOnly gate removed; B UI/UX + opt-in BYOK walking directions) — private Even Hub builds 0.2.0, 0.2.1, 0.3.0, 0.4.0, 0.4.1, 0.4.2 and 0.5.0 uploaded to project
+Status: **v0.5.1 G2 build (worldwide 212 regions — global spatial index; gesture contract v1 — tap = primary action, double-tap = back / root exit, tap-then-hold = OS context menu; opt-in BYOK walking directions) — private Even Hub builds 0.2.0, 0.2.1, 0.3.0, 0.4.0, 0.4.1, 0.4.2, 0.5.0 and 0.5.1 uploaded to project
 `com.cheumbu.toiletnav` (Private only; no Beta promotion, no Public submission).** `[x]` = verified on the local build / config;
 `[ ]` = must be done or verified on a real device or by a person before submitting.
 
@@ -12,7 +12,7 @@ Status: **v0.5.0 G2 build (worldwide 212 regions — global spatial index, korea
 - [x] **Package id format** — `com.cheumbu.toiletnav` (real owner id, configured; matches `^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$`).
 - [x] **`edition` 202601, `entrypoint` index.html, `min_sdk_version` 0.0.16, `min_app_version` 2.2.10** — lowered to the CLI's
       floor for SDK 0.0.16 (was 2.5.0, which blocked app 2.2.10–2.4.x).
-- [x] **Version 0.5.0** (`app.json` · `package.json` · `src/config.ts` `APP_VERSION`).
+- [x] **Version 0.5.1** (`app.json` · `package.json` · `src/config.ts` `APP_VERSION`).
 - [x] **`supported_languages`** lists the three complete languages only: `en, ko, ja` (English, Korean, Japanese).
 - [x] **Every permission is declared with a clear description (1–300 characters)** — network (247) + location (262); wording states
       conditionally that coordinates go to the chosen routing provider only when the user enables BYOK with their own key and starts a route.
@@ -82,7 +82,7 @@ Status: **v0.5.0 G2 build (worldwide 212 regions — global spatial index, korea
 
 ## E. Packaging and Beta slot
 
-- [x] Local package builds: `bash scripts/build_ehpk.sh` → `build/toilet-nav-v0.5.0.ehpk`
+- [x] Local package builds: `bash scripts/build_ehpk.sh` → `build/toilet-nav-v0.5.1.ehpk`
       (`evenhub pack app.json dist --sdk-ver 0.0.16`; no network call, manifest `min_app_version 2.2.10`).
 - [x] **Even Hub project created** — `https://hub.evenrealities.com/hub/com.cheumbu.toiletnav` (2026-12-27). Private builds
       `0.2.0` (glasses verified on device; phone WebView intentionally blank), `0.2.1` (phone diagnostic status page +
@@ -92,8 +92,16 @@ Status: **v0.5.0 G2 build (worldwide 212 regions — global spatial index, korea
       `Accept: application/geo+json, application/json; charset=utf-8` after the real-device 406), and `0.4.2`
       (phone routing settings: green saved-key summary badge, per-radio `저장됨` tag, banner above the key input, dynamic placeholder,
       delete disabled without a key), and `0.5.0` (worldwide 212 regions: global spatial index `geoindex.<sha12>.json.gz`, `koreaOnly`
-      gate removed, overseas dot sketch + ORS worldwide + TMAP Korea-only notice).
+      gate removed, overseas dot sketch + ORS worldwide + TMAP Korea-only notice), and `0.5.1` (gesture contract v1: tap = one primary
+      forward action, double-tap = back with root-only exit confirmation (`shutDownPageContainer(1)` + `exitPending`), tap-then-hold = OS
+      context menu (`menuObject` on every create/rebuild payload), standalone long-press recorded only, unified bottom hint line y=252 tc1).
       Nothing promoted to Beta or submitted publicly.
+- [ ] **Real-device check of v0.5.1 (gesture contract v1)** — tap starts the primary action on every screen (list open, detail move,
+      move direct key-saved `Follow route`, move direct no-key key notice, route reroute, message retry/expand); double-tap goes back one
+      step (detail → list, move → detail; a pending route request is cancelled) and only list/loading/message show the system exit dialog;
+      tap-then-hold shows the per-screen OS menu and the menu survives every rebuild; standalone long-press does nothing (9·10 logged in the
+      phone diagnostics only); the exit dialog's "No" clears `exitPending` and image updates resume; hint lines are legible outdoors (tc 1)
+      and do not truncate in ko/en/ja; check both P0 items — whether double-tap / tap-then-hold also deliver a leading CLICK.
 - [ ] **Real-device check of v0.5.0 (worldwide)** — at an overseas location the list shows local toilets; the move screen shows the
       dot sketch + `No road sketch · straight guide`; with an ORS key the route works; with TMAP selected overseas the screen shows
       `TMAP Korea only` without an API call.
@@ -101,15 +109,15 @@ Status: **v0.5.0 G2 build (worldwide 212 regions — global spatial index, korea
       `✓ ORS 키 저장됨 (ey...****)` and the matching service radio shows `저장됨`; after delete the neutral `저장된 키 없음 · 직선 방향 모드`
       badge returns and `키 삭제` is disabled.
 - [ ] **Real-device check of v0.4.1 (dark mode + ORS 406 fix)** — phone WebView under the dark Even App header reads clearly
-      (diagnostic cards, buttons, routing settings radio/input/link/status); with a real ORS key, long-press → route requested
+      (diagnostic cards, buttons, routing settings radio/input/link/status); with a real ORS key, tap on the move screen → route requested
       (no more `route: ORS 요청 거부 406`).
 - [ ] **Real-device check of v0.4.0 (BYOK)** — with a real ORS key and a real TMAP key: save key + consent in the phone settings,
-      long-press the move screen → `길 따라` screen (next-turn dial, `50m 후 우회전`, route sketch), 1 s location updates make 0 API calls,
+      tap (or `Follow route` in the tap-then-hold menu) on the move screen → `길 따라` screen (next-turn dial, `50m 후 우회전`, route sketch), 1 s location updates make 0 API calls,
       lock the phone during a route request and after 2 min idle, fallback paths (no key, offline, 401, 403, 429, timeout), arrival by
       route distance (`도착 · 주변 확인`, ◆), manual reroute (max 3), Delete key → immediate block and storage cleared.
 - [ ] **Real-device check of v0.3.0 screens** — large arrow + sketch latency over BLE (two 4-bit images: dial 9.5 KB + sketch
-      20.7 KB), heading stability while standing/slow walking, list 5 rows & detail 8 lines on the glasses, double-tap exit
-      and long-press back during the move screen.
+      20.7 KB), heading stability while standing/slow walking, list 5 rows & detail 8 lines on the glasses, double-tap back
+      during the move screen.
 - [ ] **Beta slot** — one beta build per app: Builds tab → `Private` tag → `Beta` → **Promote to Beta**
       (or `evenhub promote 0.2.0 --to beta`). Promoting another version replaces the beta build.
 - [ ] **Testers** — invited from the Testing group tab; each tester must accept the invitation and show `Active`

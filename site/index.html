@@ -38,7 +38,7 @@
   <header>
     <h1>Toilet Nav</h1>
     <p class="tag">Nearest public toilets — with hours-based status, direction and a small road sketch on Even Realities G2 glasses.</p>
-    <p><span class="status">v0.5.0 · worldwide 212 regions · private build (not submitted to Even Hub)</span></p>
+    <p><span class="status">v0.5.1 · worldwide 212 regions · gesture contract v1 · private build (not submitted to Even Hub)</span></p>
     <nav>
       <a href="#data">Data</a>
       <a href="#layers">Layers &amp; licenses</a>
@@ -60,7 +60,8 @@
       in its own timezone (<em>hours-based open</em> / <em>hours-based closed</em> / <em>hours unknown</em>).</li>
       <li><strong>Glasses UI</strong> — up to 6 list rows, a detail screen with distance, free/paid, wheelchair (including “limited”),
       changing table and access notes, then a north-up road sketch with a direction arrow (labelled <em>“Sketch · not navigation”</em>)
-      and an <em>Arrived · look around</em> state. Double-tap exits from every screen; single tap moves forward / back.</li>
+      and an <em>Arrived · look around</em> state. Tap = the screen's main forward action, double-tap = one step back
+      (only the root screens confirm exit), tap-then-hold = the OS context menu (reroute, switch to direct, refresh, …).</li>
       <li><strong>Worldwide (v0.5.0)</strong> — any coordinate in the 212 covered regions. A global spatial index (0.25° cells → pack
       list, built from the actual 0.05° tiles) finds the nearby packs, including both sides of a border. Korea keeps the Seoul detail
       layer, the main-road sketch and TMAP; elsewhere only the ODbL layer is loaded, the sketch is a dot map

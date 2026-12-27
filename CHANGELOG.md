@@ -1,5 +1,49 @@
 # Changelog
 
+## [0.5.1] — 2026-12-27 (data `2026.12.27.3`, unchanged) — G2 gesture contract v1 (B+ plan): tap = primary action, double-tap = back / root exit, tap-then-hold = OS context menu
+
+Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0 – v0.5.0 stay in the project). No pack, region-index or facility changes —
+the global spatial index, overseas dot sketch, TMAP-abroad notice and ORS overseas routes are untouched.
+
+### Gesture contract v1 (`app/src/glasses/gesture-contract.ts`, `gesture-menu.ts`, `plugin.ts`)
+
+- **Tap (CLICK 0) = one primary forward action per screen, never back/exit**: list → open detail; detail → start moving;
+  move (direct, key saved) → start walking route (`길 따라`); move (direct, no key) → key-setup notice (the existing
+  `폰에서 키 설정` no_key fallback, 0 API calls); move (route, moving/off-route) → manual reroute (still 3 per trip);
+  move (route, arrived) → ignored; requesting → ignored; message → retry / expand (5 km).
+- **Double-tap (DOUBLE_CLICK 3) = one step back**: detail → list, move → detail (a pending route request is cancelled first).
+  **Only the root screens (list · loading · message) call `shutDownPageContainer(1)`** (system exit confirmation, mode 1).
+  This also removes the accidental exit-dialog exposure on the move screen (image channel issue #18 mitigation).
+- **Tap-then-hold = OS context menu (`menuObject`)** — declared per screen in fixed slots (1 = back/return → 2–3 = key auxiliary/toggle
+  → last = refresh/retry), verb-style labels ≤ 32 UTF-8 bytes in ko/en/ja, 1–5 items, no exit item (the system `Close` slot owns exit):
+  · loading `1 새로고침`
+  · message `1 다시 시도 · 2 5km 확장 검색` (expand omitted once already expanded)
+  · list `1 새로고침 · 2 5km 확장 검색`
+  · detail `1 목록으로 · 2 이동 시작 · 3 도보 경로 시작` (no key → no_key fallback notice, 0 API calls)
+  · move direct · no key `1 상세로 · 2 직선 재탐색 · 3 키 설정 안내`
+  · move direct · key `1 상세로 · 2 길 따라 시작 · 3 직선 재탐색`
+  · move requesting `1 요청 취소`
+  · move route moving/off-route `1 상세로 · 2 경로 재탐색 · 3 직선으로 전환`
+  · move route arrived `1 직선으로 전환`
+  · route-failure fallback `1 재시도 · 2 직선 유지`
+  `toSdkPage`/`toPagePayload` attach `menuObject` to **every** `createStartUpPageContainer` and `rebuildPageContainer` payload
+  (omitting it on rebuild clears the OS menu). Menu changes are part of the layout signature, so a state change rebuilds the page with the new menu.
+- **Standalone long-press (9·10) is no longer a feature** — recorded in diagnostics only (the OS may own tap-then-hold).
+- **`FOREGROUND_EXIT (5)` is never used for exit or reset** — only clears the `exitPending` lock (exit dialog "No").
+  `exitPending` blocks duplicate exit requests and consumes input until the dialog closes; 4/5/7 are idempotent; image sends pause while the
+  dialog is open and the latest frame resumes after cancel. A view generation (`navEpoch`) drops late list responses after navigation.
+- **Hint line unified** — bottom single line `y=252, h=27, textColor 1` on every screen (loading·list·detail·move·message), one line ≤ 572 px
+  in ko/en/ja, no `×` glyph (uses `탭`/`더블탭`): list `탭: 열기 · 더블탭: 종료`, detail `탭: 이동 · 더블탭: 뒤로`,
+  move direct·key `탭: 길 따라`, direct·no key `탭: 키 안내`, requesting `경로 요청 중`, route `탭: 재탐색`, arrived `도착 · 더블탭: 상세`,
+  fallback `탭: 재시도`, loading `더블탭: 종료`, message `탭: 다시 시도 · 더블탭: 종료` / `탭: 5km까지 검색 · 더블탭: 종료`.
+- New i18n keys (ko/en/ja): `hintLoading`, `hintMoveRequesting`, `hintMoveArrived`, `hintMoveRetry`, `menuRefresh`, `menuExpand`, `menuRetry`,
+  `menuRetryAgain`, `menuToList`, `menuToDetail`, `menuStartMove`, `menuWalkRoute`, `menuStartRoute`, `menuReroute`, `menuRefreshDirect`,
+  `menuToDirect`, `menuKeepDirect`, `menuCancelRoute`, `menuKeyHelp`; updated `hintDetail`, `hintMove`, `hintMoveRoute`, `hintMoveRouteStart`.
+- Tests: new `tests/gesture-contract.test.ts` (27: contract helpers, menu matrix, tap/double/menu transitions, requesting cancel,
+  fallback retry/keep-direct, exit-dialog lifecycle, image pause/resume, menuObject on every payload, lifetime guard, hint line in 3 languages);
+  `plugin`/`routing-plugin`/`follow` tests updated to the new gesture contract. **35 files / 424 tests**.
+- Docs: README / README.ko / app/README / submission checklist / DEPLOYMENT updated to v0.5.1 (gesture contract v1).
+
 ## [0.5.0] — 2026-12-27 (data `2026.12.27.3`) — worldwide 212 regions: global spatial index, koreaOnly gate removed
 
 Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0 – v0.4.2 stay in the project). No pack, region-index or facility changes —

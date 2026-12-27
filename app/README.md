@@ -83,22 +83,36 @@ app/
 └── tests/                      vitest — 21 files, 215 tests
 ```
 
-## Glasses screen flow (src/glasses/plugin.ts)
+## Glasses screen flow (src/glasses/plugin.ts) — gesture contract v1 (v0.5.1)
 
-- **Double-tap on ANY screen (list, detail, move, loading, message) → exit (`shutDownPageContainer(1)`).**
+- **Tap (CLICK 0) = the screen's single primary forward action** — never back or exit: list → open detail, detail → start moving,
+  move (direct, key saved) → start walking route, move (direct, no key) → key-setup notice (`폰에서 키 설정`, 0 API calls),
+  move (route, moving) → manual reroute (3 per trip), move (route, arrived) → ignored, requesting → ignored,
+  message → retry / 5 km expand.
+- **Double-tap (DOUBLE_CLICK 3) = one step back** — detail → list, move → detail (a pending route request is cancelled first).
+  **Only root screens (list · loading · message) call `shutDownPageContainer(1)`** (system exit confirmation, mode 1),
+  guarded by `exitPending` (5 = "No" clears it; 4/5/7 are idempotent).
+- **Tap-then-hold = OS context menu (`menuObject`)** — per screen: loading `새로고침`; list `새로고침 · 5km 확장 검색`;
+  message `다시 시도 · 5km 확장 검색`; detail `목록으로 · 이동 시작 · 도보 경로 시작`;
+  move direct·no key `상세로 · 직선 재탐색 · 키 설정 안내`; direct·key `상세로 · 길 따라 시작 · 직선 재탐색`;
+  requesting `요청 취소`; route moving `상세로 · 경로 재탐색 · 직선으로 전환`; route arrived `직선으로 전환`;
+  fallback `재시도 · 직선 유지`. Every create/rebuild payload carries `menuObject` (omitting it clears the OS menu).
+- **Standalone long-press (9·10) is recorded only** (no feature); `FOREGROUND_EXIT (5)` is never used for exit or reset.
+- **Hint line** — bottom single line `y=252, h=27, textColor 1` on every screen, ko/en/ja, no `×` glyph (`탭`/`더블탭`).
 - **List (v0.3.0)** — header `Nearby toilets` (tc 4) + `─` divider (tc 2) + **5 bordered rows** (40 px each,
   text ≤ 560 px): `120m · Open · Free` / `250m · Open · Wheelchair` / `400m · Hours unknown` /
-  `600m · Closed · opens 09:00` + hint (tc 2). A tag is shown only when it is known and fits the row width. Tap = detail.
+  `600m · Closed · opens 09:00` + hint (y=252, tc 1). A tag is shown only when it is known and fits the row width. Tap = detail.
 - **Detail (v0.3.0)** — bordered card (tc 4: name + `→ 120m · E · Open`) + body ≤ 3 lines (tc 3: `Hours-based open ·
   closes 22:00`, tags, `Hours: 24/7`) + `─` divider + credit ≤ 2 lines (tc 2: `© OpenStreetMap contributors (ODbL)` and
-  `Seoul: KOGL Type 1`) + hint (tc 3). **8 text lines max, no scrolling. Single tap = move; long press = back to list.**
+  `Seoul: KOGL Type 1`) + hint (y=252, tc 1). **8 text lines max, no scrolling. Single tap = move; double-tap = back to list.**
 - **Move (v0.3.0 B plan)** — 8 containers (all with `zOrderIndex`, capture on `dirState`): `dial` image 132×144 (compass
   ring + 16-direction large pixel arrow + distance number, or ◆ target when arrived) · `dirWord` tc 4 (relative 8-sector
   `Left ahead` / absolute `SW`) · `dirState` tc 3 (≤ 2 lines: `On the way` / `Almost there · look around` / `Look around`)
   · `dirBasis` tc 3 (tc 2: `Heading up` / `North up`) · `sketch` image 288×144 (heading-up when fresh ≤ 30 s, else
   north-up; span ×4 distance, 300–1000 m) · `bodyName` tc 3 · `bodyInfo` tc 2 (status, `To go ██▁▁` progress bar against
   the start distance when ≥ 15 m, `Sketch · not directions`) · `hintMove` tc 1.
-  Within 20–30 m → `Almost there · look around`; within 20 m → `Arrived` / `Look around`. Tap = back to detail.
+  Within 20–30 m → `Almost there · look around`; within 20 m → `Arrived` / `Look around`. Double-tap = back to detail;
+  tap = start route / reroute / key notice depending on state (v0.5.1).
   Road data unavailable → point sketch. Rollback flags: `largeArrow`, `headingUp`, `measuredTextLayout` (default true).
 - **Worldwide (v0.5.0)** — the global spatial index picks nearby packs at every coordinate (border points load packs from
   both countries). Overseas: ODbL layer only (0 Seoul-layer and 0 road requests), dot sketch with `No road sketch · straight guide`

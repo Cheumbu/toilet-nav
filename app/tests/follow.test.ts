@@ -423,7 +423,7 @@ describe('시작 화면 생성 실패 처리 · 진단 (v0.2.1 유지)', () => {
     expect(d.startup).toBe('ok')
     expect(d.startupResultCode).toBe(0)
     expect(d.startupAttempts).toBe(2)
-    expect(d.startupContainerTotalNum).toBe(3) // 로딩 화면 컨테이너 3개(앱 이름·상태·막대)
+    expect(d.startupContainerTotalNum).toBe(4) // 로딩 화면 컨테이너 4개(제목·상태·막대·힌트, v0.5.1)(앱 이름·상태·막대)
     expect(d.startupError).toBeNull()
   })
 

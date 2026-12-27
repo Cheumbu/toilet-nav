@@ -3,7 +3,7 @@
 Short drafts for the first public announcement. **Do not post yet** — the Even Hub beta build must exist and `<beta-link>` must
 be replaced with the real store/beta link first. The repository, Pages site and data tag `data-2026.12.27.3` are live.
 
-Verified numbers used below (data version `2026.12.27.3`, app v0.5.0, worldwide 212 regions):
+Verified numbers used below (data version `2026.12.27.3`, app v0.5.1, worldwide 212 regions):
 
 | Fact | Value |
 |---|---|
@@ -96,7 +96,7 @@ What is in the box:
   records with impossible coordinates (source CSV typos) via a new coordinate/timezone gate.
 - **Road sketches:** 283,713 Korean main-road ways (122,093 km), Douglas-Peucker at 20 m, encoded as 1e-5° integer deltas
   into 0.05° tiles inside 0.5° bundles — 87 bundles, 3.36 MB gzipped, fetched lazily one bundle per tile.
-- **App:** Vite + TypeScript, Even Hub SDK bridge; the G2 package carries no map library. G2 build v0.5.0 searches 212 regions
+- **App:** Vite + TypeScript, Even Hub SDK bridge; the G2 package carries no map library. G2 build v0.5.1 searches 212 regions
   worldwide through the global spatial index (`odbl/geoindex.<sha12>.json.gz`); in Korea it searches 11,095 places with the road sketch.
   Languages: English, Korean, Japanese.
 - **Cost/privacy:** no server, no database, no account, no analytics. Static packs on GitHub Pages, jsDelivr fallback,

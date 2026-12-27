@@ -143,17 +143,19 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(detail).toContain('무료 · 휠체어 가능 · 공공 이용')
     expect(detail).toContain('운영시간: 24/7')
     expect(detail).toContain('© OpenStreetMap contributors (ODbL)')
-    expect(detail).toContain('탭: 이동 · 길게: 목록 · 더블탭: 종료')
+    expect(detail).toContain('탭: 이동 · 더블탭: 뒤로')
     // 구분선 제외 텍스트 줄 수 = 카드 2 + 본문 ≤3 + 출처 ≤2 + 힌트 1 ≤ 8
     const lineCount = spec.texts.filter((x) => x.name !== 'detailSep').reduce((n, x) => n + x.content.split('\n').length, 0)
     expect(lineCount).toBeLessThanOrEqual(8)
     expect(textOf(spec, 'detailSep')).toBe('─'.repeat(28))
     // 카드 테두리·밝기 위계
     expect(spec.texts[0]).toMatchObject({ textColor: 4, borderWidth: 1, borderColor: 9, borderRadius: 6, paddingLength: 6 })
-    expect(textOf(spec, 'detailHint')).toBe('탭: 이동 · 길게: 목록 · 더블탭: 종료')
-    // 서울 레이어 시설 상세에는 서울 KOGL 출처 줄이 추가된다
+    expect(textOf(spec, 'detailHint')).toBe('탭: 이동 · 더블탭: 뒤로')
+    // v0.5.1 — 힌트 줄은 최하단 1줄(y=252, h=27, tc1)
+    expect(spec.texts.find((x) => x.name === 'detailHint')).toMatchObject({ y: 252, h: 27, textColor: 1 })
+    // 서울 레이어 시설 상세에는 서울 KOGL 출처 줄이 추가된다 — 더블탭 = 한 단계 뒤로(목록)
     await sleep(5)
-    await plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } }) // 길게: 목록
+    await plugin.handleEvent({ textEvent: { eventType: DOUBLE } }) // 더블탭: 목록
     expect(plugin.snapshot().view).toBe('list')
     await sleep(5)
     await plugin.handleEvent({ listEvent: { currentSelectItemIndex: 2, eventType: CLICK } }) // F2 (서울) — 250m 3위
@@ -190,7 +192,7 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(info[0]).toBe('운영시간상 열림')
     expect(info[1]).toMatch(/^도착까지 [█▁]{20}$/)
     expect(info[2]).toBe('약도 · 안내 아님')
-    expect(textOf(spec, 'hintMove')).toBe('탭: 뒤로 · 더블탭: 종료')
+    expect(textOf(spec, 'hintMove')).toBe('탭: 키 안내')
     // 밝기 위계 4/3/2/1
     expect(spec.texts.find((x) => x.name === 'dirWord')!.textColor).toBe(4)
     expect(spec.texts.find((x) => x.name === 'dirState')!.textColor).toBe(3)
@@ -214,9 +216,9 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     const lastPage = fb.calls.rebuild.at(-1) ?? fb.calls.create.at(-1)
     expect(lastPage.imageObject).toHaveLength(2)
     expect(lastPage.imageObject.map((x: any) => x.width)).toEqual([132, 288])
-    // 이동 화면 단일 탭 → 상세로 뒤로
+    // 이동 화면 더블탭 → 상세로 한 단계 뒤로(v0.5.1 — 탭은 뒤로가 아니다)
     await sleep(5)
-    expect(await plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('back')
+    expect(await plugin.handleEvent({ textEvent: { eventType: DOUBLE } })).toBe('back')
     expect(plugin.snapshot().view).toBe('detail')
   })
 
@@ -291,24 +293,25 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(fb.calls.image.some((x) => x.containerID === CID.dial)).toBe(true)
   })
 
-  it('목록·상세·이동·로딩·오류 어느 화면에서든 더블탭 → shutDownPageContainer(1)', async () => {
-    // 목록
+  it('루트(목록·로딩·오류)에서만 더블탭 → shutDownPageContainer(1), 상세·이동 더블탭은 한 단계 뒤로', async () => {
+    // 목록(루트)
     let fb = fakeBridge()
     let plugin = makePlugin(fb, [F1])
     await plugin.start()
     await sleep(5)
     expect(await plugin.handleEvent({ listEvent: { currentSelectItemIndex: 0, eventType: DOUBLE } })).toBe('exited')
     expect(fb.calls.shutdown).toEqual([1])
-    // 상세
+    // 상세 — 더블탭 = 목록으로(종료 아님)
     fb = fakeBridge()
     plugin = makePlugin(fb, [F1])
     await plugin.start()
     await sleep(5)
     await plugin.handleEvent({ listEvent: { currentSelectItemIndex: 0, eventType: CLICK } })
     await sleep(5)
-    expect(await plugin.handleEvent({ sysEvent: { eventType: DOUBLE } })).toBe('exited')
-    expect(fb.calls.shutdown).toEqual([1])
-    // 이동
+    expect(await plugin.handleEvent({ sysEvent: { eventType: DOUBLE } })).toBe('back')
+    expect(plugin.snapshot().view).toBe('list')
+    expect(fb.calls.shutdown).toEqual([])
+    // 이동 — 더블탭 = 상세로(종료 아님)
     await sleep(5)
     fb = fakeBridge()
     plugin = makePlugin(fb, [F1])
@@ -318,9 +321,10 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     await sleep(5)
     await plugin.handleEvent({ sysEvent: { eventType: CLICK } })
     await sleep(5)
-    expect(await plugin.handleEvent({ textEvent: { eventType: DOUBLE } })).toBe('exited')
-    expect(fb.calls.shutdown).toEqual([1])
-    // 오류(위치 없음)
+    expect(await plugin.handleEvent({ textEvent: { eventType: DOUBLE } })).toBe('back')
+    expect(plugin.snapshot().view).toBe('detail')
+    expect(fb.calls.shutdown).toEqual([])
+    // 오류(위치 없음) — 루트 → 종료 확인
     fb = fakeBridge(null)
     plugin = makePlugin(fb, [F1], { initialLocation: null })
     await plugin.start()
@@ -347,6 +351,8 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(textOf(spec, 'loadingTitle')).toBe('공공 화장실 내비')
     expect(textOf(spec, 'loadingState')).toBe('불러오는 중…')
     expect(textOf(spec, 'loadingBar')).toBe('▁▂▃▄▅▆▇█▇▆▅▄▃▂▁')
+    expect(textOf(spec, 'loadingHint')).toBe('더블탭: 종료')
+    expect(spec.texts.find((x) => x.name === 'loadingHint')).toMatchObject({ y: 252, h: 27, textColor: 1 })
     expect(await plugin.handleEvent({ sysEvent: { eventType: DOUBLE } })).toBe('exited')
     expect(fb.calls.shutdown).toEqual([1])
     resolveLoad({ facilities: [F1], region: 'kr' })
@@ -362,10 +368,10 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     const spec = plugin.buildSpec()
     expect(spec.kind).toBe('message')
     expect(textOf(spec, 'msgCard')).toBe('위치를 찾을 수 없음')
-    expect(textOf(spec, 'msgSub')).toBe('탭: 다시 시도 · 더블탭: 종료')
-    // 테두리 카드(제목 tc4) + 안내(tc2)
+    expect(textOf(spec, 'msgHint')).toBe('탭: 다시 시도 · 더블탭: 종료')
+    // 테두리 카드(제목 tc4) + 최하단 힌트 1줄(y=252, tc1)
     expect(spec.texts[0]).toMatchObject({ textColor: 4, borderWidth: 1, borderColor: 9, borderRadius: 8, paddingLength: 14, capture: true })
-    expect(spec.texts[1]).toMatchObject({ textColor: 2 })
+    expect(spec.texts[1]).toMatchObject({ y: 252, h: 27, textColor: 1 })
     expect(await plugin.handleEvent({ sysEvent: { eventType: CLICK } })).not.toBe('exited')
   })
 
@@ -388,6 +394,23 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     // 목록 행에는 이름이 없고(거리·상태·태그), 상세에서 이름을 보여 준다
     await plugin.handleEvent({ listEvent: { currentSelectItemIndex: 0, eventType: CLICK } })
     expect(textOf(plugin.buildSpec(), 'detailCard')).toContain('Paris toilet')
+  })
+
+  it('v0.5.1 목록·상세·이동 화면의 힌트 줄은 모두 최하단 y=252 · h=27 · textColor 1 이다', async () => {
+    const fb = fakeBridge()
+    const plugin = makePlugin(fb, [F1, F2])
+    await plugin.start()
+    await sleep(5)
+    const listHint = plugin.buildSpec().texts.find((x) => x.name === 'listHint')!
+    expect(listHint).toMatchObject({ y: 252, h: 27, textColor: 1 })
+    expect(listHint.content).toBe('탭: 열기 · 더블탭: 종료')
+    await plugin.handleEvent({ listEvent: { currentSelectItemIndex: 0, eventType: CLICK } })
+    const detailHint = plugin.buildSpec().texts.find((x) => x.name === 'detailHint')!
+    expect(detailHint).toMatchObject({ y: 252, h: 27, textColor: 1 })
+    await sleep(5)
+    await plugin.handleEvent({ sysEvent: { eventType: CLICK } })
+    const moveHint = plugin.buildSpec().texts.find((x) => x.name === 'hintMove')!
+    expect(moveHint).toMatchObject({ y: 252, h: 27, textColor: 1 })
   })
 
   it('해외 위치 + 도로 없음(loadRoadLines null) → 이동 화면 점 약도 + "도로 약도 없음 · 직선 안내"', async () => {
@@ -634,7 +657,7 @@ describe('plugin 보조 함수', () => {
     expect(resolveListEventIndex(0, 0)).toBeNull()
   })
 
-  it('toSdkPage — 컨테이너 수·컨테이너 ID·zOrderIndex 자동 부여', () => {
+  it('toSdkPage — 컨테이너 수·컨테이너 ID·zOrderIndex 자동 부여, menuObject 포함', () => {
     const p = toSdkPage({
       kind: 'move',
       texts: [
@@ -642,11 +665,14 @@ describe('plugin 보조 함수', () => {
         { id: 3, name: 'moveBottom', x: 0, y: 200, w: 576, h: 88, content: 'b' },
       ],
       images: [{ id: 2, name: 'sketch', x: 144, y: 56, w: 288, h: 144 }],
+      menu: [{ id: 1, name: '새로고침' }],
     })
     expect(p.containerTotalNum).toBe(3)
     expect(p.imageObject).toHaveLength(1)
     expect(p.textObject).toHaveLength(2)
     expect(p.listObject).toHaveLength(0)
+    expect(p.menuObject.menuItems).toHaveLength(1)
+    expect(p.menuObject.menuItems![0]).toMatchObject({ itemName: '새로고침', itemID: 1 })
     expect([...(p.textObject as any[]), ...(p.imageObject as any[])].map((x) => x.zOrderIndex)).toEqual([0, 1, 2])
   })
 
