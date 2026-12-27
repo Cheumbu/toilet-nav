@@ -131,6 +131,18 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
    → dot sketch. The phone `[오프라인 도로 팩]` section manages the toggle, usage, city packs and attribution.
 9b. **Phone map (web companion build only)** — MapLibre GL JS with OpenFreeMap styles. Not part of the G2 package.
 9d. **v0.5.4 stability & clarity** — `plugin.ts` runs every SDK send (create · `rebuildPageContainer` · `textContainerUpgrade` · loading dot · `updateImageRawData`) through one serial executor (`requestRender` → `drainSdkQueue`), coalescing render requests by `renderEpoch` and guarding each call with the screen generation `pageEpoch` (failed rebuild/upgrade → `lastSpec = null` + full re-apply); list taps resolve against the drawn snapshot `displayedEntries`; reroute refusal/failure keeps the route and sets a 5 s `routeNotice` (third `bodyInfo` line); `requestWalkingRoute` is owned by `navEpoch` + `routeRequestSeq` and the manager clears `inFlight` only for its own request id; `onMenu` requires the shown menu's `pageEpoch` and matching label; move screen texts are now 7 containers (`dirWord` · `dirDist` · `dirState` · `dirBasis` · `bodyName` · `bodyInfo` · `hintMove`, ids 2/9/3/4/6/7/8, z-order 0..8); list rows `dist · name · status · tag` with `LIST_Y` 48; detail body order status → hours → tags; message card carries a next-action line; `noNearby` auto re-search at 100 m + 15 s; diagnostics copy in ko/en/ja (`diag-i18n.ts`); companion map keeps its DOM in `view === 'map'` and tries MapLibre styles in order.
+9e. **v0.6.0 cache & storage redesign** — `data/cache.ts` DB `toilet-nav-cache` v2: `entries` (bytes) · `meta` (key/layer/size/at) ·
+    `stats` (total + per-layer bytes, count) with `by_at` and `by_layer_at` (`['layer','at']`) indexes; `put` reads one stats record and
+    evicts oldest-first through the per-layer index cursor (no `getAll`), blob+meta+stats in one readwrite tx; `onupgradeneeded` builds
+    meta/stats from the v1 `entries` cursor. `ResilientLayerCache` falls back to `MemoryLayerCache` on non-quota IndexedDB failures; a
+    persisting `QuotaExceededError` is surfaced. `data/roads-regions.ts` DB `toilet-nav-offline-roads` v2: `bundle_meta` (+`by_pack`
+    index), `staging`, `stats`; `putBundle` uses the counters (no 50 MiB `getAll`/`slice`), `beginPack`/`commitPack`/`abortPack` stage a
+    city download, `cleanupOrphans` drops bundles without committed meta and staging older than 1 h, `OfflineStorageFullError` /
+    `QuotaExceededError` show the dedicated no-space message. `data/loader.ts`: `core/lru.ts` `BoundedLru` backs the Korean `roads/kr`
+    decoded-bundle LRU (12 / 8 MiB, in-flight sharing) and the OFM tile memo (48 entries), TileJSON retries after 60 s; `isKorea` uses
+    `KR_BBOXES` (south-coast band to Geoje 128.85°E, central/southern band, capital/Gangwon band, Jeju, Ulleungdo, Dokdo).
+    `core/opening-hours.ts`: `scheduleBoundaries()` + `nextChangeAt()` replace the minute loop.
+
 9c. **Loading screen 1안 (v0.5.3)** — 1 image container `loadingArt` (96×110 4-bit pin + restroom pictogram + ripples, x=240, y=12;
     `loading-art.ts`, 5,280 B) + 5 centred text containers: app name (y=122 tc4) · loading dots (y=154 tc3, capture — `● ○ ○` →
     `○ ● ○` → `○ ○ ●` every 600 ms via `textContainerUpgrade`) · v0.5.2 notice 2 lines (y=186/213 tc3) · hint (y=252 tc1). Every text

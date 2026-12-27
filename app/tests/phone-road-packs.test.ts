@@ -360,3 +360,113 @@ describe('v0.5.2 오프라인 도로 팩 설정 화면 (휴대폰 WebView)', () 
     }
   })
 })
+
+describe('v0.6.0 오프라인 도로 팩 접근성 — 진행률 aria-live · 국기 aria-hidden + 국가명 병기', () => {
+  let origDocument: any
+  beforeEach(() => {
+    origDocument = (globalThis as any).document
+    ;(globalThis as any).document = {
+      createElement: (tag: string) => new FakeEl(tag),
+      body: new FakeEl('body'),
+    }
+  })
+  afterEach(() => {
+    ;(globalThis as any).document = origDocument
+  })
+
+  it('다운로드 진행률 요소에 role="status" · aria-live="polite" 가 있다', async () => {
+    const s = await setup()
+    const tokyo = s.container.allByClass('tn-packs-item')[0]
+    const progress = tokyo.byClass('tn-packs-progress')!
+    expect(progress.getAttribute('role')).toBe('status')
+    expect(progress.getAttribute('aria-live')).toBe('polite')
+    // 진행 중에도 그대로 유지(텍스트만 바뀜)
+    tokyo.byClass('tn-packs-download')!.click()
+    await sleep(15)
+    expect(tokyo.dataset.stored).toBe('true')
+    expect(tokyo.byClass('tn-packs-progress')!.getAttribute('role')).toBe('status')
+  })
+
+  it('국기 이모지는 aria-hidden="true" 이고 화면 낭독기용 국가명을 도시명 옆에 병기한다(ko/en/ja)', async () => {
+    const expected: Record<string, string> = { ko: '일본', en: 'Japan', ja: '日本' }
+    for (const lang of ['ko', 'en', 'ja'] as const) {
+      const s = await setup({ lang })
+      const tokyo = s.container.allByClass('tn-packs-item')[0]
+      const flag = tokyo.byClass('tn-packs-flag')!
+      expect(flag.textContent).toBe('🇯🇵')
+      expect(flag.getAttribute('aria-hidden')).toBe('true')
+      const country = tokyo.byClass('tn-packs-country')!
+      expect(country.textContent).toBe(expected[lang])
+      expect(country.className.split(/\s+/)).toContain('tn-sr-only')
+      expect(tokyo.byClass('tn-packs-country')!.textContent).not.toBe(tokyo.byClass('tn-packs-city')!.textContent)
+    }
+  })
+
+  it('QuotaExceededError 는 일반 실패와 구분해 `저장 공간이 부족해요` 안내를 보여 준다', async () => {
+    class QuotaStore extends MemoryOfflineRoadPackStore {
+      private n = 0
+      async putBundle(id: string, file: string, bytes: Uint8Array): Promise<void> {
+        this.n += 1
+        if (this.n === 2) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+        return super.putBundle(id, file, bytes)
+      }
+    }
+    const store = new QuotaStore()
+    const s = await setup({ store })
+    const tokyo = s.container.allByClass('tn-packs-item')[0]
+    tokyo.byClass('tn-packs-download')!.click()
+    await sleep(20)
+    expect(tokyo.dataset.stored).toBe('false')
+    expect(tokyo.byClass('tn-packs-progress')!.textContent).toBe(ROAD_PACKS_TEXT.ko.noSpace)
+    expect(s.container.byClass('tn-packs-status')!.textContent).toBe(ROAD_PACKS_TEXT.ko.noSpace)
+    expect(tokyo.byClass('tn-packs-progress')!.textContent).not.toBe(ROAD_PACKS_TEXT.ko.failed)
+    // 부분 저장 정리(abortPack)
+    expect(await store.bytesUsed()).toBe(0)
+    expect(await store.getMeta('jp-tokyo')).toBeNull()
+  })
+
+  it('저장 상한(OfflineStorageFullError) 던져도 같은 `저장 공간이 부족해요` 안내', async () => {
+    const store = new MemoryOfflineRoadPackStore(150 * 1024) // 도쿄(300KB) 도중 한도 초과
+    const s = await setup({ store })
+    const tokyo = s.container.allByClass('tn-packs-item')[0]
+    tokyo.byClass('tn-packs-download')!.click()
+    await sleep(20)
+    expect(tokyo.dataset.stored).toBe('false')
+    expect(s.container.byClass('tn-packs-status')!.textContent).toBe(ROAD_PACKS_TEXT.ko.noSpace)
+    expect(await store.bytesUsed()).toBe(0)
+  })
+
+  it('다운로드 중 destroy(중단) → 부분 저장 번들·staging 을 정리한다', async () => {
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((r) => { release = r })
+    let calls = 0
+    const s = await setup({
+      fetchFile: async (f) => {
+        calls++
+        if (calls === 2) await gate
+        const size = tinyCatalog().regions[0].files.find((x) => x.f === f)!.bytes
+        return new Uint8Array(size).fill(3)
+      },
+    })
+    const tokyo = s.container.allByClass('tn-packs-item')[0]
+    tokyo.byClass('tn-packs-download')!.click()
+    await sleep(5)
+    expect(await s.store.bytesUsed()).toBe(100 * 1024) // 첫 번들만 저장(staging)
+    s.view.destroy()
+    release()
+    await sleep(15)
+    expect(await s.store.bytesUsed()).toBe(0)
+    expect(await s.store.getMeta('jp-tokyo')).toBeNull()
+  })
+
+  it('첫 렌더 시 고아 번들 정리(cleanupOrphans)를 호출한다', async () => {
+    const store = new MemoryOfflineRoadPackStore()
+    // 크래시 잔여: staging 없이 메타도 없는 번들
+    await store.putBundle('us-newyork', 'old.json.gz', new Uint8Array(1234))
+    expect(await store.bytesUsed()).toBe(1234)
+    const s = await setup({ store })
+    await sleep(10)
+    expect(await store.bytesUsed()).toBe(0)
+    expect(s.container.byClass('tn-packs-usage')!.textContent).toBe('사용량 0.0 / 50.0 MB')
+  })
+})

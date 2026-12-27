@@ -16,17 +16,22 @@
  *      3) OpenFreeMap 실시간 z13(자동 받기 ON 일 때만 · 일반 20 MiB LRU 캐시 재사용)  4) null(점 약도 폴백)
  */
 import {
+  BUNDLE_DECODE_WEIGHT_FACTOR,
+  BUNDLE_MEMO_MAX_BYTES,
+  BUNDLE_MEMO_MAX_ENTRIES,
   DATA_SOURCES,
   GEOINDEX_DEFAULT_FILE,
   HOST_TIMEOUT_MS,
-  KR_BBOX,
+  KR_BBOXES,
   LAYER_PATHS,
   NEARBY_SEARCH_RADIUS_M,
   OFM_CACHE_LAYER,
   OFM_MAX_TILES,
   OFM_ROADS_ZOOM,
   OFM_TILE_CONCURRENCY,
+  OFM_TILE_MEMO_MAX_ENTRIES,
   OFM_TILE_TEMPLATE_FALLBACK,
+  OFM_TILEJSON_RETRY_MS,
   OFM_TILEJSON_URL,
   ROADS_KR_MANIFEST_PATH,
   ROADS_REGIONS_MANIFEST_PATH,
@@ -36,6 +41,7 @@ import {
 } from '../config.ts'
 import { groupRuntimeDisplay, type DisplayFacility } from '../core/dedupe.ts'
 import { haversineM, validLatLon } from '../core/geo.ts'
+import { BoundedLru } from '../core/lru.ts'
 import { decodePack, gunzipJson, type DecodedPack } from '../core/pack.ts'
 import {
   bundleKeyForTile, linesAround, tileIndex, type RoadLine, type RoadsBundle, type RoadsManifest, type RoadsManifestBundle,
@@ -64,9 +70,29 @@ import {
 import { fetchBinaryWithFallback } from './sources.ts'
 import type { Facility, LayerId, LayerManifest, PackFile, RegionIndex } from './types.ts'
 
-/** 한국 상자(제주·울릉도·독도 포함) — 서울 레이어·간선 roads 약도 로드 여부 판단용 */
+/**
+ * 한국(제주·울릉도·독도 포함) 판정 — 서울 레이어·간선 roads 약도 로드 여부 판단용.
+ * v0.6.0: 단일 사각형 대신 `KR_BBOXES` 위도 띠 상자들로 판정한다(쓰시마·규슈·야마구치 오판 제거).
+ */
 export function isKorea(lat: number, lon: number): boolean {
-  return lat >= KR_BBOX[0] && lat <= KR_BBOX[2] && lon >= KR_BBOX[1] && lon <= KR_BBOX[3]
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return false
+  for (const b of KR_BBOXES) {
+    if (lat >= b[0] && lat <= b[2] && lon >= b[1] && lon <= b[3]) return true
+  }
+  return false
+}
+
+/** 디코드된 번들 메모리 사용량 추정(좌표 점 1개 ≈ 8B + 줄/타일 오버헤드) */
+export function estimateBundleBytes(bundle: RoadsBundle): number {
+  let n = 0
+  const tiles = bundle?.tiles
+  if (tiles && typeof tiles === 'object') {
+    for (const lines of Object.values(tiles)) {
+      if (!Array.isArray(lines)) continue
+      for (const ln of lines) n += Array.isArray(ln) ? ln.length : 0
+    }
+  }
+  return n * 8 + 512
 }
 
 function bboxDistanceM(lat: number, lon: number, bb: [number, number, number, number]): number {
@@ -123,6 +149,11 @@ export interface LoaderOpts {
   /** v0.5.2 — 테스트용 TileJSON URL·템플릿 고정(없으면 `OFM_TILEJSON_URL` → 실측 템플릿) */
   ofmTileJsonUrl?: string
   ofmTemplate?: string
+  /** v0.6.0 — 한국 roads/kr 번들 디코드 LRU 상한(기본 12개 · 8 MiB) */
+  bundleMemoMaxEntries?: number
+  bundleMemoMaxBytes?: number
+  /** v0.6.0 — OpenFreeMap 타일 디코드 LRU 상한(기본 48개) */
+  ofmTileMemoMax?: number
   now?: () => number
 }
 
@@ -169,7 +200,13 @@ export class ToiletDataLoader {
   private roadsRegionsInflight: Promise<RoadsRegionsManifest | null> | null = null
   private roadsRegionsFailedAt = 0
   private ofmTemplateMemo: string | null = null
-  private ofmTileMemo = new Map<string, RoadLine[]>()
+  /** v0.6.0 — TileJSON 실패 시각(백오프 60 s 뒤 재시도 — 1회 실패로 세션 고정 금지) */
+  private ofmTemplateFailedAt = 0
+  /** v0.6.0 — 타일 디코드 메모 LRU(항목 상한) */
+  private ofmTileMemo: BoundedLru<string, RoadLine[]>
+  /** v0.6.0 — 한국 roads/kr 번들 디코드 결과 LRU(용량 상한) — 이동 중 반복 IndexedDB 읽기·gzip 재해제 제거 */
+  private krBundleMemo: BoundedLru<string, RoadsBundle>
+  private krBundleInflight = new Map<string, Promise<RoadsBundle | null>>()
 
   constructor(opts: LoaderOpts = {}) {
     this.sources = opts.sources ?? DATA_SOURCES
@@ -182,7 +219,21 @@ export class ToiletDataLoader {
     this.ofmFetchImpl = opts.ofmFetchImpl
     this.ofmTileJsonUrl = opts.ofmTileJsonUrl ?? OFM_TILEJSON_URL
     this.ofmTemplateFix = opts.ofmTemplate ?? null
+    this.ofmTileMemo = new BoundedLru<string, RoadLine[]>(opts.ofmTileMemoMax ?? OFM_TILE_MEMO_MAX_ENTRIES)
+    this.krBundleMemo = new BoundedLru<string, RoadsBundle>(
+      opts.bundleMemoMaxEntries ?? BUNDLE_MEMO_MAX_ENTRIES,
+      opts.bundleMemoMaxBytes ?? BUNDLE_MEMO_MAX_BYTES,
+    )
     this.now = opts.now ?? (() => Date.now())
+  }
+
+  /** v0.6.0 — 캐시 쓰기 실패(용량 부족·IDB 오류)는 데이터 사용을 막지 않는다 */
+  private async safeCachePut(layer: CacheLayer, path: string, bytes: Uint8Array): Promise<void> {
+    try {
+      await this.cache.put(layer, path, bytes)
+    } catch {
+      /* 캐시에 못 써도 받은 바이트는 그대로 쓴다 */
+    }
   }
 
   /** 동일 경로 동시 요청 단일화 */
@@ -222,7 +273,7 @@ export class ToiletDataLoader {
         }
       }
       sourcesUsed?.add(sourceId)
-      await this.cache.put(layer, path, bytes)
+      await this.safeCachePut(layer, path, bytes)
       return bytes
     } catch (e) {
       if (cached) {
@@ -311,6 +362,34 @@ export class ToiletDataLoader {
     this.roadsRegionsInflight = null
     this.roadsRegionsFailedAt = 0
     this.ofmTileMemo.clear()
+    this.krBundleMemo.clear()
+    this.krBundleInflight.clear()
+    this.ofmTemplateMemo = null
+    this.ofmTemplateFailedAt = 0
+  }
+
+  /** v0.6.0 — 한국 roads/kr 번들 하나: 메모 LRU → (없으면) IndexedDB·네트워크 → 디코드. 같은 키 동시 요청은 하나로 합친다. */
+  private async loadKrBundle(path: string, compressedBytes: number): Promise<RoadsBundle | null> {
+    const memo = this.krBundleMemo.get(path)
+    if (memo) return memo
+    const existing = this.krBundleInflight.get(path)
+    if (existing) return existing
+    const p = (async () => {
+      try {
+        const json = await this.decodeWithCacheRepair('roads', path, async (bytes) => (await this.decompress(bytes)) as RoadsBundle)
+        if (!json || typeof json !== 'object' || !json.tiles) return null
+        const est = estimateBundleBytes(json)
+        const weight = Math.max(est, compressedBytes * BUNDLE_DECODE_WEIGHT_FACTOR)
+        this.krBundleMemo.set(path, json, weight)
+        return json
+      } catch {
+        return null
+      }
+    })().finally(() => {
+      this.krBundleInflight.delete(path)
+    })
+    this.krBundleInflight.set(path, p)
+    return p
   }
 
   /**
@@ -441,7 +520,11 @@ export class ToiletDataLoader {
     return r.bytes
   }
 
-  /** 한국 roads/kr — 현재 위치 주변(3×3 타일) 도로선. 매니페스트·번들 실패 → null(점 약도) */
+  /**
+   * 한국 roads/kr — 현재 위치 주변(3×3 타일) 도로선. 매니페스트·번들 실패 → null(점 약도).
+   * v0.6.0: 번들 디코드 결과를 LRU 메모 캐시(기본 12개·8 MiB)에 둔다 — 같은 번들 안을 걷는 동안
+   * IndexedDB 재읽기·gzip 재해제를 하지 않는다(BUG-02). 한 번들 실패는 건너뛰고 나머지로 그린다.
+   */
   private async loadKrRoadLines(lat: number, lon: number): Promise<RoadLine[] | null> {
     try {
       const manifest = await this.loadRoadsManifest()
@@ -453,8 +536,8 @@ export class ToiletDataLoader {
       for (const k of keys) {
         const entry = this.findRoadsBundle(manifest, k)
         if (!entry) continue
-        const json = await this.decodeWithCacheRepair('roads', `roads/kr/${entry.f}`, async (bytes) => (await this.decompress(bytes)) as RoadsBundle)
-        bundles.set(k, json)
+        const json = await this.loadKrBundle(`roads/kr/${entry.f}`, entry.bytes || 0)
+        if (json) bundles.set(k, json)
       }
       if (bundles.size === 0) return []
       return linesAround(bundles, lat, lon)
@@ -519,10 +602,14 @@ export class ToiletDataLoader {
     }
   }
 
-  /** OpenFreeMap TileJSON → 타일 템플릿(세션 메모). 실패 시 마지막 실측 템플릿. */
+  /**
+   * OpenFreeMap TileJSON → 타일 템플릿(세션 메모).
+   * v0.6.0: 실패하면 마지막 실측 템플릿으로 폴백하되 60초 동안만 재시도를 쉰다 — 1회 실패가 세션 내내 고정되지 않는다.
+   */
   private async resolveOfmTemplate(signal?: AbortSignal): Promise<string> {
     if (this.ofmTemplateFix) return this.ofmTemplateFix
     if (this.ofmTemplateMemo) return this.ofmTemplateMemo
+    if (this.ofmTemplateFailedAt && this.now() - this.ofmTemplateFailedAt < OFM_TILEJSON_RETRY_MS) return OFM_TILE_TEMPLATE_FALLBACK
     try {
       const res = await this.fetchWithTimeout(this.ofmTileJsonUrl, this.hostTimeoutMs ?? HOST_TIMEOUT_MS, signal)
       if (res && res.ok) {
@@ -530,18 +617,18 @@ export class ToiletDataLoader {
         const t = Array.isArray(tj?.tiles) ? tj.tiles.find((s) => typeof s === 'string' && s.includes('{z}')) : null
         if (typeof t === 'string') {
           this.ofmTemplateMemo = t
+          this.ofmTemplateFailedAt = 0
           return t
         }
       }
     } catch {
       /* fall through */
     }
-    // 실패해도 세션 동안은 같은 템플릿을 쓴다(TileJSON 를 반복 요청하지 않는다)
-    this.ofmTemplateMemo = OFM_TILE_TEMPLATE_FALLBACK
+    this.ofmTemplateFailedAt = this.now()
     return OFM_TILE_TEMPLATE_FALLBACK
   }
 
-  /** 실시간 타일 1개 → 도로선(메모 → IndexedDB 20 MiB LRU 캐시 → 네트워크). 실패는 null. */
+  /** 실시간 타일 1개 → 도로선(메모 LRU 48개 → IndexedDB 20 MiB LRU 캐시 → 네트워크). 실패는 null. */
   private async fetchOfmTileLines(
     tile: OfmTile, template: string, deadline: number, signal?: AbortSignal,
   ): Promise<RoadLine[] | null> {
@@ -608,7 +695,8 @@ export class ToiletDataLoader {
   /**
    * 현재 위치 주변 도로선 — 공급 우선순위(v0.5.2):
    *   1) 한국 `roads/kr` → 2) 휴대폰 IndexedDB 오프라인 도로 팩 → 3) OpenFreeMap 실시간 z13(autoLive ≠ false) → 4) null
-   * 해외에서는 roads/kr 요청을 보내지 않는다(0회).
+   * 해외에서는 roads/kr 요청을 보내지 않는다(0회). v0.6.0: isKorea 경계를 KR_BBOXES 로 보정해
+   * 쓰시마·규슈(후쿠오카·시모노세키 등)는 해외 경로(오프라인 팩·OFM)로 간다.
    */
   async loadRoadLinesAround(lat: number, lon: number, opts: RoadLinesOpts = {}): Promise<RoadLine[] | null> {
     if (isKorea(lat, lon)) return this.loadKrRoadLines(lat, lon)

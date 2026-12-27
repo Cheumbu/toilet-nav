@@ -209,26 +209,73 @@ export function formatClockInZone(date: Date, timeZone?: string | null): string 
 }
 
 /**
+ * v0.6.0(BUG-12) — 규칙 경계 시각 목록(주간 0..10079 분, 정렬·중복 제거).
+ * 상태는 규칙의 시작·종료 경계에서만 바뀌므로(`24/7` 는 {0} 하나), 1분 단위 11,520회 루프 없이
+ * 이 경계들만 평가하면 다음 전환을 찾는다.
+ */
+export function scheduleBoundaries(sch: Schedule): number[] {
+  const set = new Set<number>()
+  const add = (wd: number, minute: number): void => {
+    const m = (((wd % 7) + 7) % 7) * 1440 + minute
+    set.add(((m % 10080) + 10080) % 10080)
+  }
+  for (const rule of sch.rules) {
+    for (const wd of rule.days) {
+      if (!Number.isFinite(wd)) continue
+      for (const tr of rule.ranges) {
+        if (!tr.overnight) {
+          add(wd, tr.start)
+          add(wd, tr.end) // end === 1440 → 다음 날 00:00
+        } else {
+          add(wd, tr.start)
+          add(wd + 1, tr.end)
+        }
+      }
+    }
+  }
+  return [...set].sort((a, b) => a - b)
+}
+
+/**
+ * 다음 전환까지 남은 분과 그 때의 상태 — 경계 시각만 오름차순으로 검사한다.
+ * 전환이 없으면 null(예: 24/7, 또는 매일 같은 상태).
+ */
+export function nextChangeAt(
+  sch: Schedule, weekday: number, minute: number,
+): { deltaMin: number; status: OpenOnly } | null {
+  const cur = stateAt(sch, weekday, minute)
+  const curAbs = weekday * 1440 + minute
+  const cands = scheduleBoundaries(sch)
+    .map((b) => {
+      let delta = (((b - curAbs) % 10080) + 10080) % 10080
+      if (delta === 0) delta = 10080
+      return { b, delta }
+    })
+    .sort((a, b) => a.delta - b.delta)
+  for (const c of cands) {
+    const total = curAbs + c.delta
+    const wd = Math.floor(total / 1440) % 7
+    const mm = ((total % 1440) + 1440) % 1440
+    const st = stateAt(sch, wd, mm)
+    if (st !== cur) return { deltaMin: c.delta, status: st }
+  }
+  return null
+}
+
+/**
  * opening_hours 평가. now(절대 시각)와 시설 timezone 으로 'open' | 'closed' | 'unknown' 과 다음 전환을 돌려준다.
- * nextChange 탐색은 시작 시각의 로컬 벽시계에 분을 더해 가며 계산한다(8일 이내 DST 전환은 시간 오차 가능).
+ * nextChange 는 규칙 경계 시각만 계산한다(v0.6.0 — 1분 단위 11,520회 루프 제거).
+ * 시작 시각의 로컬 벽시계에 분을 더해 계산한다(주간 안 DST 전환은 시간 오차 가능).
  */
 export function evaluateOpeningHours(expr: string | null | undefined, now: Date = new Date(), timeZone?: string | null): OpeningEvaluation {
   const sch = parseOpeningHours(expr)
   if (!sch) return { status: 'unknown' }
   const { weekday, minute } = zonedWeekdayMinute(now, timeZone)
   const cur = stateAt(sch, weekday, minute)
-  const maxMin = 8 * 1440
-  let nextChange: NextChange | undefined
-  for (let k = 1; k <= maxMin; k++) {
-    const total = minute + k
-    const wd = (weekday + Math.floor(total / 1440)) % 7
-    const mm = total % 1440
-    const st = stateAt(sch, wd, mm)
-    if (st !== cur) {
-      nextChange = { at: new Date(now.getTime() + k * 60000), status: st }
-      break
-    }
-  }
+  const nxt = nextChangeAt(sch, weekday, minute)
+  const nextChange: NextChange | undefined = nxt
+    ? { at: new Date(now.getTime() + nxt.deltaMin * 60000), status: nxt.status }
+    : undefined
   return { status: cur, nextChange }
 }
 

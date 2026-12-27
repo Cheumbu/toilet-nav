@@ -51,8 +51,23 @@ export const ROADS_REGION_MARGIN_DEG = 0.01
 /** 글로벌 공간 인덱스(v0.5.0) — odbl 레이어의 `geoindex.<sha12>.json.gz`. manifest.geoindex.file 우선. */
 export const GEOINDEX_DEFAULT_FILE = 'geoindex.json.gz'
 
-/** 한국(제주·울릉도·독도 포함) 대략 상자 — 서울 레이어·간선 roads 약도 로드 여부 판단용 */
-export const KR_BBOX: [number, number, number, number] = [33.0, 124.0, 39.0, 132.5]
+/**
+ * v0.6.0 — 한국 판정 상자들 [south, west, north, east] (제주·울릉도·독도 포함).
+ *  - v0.5.x 의 단일 사각형 [33.0, 124.0, 39.0, 132.5] 은 쓰시마(34.1~34.7N, 129.2~129.5E)와
+ *    규슈·야마구치·히로시마(33.0~34.8N, 130~132.5E)까지 포함해 isKorea 가 오판했다(감사 지적).
+ *  - 본토는 위도 띠로 나눠 남해안(33.9~35.0N)은 거제(128.85E)까지, 동해안은 129.7E 까지만 포함한다.
+ *    → 쓰시마 최서단(129.17E)은 남해안 띠 밖, 규슈·혼슈 서단은 위도 띠 밖.
+ */
+export const KR_BBOXES: Array<[number, number, number, number]> = [
+  [33.90, 125.00, 35.00, 128.85], // 남해안 본토 — 제주·거제 포함, 쓰시마 제외
+  [35.00, 124.50, 36.60, 129.65], // 충청·경상 남부 (부산·울산·포항)
+  [36.60, 124.50, 38.65, 129.70], // 수도권·강원 (백령도 포함)
+  [33.05, 126.10, 33.62, 127.00], // 제주도
+  [37.40, 130.70, 37.60, 131.00], // 울릉도
+  [37.20, 131.80, 37.30, 131.90], // 독도
+]
+/** 한국 상자들의 바깥 상자(문서·개요용 — isKorea 판정에는 쓰지 않는다) */
+export const KR_BBOX: [number, number, number, number] = [33.05, 124.50, 38.65, 131.90]
 
 /** Network timeouts (audit P1-6): per-host 4 s, whole request (all fallbacks) 15 s. */
 export const HOST_TIMEOUT_MS = 4000
@@ -83,6 +98,22 @@ export const DEFAULT_AUTO_LIVE_ROADS = true
 
 /** IndexedDB per-layer cache cap (20 MB total, LRU) */
 export const CACHE_MAX_BYTES = 20 * 1024 * 1024
+
+/** v0.6.0 — IndexedDB 스키마 이름·버전 (v1 → v2: 메타 스토어·stats·[layer, at] 인덱스 추가, 무손실 마이그레이션) */
+export const CACHE_DB_NAME = 'toilet-nav-cache'
+export const CACHE_DB_VERSION = 2
+export const OFFLINE_ROADS_DB_NAME = 'toilet-nav-offline-roads'
+export const OFFLINE_ROADS_DB_VERSION = 2
+
+/** v0.6.0 — 한국 roads/kr 번들 디코드 결과 LRU 메모 캐시 (반복 IndexedDB 읽기·gzip 재해제 제거) */
+export const BUNDLE_MEMO_MAX_ENTRIES = 12
+export const BUNDLE_MEMO_MAX_BYTES = 8 * 1024 * 1024
+/** 디코드 메모리 추정 배수(압축 크기 × 3) — 디코드 JSON 은 압축보다 대략 2~3배 */
+export const BUNDLE_DECODE_WEIGHT_FACTOR = 3
+/** v0.6.0 — OpenFreeMap 타일 디코드 메모 캐시 상한(항목 수, LRU) */
+export const OFM_TILE_MEMO_MAX_ENTRIES = 48
+/** v0.6.0 — TileJSON 조회 실패 후 재시도까지 기다리는 시간(ms) — 1회 실패로 세션 내내 고정되지 않는다 */
+export const OFM_TILEJSON_RETRY_MS = 60_000
 
 /** G2 glasses screen and sketch image size */
 export const G2_SCREEN_WIDTH = 576
@@ -142,7 +173,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.5.4'
+export const APP_VERSION = '0.6.0'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100

@@ -1,5 +1,13 @@
 # toilet-nav app — Even Hub app (G2 glasses UI + source-only web companion)
 
+> **v0.6.0** — cache & storage redesign + remaining v0.5.3-audit P1/P2 structure fixes: IndexedDB cache v2 (`meta` store · `stats` counters ·
+> `[layer, at]` index-cursor eviction · lossless v1→v2 migration); offline road-pack store v2 (`bundle_meta` + `by_pack` index · `stats`
+> counters · city staging `beginPack`/`commitPack`/`abortPack` · `cleanupOrphans`); `QuotaExceededError` told apart from other errors and
+> memory-only fallback (`ResilientLayerCache` / `ResilientOfflineRoadPackStore`); Korean `roads/kr` bundle LRU (12 entries / 8 MiB) and
+> in-flight sharing; OFM tile memo capped at 48 and TileJSON 60 s backoff; boundary-based opening-hours `nextChange`; corrected Korea
+> boundary `KR_BBOXES` (Tsushima/Kyushu excluded); `redactSecrets` hardening tests; phone road-pack progress `role="status"` /
+> `aria-live="polite"`, flag `aria-hidden` + country name, 44 px touch targets (`index.html`).
+>
 > **v0.5.4** — stability & clarity patch (4-agent audit P0-13 + core UX): one serial SDK transport executor for create/rebuild/`textContainerUpgrade`/image/loading-dot sends with `pageEpoch` screen-generation checks and latest-render coalescing; `displayedEntries` list snapshot; reroute refusal/failure keeps the route and shows a `routeNotice` line; `navEpoch` + request-id session isolation; exit-dialog & OS-menu generation guards; rebuild/text-upgrade recovery (`lastSpec=null`); overnight closing rule; `roadCacheKey` with span; corrupt gzip/JSON cache repair; two-line turn guidance (`dirWord` / `dirDist`); list rows `25m · name · status · tag` at `LIST_Y` 48; loading notice `오프라인 도로 팩` and 1,000 ms dots; `주변에 없음` auto re-search; detail body status → hours → tags; message-card next action; diagnostics ko/en/ja; companion map DOM + OpenMapTiles credit.
 >
 > **v0.5.3** replaced the loading screen with the confirmed **1안 design** (`위치 핀 + 화장실 픽토그램`):
@@ -86,6 +94,8 @@ app/
 ├── vite.config.ts              G2 build → dist/
 ├── vite.web.config.ts          companion build → dist-web/
 ├── src/
+│   ├── core/lru.ts             v0.6.0 BoundedLru (entry + weight capped LRU for bundle/tile memos)
+│   ├── data/idb-util.ts        v0.6.0 IndexedDB request/transaction helpers + QuotaExceededError detection
 │   ├── main.ts                 G2 entry: bridge wait with retry (3 s × 4) → glasses plugin; retryable error screen
 │   ├── web.ts                  companion entry (imports maplibre-gl CSS + companion/) — build:web only
 │   ├── config.ts               data URLs (Cheumbu, toilet-nav, data-2026.12.27.4), KR_BBOX, OFM tile URLs/limits, timeouts, radii, constants
@@ -122,7 +132,7 @@ app/
 │       ├── map.ts              MapLibre GL JS + OpenFreeMap → road sketch → point sketch fallback chain
 │       ├── sketch-canvas.ts    draws the sketch model on the phone canvas
 │       └── companion.ts        phone UI (list, detail, map, language, credits, privacy text); no default city; debounced updates (100 m / 15 s); request generation guard
-└── tests/                      vitest — 42 files, 518 tests (incl. ofm, roads-regions, phone-road-packs, loading-notice, road-settings, roads-async, v054-regression)
+└── tests/                      vitest — 46 files, 573 tests (incl. ofm, roads-regions, phone-road-packs, loading-notice, road-settings, roads-async, v054-regression, v060-cache-idb, v060-offline-store, v060-loader-memo, v060-lru + helpers/fake-indexeddb.ts)
 ```
 
 ## Glasses screen flow (src/glasses/plugin.ts) — gesture contract v1 (v0.5.1)
@@ -201,6 +211,9 @@ app/
 - Actual G2 glyph count per line, line wrapping, and the 999-byte simulator
 - Long-press back from detail and double-tap exit on a real G2 device; `.ehpk` install and the lock-screen test
 - OpenFreeMap tiles/glyphs/sprites CORS and MapLibre WebGL performance on a phone (web companion only)
+- v0.6.0 on device: v1→v2 cache/offline-store migration on a device with existing caches and saved city packs, `저장 공간이 부족해요` on a
+  full store, partial-download cleanup after an app kill, screen-reader announcement of road-pack progress + country name, 44 px touch
+  targets, and the corrected Korea boundary (Tsushima/Fukuoka take the overseas path).
 - v0.5.4 on device: two-line turn guidance on the 156 px column, list rows with the facility name (5 rows, LIST_Y 48), the 1,000 ms dot
   cycle, the reroute refusal notice line and the `주변에 없음` auto re-search.
 - v0.5.3 on device: the loading pin art (`loadingArt` image container 96×110 at x=240, y=12 — placement, crispness over BLE,

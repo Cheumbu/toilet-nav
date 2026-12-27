@@ -3,8 +3,7 @@
 [한국어 README](README.ko.md) · Source: `https://github.com/Cheumbu/toilet-nav` · Site: `https://cheumbu.github.io/toilet-nav/`
 
 > **Unofficial community project.** Not affiliated with or endorsed by Even Realities, OpenStreetMap, Seoul Metropolitan Government,
-> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.5.4, data `2026.12.27.4`) — public repository and Pages, plus private
-> (not public) Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 / v0.5.1 / v0.5.2 / v0.5.3 / v0.5.4 for testing on the author's own glasses.**
+> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.6.0, data `2026.12.27.4`) — public repository and Pages, plus Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 / v0.5.1 / v0.5.2 / v0.5.3 / v0.5.4 (private) and **v0.6.0 promoted to Beta** (not submitted for Public review) for testing on the author's own glasses.**
 
 **Toilet Nav** is a free, open-source companion app for Even Realities G2 smart glasses.
 The phone does the computing (through the Even Hub bridge); the glasses show a short list, distance and direction, and a tiny road sketch.
@@ -12,7 +11,7 @@ No account, no ads, and **in the default mode (no API key) your exact location i
 The optional **walking-directions mode is BYOK** (bring your own key): if you save your own ORS/HeiGIT or TMAP key, start and end coordinates go
 **directly from your phone to that provider only when you start a route** — no developer server, no bundled key, no shared free routing server.
 
-## What it does (v0.5.4 G2 build · worldwide 212 regions · overseas road sketch (live z13 · offline packs) · loading screen 1안 · two-line turn guidance · gesture contract v1 + BYOK walking directions)
+## What it does (v0.6.0 G2 build · worldwide 212 regions · cache & storage redesign · overseas road sketch (live z13 · offline packs) · loading screen 1안 · two-line turn guidance · gesture contract v1 + BYOK walking directions)
 
 1. **Nearest public toilets first** — sorted from the phone's location in any of the 212 covered regions. Opening status is *hours-based*:
    derived from each facility's published schedule in its own timezone — *Hours-based open* / *Hours-based closed* /
@@ -69,6 +68,16 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
 11. **Offline road packs + phone settings screen (v0.5.2)** — small arterial packs for **15 overseas travel destinations** (Tokyo · Osaka · Kyoto · Fukuoka · Taipei · Hong Kong · Singapore · Bangkok · Paris · London · New York · Sydney · Rome · Madrid · Berlin) are prebuilt under `roads/regions/` (15 regions · 38 bundles · 760 tiles · 352,537 lines · **2.90 MB gzip**, same encoding and DP 20 m as `roads/kr`). The phone WebView has a separate **`[오프라인 도로 팩]`** section (distinct from diagnostics and routing settings, high-contrast dark, AA 4.5:1+) with the `자동 도로 정보 받기 (OFM 실시간)` ON/OFF toggle, `사용량 / 50.0 MB`, per-city flag · name · expected size · `저장됨` badge · `% / MB` progress · `다운로드` / `다시 받기` / `삭제` buttons and the `© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles` credit. The store is a **separate IndexedDB `toilet-nav-offline-roads` (50 MiB cap)** and best-effort (the OS may clear it; just download again). With the toggle OFF no live request is sent — only saved offline packs are used.
 
 12. **Stability & clarity patch (v0.5.4)** — from the four-agent v0.5.3 audit: one serial SDK transport executor for every create/rebuild/`textContainerUpgrade`/image/loading-dot send, with a screen generation (`pageEpoch`) checked before each SDK call so late work from a previous screen can never overwrite the current one, and latest-render coalescing; list taps resolve against the exact rows drawn on the glass (`displayedEntries`); reroute refusal or failure keeps an existing route and shows a short notice (`18초 후 재탐색 가능`, `재탐색 한도 · 경로 유지`, `연결 안 됨 · 경로 유지`, `재탐색 실패 · 경로 유지` …) instead of falling back; navigation requests are owned by `navEpoch` + a request id; the exit dialog and OS-menu generation are guarded and a failed rebuild/text upgrade resets and re-applies the screen; overnight closing rules (`Fr 20:00-02:00 off`) apply to the following day; the road cache key includes the sketch span; corrupt cached packs are deleted and fetched once more; turn guidance is split into two 156 px lines (direction word / distance phrase) with no truncation; list rows are `25m · name · status · tag` at `LIST_Y` 48; the `주변에 없음` screen re-searches after moving 100 m and 15 s; the detail body order is status → hours → tags; message cards carry a one-line next action; the phone diagnostic page is localised (ko/en/ja); the phone companion map keeps its DOM and shows `© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles`.
+13. **Cache & storage redesign (v0.6.0)** — the 20 MB on-device cache (`toilet-nav-cache`, DB v2) keeps a small `meta` store,
+    `stats` byte counters and a `[layer, at]` index cursor, so each `put` reads one stats record and evicts oldest-first instead of
+    calling `getAll()` over the whole cache; existing v1 entries are migrated in place. The 50 MiB offline road-pack store
+    (`toilet-nav-offline-roads`, DB v2) tracks bundle sizes in counters (no `getAll`/`slice` per bundle), stages city downloads
+    (`beginPack` → `commitPack` / `abortPack`) and cleans up orphan bundles; storage-quota errors show a dedicated message and
+    IndexedDB failures fall back to memory-only. Korean `roads/kr` bundles are decoded once into a 12-entry / 8 MiB LRU, OFM tile
+    decode memory is capped at 48 tiles, and a failed TileJSON lookup retries after 60 s. Opening-hours next-change is computed
+    from rule boundaries (no 11,520-step minute loop), and the Korea boundary (`KR_BBOXES`) no longer includes Tsushima or Kyushu.
+    Phone road-pack screen: progress announced with `role="status"` / `aria-live="polite"`, flag emoji `aria-hidden` with the
+    country name beside the city, 44 px touch targets; `redactSecrets` regression tests cover timeout, JSON-parse and stack errors.
 
 ## Architecture
 
@@ -183,15 +192,19 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
   errors) — the app then says “No toilets within 1.5 km”. Hong Kong/Macau facilities are stored in the `cn` region packs (no
   separate `hk`/`mo` code). TMAP walking routes are Korea only (ORS works worldwide).
 - **Not yet verified on hardware:** Even Hub WebView location bridge, 4-bit sketch upload, G2 glyph wrapping, lock-screen
-  behaviour and `.ehpk` install. **v0.5.4 on-device checks open:** two-line turn guidance on the 156 px column (direction word / distance phrase), list rows
+  behaviour and `.ehpk` install. **v0.6.0 on-device checks open:** cache/store v2 migration on a device that already holds v1 caches
+  and offline packs (no re-download after the update), the 50 MiB store staging (`저장 공간이 부족해요` on a full store, partial
+  download cleanup after an app kill), the phone road-pack progress announcement and country-name reading, 44 px buttons, and the
+  corrected Korea boundary (Tsushima/Fukuoka open the overseas path instead of `roads/kr`).
+  **v0.5.4 on-device checks open:** two-line turn guidance on the 156 px column (direction word / distance phrase), list rows
   with the facility name (`25m · name · status · tag`) on the 5-row list, the 1,000 ms dot cycle, the reroute refusal notice line
   (`18초 후 재탐색 가능` etc.) and the `주변에 없음` auto re-search.
   **v0.5.3 on-device checks still open:** the loading pin art (image container 96×110 at x=240,
   y=12 — placement, crispness over BLE, 4-bit nibble order) and the 3-dot cycle timing/centring in the G2 font.
   **v0.5.2 on-device checks still open:** direct OpenFreeMap z13 GET (whitelist · CORS ·
   Referer/UA), overseas road sketch legibility, IndexedDB 50 MiB offline pack store/eviction, the phone `[오프라인 도로 팩]`
-  screen, and the centred two-line loading notice. Private Even Hub builds (v0.2.0 … v0.5.4) are uploaded for the author's own
-  glasses; nothing has been submitted to Beta or Public yet (Public/Beta submission stays on hold until the v0.6.0 cache/meta-store work).
+  screen, and the centred two-line loading notice. Even Hub builds (v0.2.0 … v0.5.4 private, **v0.6.0 promoted to Beta**) are uploaded for the author's own
+  glasses; nothing has been submitted for Public review yet.
 
 ## Repository layout
 

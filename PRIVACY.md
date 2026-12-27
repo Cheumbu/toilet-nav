@@ -1,6 +1,6 @@
 # Privacy Policy — Toilet Nav (Even Realities G2 companion app)
 
-- Effective date: 2026-12-27 · This version: 2026-12-27 (v0.5.4, data `2026.12.27.4`)
+- Effective date: 2026-12-27 · This version: 2026-12-27 (v0.6.0, data `2026.12.27.4`)
 - App: Toilet Nav (공공 화장실 내비) — an unofficial, non-commercial open-source
   companion app for Even Realities G2 smart glasses. Not affiliated with or
   endorsed by Even Realities, any government body, HeiGIT / openrouteservice or SK open API.
@@ -40,9 +40,9 @@
 |---|---|---|
 | Location (GPS/network) | Sort nearby toilets by distance, compute direction, draw the sketch and the arrival hint; and while you walk a route, project your position onto the route (local calculation only — no per-second API call) | Phone memory during the session only — not stored, not transmitted to the developer |
 | Location while the app is open | Updated while you move (distance filter) so the list and sketch follow you | Memory only |
-| Downloaded toilet / road packs | Offline lists, nearby search, glasses road sketch | App cache on your device (IndexedDB, capped at 20 MB with LRU eviction); you can clear app data at any time |
+| Downloaded toilet / road packs | Offline lists, nearby search, glasses road sketch | App cache on your device (IndexedDB, capped at 20 MB with LRU eviction; a small on-device index of the cached file sizes and access times sits beside the cached bytes); you can clear app data at any time |
 | Overseas road tiles (OpenFreeMap z13) | Road sketch for overseas positions | In the same on-device 20 MB LRU cache only (no developer server); the tile coordinates sent to OpenFreeMap identify an area of roughly 2–5 km, not your exact position |
-| Offline road packs you downloaded (city bundles) | Draw the road sketch without internet; the list of saved cities could hint at a place of interest to someone with access to this device | Separate on-device IndexedDB `toilet-nav-offline-roads` (capped at 50 MiB, best-effort — the OS may remove it); delete any city with **삭제** or by uninstalling the app |
+| Offline road packs you downloaded (city bundles) | Draw the road sketch without internet; the list of saved cities could hint at a place of interest to someone with access to this device | Separate on-device IndexedDB `toilet-nav-offline-roads` (capped at 50 MiB, best-effort — the OS may remove it; a small on-device index of bundle sizes and unfinished downloads sits beside the bundles and is cleaned up); delete any city with **삭제** or by uninstalling the app |
 | Road setting: automatic road layer on/off (`tn.roads.v1.autoLive`) | Remember your choice so overseas live road requests are skipped when off | Even Hub host local storage on this device only |
 | Routing settings (opt-in, BYOK): chosen provider (`ors` or `tmap`), the API key you pasted, the one-time coordinate-transfer consent flag | Save your choice so walking directions work after a restart; send requests with your own key | Even Hub host local storage on this device only (`tn.routing.v1.*` keys); never sent to the developer; delete with **Delete key** or by uninstalling the app |
 | Daily call counter `{date, count}` (no coordinates, no key) | Enforce the app's own daily cap of 50 route calls | Same on-device storage; resets when the local date changes |
@@ -148,7 +148,9 @@ offline road packs, and updated this policy accordingly; v0.5.4 made no change t
 sent — it corrects stale wording about how a walking route is started (a tap on the move screen, or the
 **경로 탐색 / Find route** item in the tap-then-hold menu) and restates that the automatic overseas road
 layer (on by default) sends z13 grid-tile coordinates to `tiles.openfreemap.org` with no developer server
-involved).
+involved; v0.6.0 made no change to what is collected or sent — it only restructures the on-device cache
+(a small index of cached file sizes and access times beside the cached bytes, and a memory-only fallback
+when on-device storage is unavailable or full) and changes no data category, recipient or retention rule).
 
 ## 9. Data sources, licenses and disclaimers
 

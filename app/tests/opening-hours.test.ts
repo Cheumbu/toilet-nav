@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  evaluateOpeningHours, formatClockInZone, isOpen, parseOpeningHours, stateAt, zonedWeekdayMinute,
+  evaluateOpeningHours, formatClockInZone, isOpen, nextChangeAt, parseOpeningHours, scheduleBoundaries, stateAt, zonedWeekdayMinute,
 } from '../src/core/opening-hours.ts'
 
 const KST = (s: string) => new Date(s) // ISO with +09:00
@@ -103,5 +103,81 @@ describe('opening_hours 평가 (Python 파서 이식)', () => {
     expect(stateAt(sch, 0, 9 * 60)).toBe('open')
     expect(stateAt(sch, 0, 18 * 60)).toBe('closed')
     expect(stateAt(sch, 5, 10 * 60)).toBe('closed')
+  })
+})
+
+describe('v0.6.0 BUG-12 — nextChange 규칙 경계 계산 (1분 단위 11,520회 루프 제거)', () => {
+  /** v0.5.x 방식 그대로의 기준 구현(순수, 비교용) */
+  function bruteNext(sch: ReturnType<typeof parseOpeningHours> & object, weekday: number, minute: number): { deltaMin: number; status: 'open' | 'closed' } | null {
+    const cur = stateAt(sch, weekday, minute)
+    for (let k = 1; k <= 8 * 1440; k++) {
+      const total = minute + k
+      const wd = (weekday + Math.floor(total / 1440)) % 7
+      const mm = total % 1440
+      const st = stateAt(sch, wd, mm)
+      if (st !== cur) return { deltaMin: k, status: st }
+    }
+    return null
+  }
+
+  it('24/7 · 경계 목록이 작다 — 24/7 은 날짜 경계 7개, Mo-Fr 09-18 은 주당 10개', () => {
+    expect(scheduleBoundaries(parseOpeningHours('24/7')!)).toEqual([0, 1440, 2880, 4320, 5760, 7200, 8640])
+    expect(scheduleBoundaries(parseOpeningHours('Mo-Fr 09:00-18:00')!)).toEqual([
+      540, 1080, 1980, 2520, 3420, 3960, 4860, 5400, 6300, 6840,
+    ])
+    expect(scheduleBoundaries(parseOpeningHours('24/7; Su off')!).length).toBeLessThanOrEqual(7)
+    const all = parseOpeningHours('24/7')!
+    expect(nextChangeAt(all, 0, 0)).toBeNull()
+    expect(nextChangeAt(all, 3, 725)).toBeNull()
+    expect(evaluateOpeningHours('24/7', KST('2026-12-21T10:00:00+09:00'), 'Asia/Seoul').nextChange).toBeUndefined()
+  })
+
+  it('대표 일정 — 다음 전환 시각(자정 넘김·주간 경계 포함)', () => {
+    const tz = 'Asia/Seoul'
+    // 금 19:00 닫힘 → 다음 열림은 월 09:00
+    const fri = evaluateOpeningHours('Mo-Fr 09:00-18:00', KST('2026-12-25T19:00:00+09:00'), tz)
+    expect(fri.status).toBe('closed')
+    expect(fri.nextChange?.status).toBe('open')
+    expect(formatClockInZone(fri.nextChange!.at, tz)).toBe('09:00')
+    expect(new Date(fri.nextChange!.at.getTime() + 9 * 3600_000).toISOString().slice(0, 10)).toBe('2026-12-28') // Mon
+    // 자정 넘김 닫힘 반영 — 토 01:00 닫힘 → 02:00 열림
+    const sat = evaluateOpeningHours('24/7; Fr 20:00-02:00 off', KST('2026-12-26T01:00:00+09:00'), tz)
+    expect(sat.status).toBe('closed')
+    expect(sat.nextChange?.status).toBe('open')
+    expect(formatClockInZone(sat.nextChange!.at, tz)).toBe('02:00')
+    // 일요일 하루 종일 닫힘 — 토 12:00 → 일 00:00 닫힘, 일 12:00 → 월 00:00 열림
+    const sun = evaluateOpeningHours('24/7; Su off', KST('2026-12-26T12:00:00+09:00'), tz)
+    expect(sun.nextChange?.status).toBe('closed')
+    expect(formatClockInZone(sun.nextChange!.at, tz)).toBe('00:00')
+    expect(new Date(sun.nextChange!.at.getTime() + 9 * 3600_000).toISOString().slice(0, 10)).toBe('2026-12-27')
+    const mon = evaluateOpeningHours('24/7; Su off', KST('2026-12-27T12:00:00+09:00'), tz)
+    expect(mon.nextChange?.status).toBe('open')
+    expect(new Date(mon.nextChange!.at.getTime() + 9 * 3600_000).toISOString().slice(0, 10)).toBe('2026-12-28')
+  })
+
+  it('기준 구현(1분 루프)과 전 주간 표본에서 완전히 같다 — 모든 일정·요일·시각', () => {
+    const exprs = [
+      '24/7',
+      'Mo-Fr 09:00-18:00',
+      '24/7; Su off',
+      '24/7; Fr 20:00-02:00 off',
+      'Mo,We,Fr 09:00-12:00',
+      'Fr-Sa 20:00-02:00',
+      'Mo-Fr 09:00-18:00; Sa 10:00-14:00; Su off',
+      '24/7; Fr 20:00-02:00 off; Sa 09:00-12:00 off',
+      'Su 00:00-24:00',
+      'Mo-Fr 00:00-12:00,13:00-24:00',
+    ]
+    for (const expr of exprs) {
+      const sch = parseOpeningHours(expr)!
+      expect(sch, expr).not.toBeNull()
+      for (let wd = 0; wd < 7; wd++) {
+        for (let minute = 0; minute < 1440; minute += 30) {
+          const got = nextChangeAt(sch, wd, minute)
+          const want = bruteNext(sch, wd, minute)
+          expect(got, `${expr} wd${wd} ${minute}`).toEqual(want)
+        }
+      }
+    }
   })
 })

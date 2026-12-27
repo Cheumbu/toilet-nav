@@ -43,7 +43,7 @@ jobs:
       - run: npm ci
       - name: Type-check (tsc --noEmit)
         run: npm run typecheck
-      - name: Tests (vitest, 42 files / 518 tests incl. site/ global integration + geoindex + BYOK routing + gesture contract v1 + OFM z13 parser + offline road packs + phone road-pack UI + loading screen 1안 + dark-theme contrast + v0.5.4 SDK queue/pageEpoch + reroute refusal + navigation session isolation + corrupt-cache repair + phone-diag i18n)
+      - name: Tests (vitest, 46 files / 573 tests incl. site/ global integration + geoindex + BYOK routing + gesture contract v1 + OFM z13 parser + offline road packs + phone road-pack UI + loading screen 1안 + dark-theme contrast + v0.5.4 SDK queue/pageEpoch + reroute refusal + navigation session isolation + corrupt-cache repair + phone-diag i18n + v0.6.0 IndexedDB cache/store v2 migration · LRU · QuotaExceededError · memory fallback · bundle/tile memo caps · TileJSON backoff · opening-hours boundaries · KR_BBOXES boundary · redact hardening · phone a11y/44px)
         run: npm test
       - name: Production build (vite build)
         run: npm run build

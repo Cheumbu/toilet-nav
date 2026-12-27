@@ -1,5 +1,65 @@
 # Changelog
 
+## [0.6.0] — 2026-12-27 (data `2026.12.27.4`, unchanged) — cache & storage redesign + remaining audit P1/P2 structure fixes
+
+First build promoted to Even Hub **Beta** (Promote to Beta after Private upload; no Public submission, no forum post, the
+`Privacy and terms` public phone number stays blank by the owner's decision — SEC-03). Data tag `data-2026.12.27.4`, site data
+(`odbl/`, `public-seoul/`, `roads/`) and gesture contract v1 (tap = forward, double-tap = back / exit confirm only at roots,
+tap-then-hold = OS menu) are unchanged.
+
+### Cache v2 — IndexedDB meta store · stats counters · `[layer, at]` index cursor eviction (`src/data/cache.ts`, BUG-04)
+- DB `toilet-nav-cache` v1 → v2: `entries` (bytes only) · `meta` (key · layer · size · at only) · `stats` (total bytes,
+  per-layer bytes, entry count). Indexes `by_at` and **`by_layer_at`** (`['layer', 'at']`).
+- `put` no longer calls `getAll()` over the 20 MiB cache: it reads the single `stats` record, evicts oldest-first with a
+  per-layer `[layer, at]` index cursor (k-way merge by `at`), and writes blob + meta + stats in one `readwrite` transaction.
+  `get` touches only `meta.at`; `delete`/`clear(layer)` use the same index cursor; `bytesUsed`/`layerBytes` read `stats` (O(1)).
+- `onupgradeneeded` walks the v1 `entries` cursor once to build `meta` and `stats` — existing cached packs survive (lossless).
+- `QuotaExceededError` is handled separately: older entries are evicted further (down to a quarter, then all) and the write is
+  retried; a persisting quota error is surfaced as such. `ResilientLayerCache` degrades to a memory-only cache when IndexedDB
+  cannot be opened or fails with a non-quota error (corrupt DB, private browsing); cache writes never fail a data load.
+
+### Offline road-pack store v2 — counters · staging · orphan cleanup (`src/data/roads-regions.ts`, BUG-05 · DEV-03)
+- DB `toilet-nav-offline-roads` v1 → v2: added `bundle_meta` (+`by_pack` index), `staging`, `stats`. `putBundle` reads one
+  `stats` record and one `bundle_meta` record instead of `getAll()` over the up-to-50 MiB `blobs` store and no longer copies
+  bytes with `slice()`. `deletePack` deletes only that city through the `by_pack` cursor.
+- City staging: `beginPack(id)` (clears the previous bundles/meta and marks an unfinished download) → `putBundle` →
+  `commitPack(meta)` (atomic) or `abortPack(id)`; `cleanupOrphans(now)` removes bundles with no committed meta and staging
+  older than one hour. The phone road-pack screen runs cleanup on mount and aborts staging on failure or cancel.
+- `OfflineStorageFullError` (50 MiB cap) and browser `QuotaExceededError` (name/code 22/1014) now show the dedicated
+  `저장 공간이 부족해요` message instead of `받기 실패 · 다시 시도`; `ResilientOfflineRoadPackStore` falls back to memory when
+  IndexedDB is unavailable.
+
+### Memory caps — Korean road-bundle LRU · OFM tile memo LRU · TileJSON backoff (`src/data/loader.ts`, `src/core/lru.ts`, BUG-02)
+- New `BoundedLru` (entry cap + weight cap). Korean `roads/kr` decoded bundles are cached in a 12-entry / 8 MiB LRU with
+  in-flight promise sharing, so walking inside a bundle no longer re-reads IndexedDB or re-gunzips on every redraw; one
+  failed bundle is skipped while the others still draw; `clearMemo()` drops the cache.
+- `ofmTileMemo` is capped at 48 tiles (LRU); the TileJSON template is no longer pinned for the session after one failure —
+  it falls back to the measured template and retries after 60 s.
+
+### `nextChange` from rule boundaries (`src/core/opening-hours.ts`, BUG-12)
+- Replaced the 1-minute loop (up to 11,520 `stateAt` calls) with `scheduleBoundaries()` + `nextChangeAt()`: only rule
+  start/end boundaries (weekly cycle) are evaluated in order; 24/7 returns `undefined` after a handful of checks. A
+  brute-force equivalence test covers 10 schedules × every weekday × half-hour samples.
+
+### Corrected Korea boundary (`src/config.ts` `KR_BBOXES`, `src/data/loader.ts`)
+- The single rectangle `[33.0, 124.0, 39.0, 132.5]` also matched Tsushima (Japan) and Kyushu/Yamaguchi/Hiroshima, so
+  `isKorea` sent those overseas positions down the Korea path (roads/kr, TMAP gate, Seoul layer). `KR_BBOXES` now uses a
+  south-coast band (to Geoje, 128.85°E), central/southern band, capital/Gangwon band, and separate boxes for Jeju, Ulleungdo
+  and Dokdo. Regression tests cover Tsushima, Fukuoka, Shimonoseki, Hiroshima, Nagasaki, Qingdao, Weihai, Osaka and 12
+  Korean points.
+
+### Security · accessibility · docs
+- `redactSecrets` hardened and regression-tested for timeout messages, JSON-parse error bodies (plain and escaped
+  `"key":"…"` dumps), exception stacks with `Authorization`/`appKey`, unlabelled `Bearer` tokens and JWT-shaped tokens.
+- Phone road-pack screen: download progress has `role="status"` + `aria-live="polite"`; the flag emoji is `aria-hidden`
+  with the country name (Intl.DisplayNames) beside the city for screen readers; buttons and selectable rows have 44 px
+  touch targets.
+- Docs and versions: `README.md`, `README.ko.md`, `app/README.md`, `docs/ARCHITECTURE.md`, `docs/EVEN_HUB_SUBMISSION_CHECKLIST.md`
+  (incl. the ToS §4.2 review note — no in-app key, optional BYOK in host localStorage), `PRIVACY.md`, `site/index.html`,
+  `site/privacy.html`, `ci.yml` label; `app.json` / `package.json` / `package-lock.json` / `APP_VERSION` = 0.6.0.
+- Tests: 46 vitest files / 573 tests (was 42 / 518) — new `v060-cache-idb`, `v060-offline-store`, `v060-loader-memo`,
+  `v060-lru`, fake IndexedDB helper, plus opening-hours boundary, `redact`, phone road-pack accessibility and 44 px CSS tests.
+
 ## [0.5.4] — 2026-12-27 (data `2026.12.27.4`, unchanged) — stability & clarity patches: 4-reviewer P0 fixes + core UX
 
 Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0 – v0.5.3 stay in the project). Small, safe patch release from the four-agent

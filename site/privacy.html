@@ -32,7 +32,7 @@
 <main>
   <nav><a href="index.html">← Toilet Nav</a><a href="attribution.html">Attribution</a></nav>
   <h1>Privacy Policy — Toilet Nav</h1>
-  <p class="meta">Effective date: 2026-12-27 · v0.5.4 · Data 2026.12.27.4 · App: Toilet Nav (공공 화장실 내비), package <code>com.cheumbu.toiletnav</code></p>
+  <p class="meta">Effective date: 2026-12-27 · v0.6.0 · Data 2026.12.27.4 · App: Toilet Nav (공공 화장실 내비), package <code>com.cheumbu.toiletnav</code></p>
   <p>Toilet Nav is an unofficial, non-commercial open-source companion app for Even Realities G2 smart glasses.
   It is not affiliated with or endorsed by Even Realities, any government body, HeiGIT / openrouteservice or SK open API.
   Contact: open an issue at <a href="https://github.com/Cheumbu/toilet-nav/issues">github.com/Cheumbu/toilet-nav/issues</a>.</p>
@@ -66,9 +66,9 @@
     <tr><th>Data</th><th>Purpose</th><th>Where it stays</th></tr>
     <tr><td>Location (GPS / network)</td><td>Sort nearby toilets by distance, compute direction, draw the sketch and the arrival hint. Used only while the app is in use and you granted the location permission.</td><td>Phone memory during the session only — not stored, not transmitted to the developer.</td></tr>
     <tr><td>Location updates while the app is open</td><td>Follow you as you move (distance filter) so the list and sketch update.</td><td>Memory only.</td></tr>
-    <tr><td>Downloaded toilet / road packs</td><td>Offline lists, nearby search, glasses road sketch.</td><td>App cache on your device (IndexedDB, capped at 20 MB with LRU eviction). You can clear app data at any time.</td></tr>
+    <tr><td>Downloaded toilet / road packs</td><td>Offline lists, nearby search, glasses road sketch.</td><td>App cache on your device (IndexedDB, capped at 20 MB with LRU eviction; a small on-device index of cached file sizes and access times sits beside the cached bytes). You can clear app data at any time.</td></tr>
     <tr><td>Overseas road tiles (OpenFreeMap z13)</td><td>Road sketch for overseas positions.</td><td>The same on-device 20 MB LRU cache only (no developer server); the tile coordinate sent to OpenFreeMap identifies an area of roughly 2–5 km, not your exact position.</td></tr>
-    <tr><td>Offline road packs you downloaded (city bundles)</td><td>Draw the road sketch without internet; the list of saved cities could hint at a place of interest to someone with access to this device.</td><td>Separate on-device IndexedDB <code>toilet-nav-offline-roads</code> (capped at 50 MiB, best-effort — the OS may remove it); delete any city with <strong>삭제</strong> or by uninstalling the app.</td></tr>
+    <tr><td>Offline road packs you downloaded (city bundles)</td><td>Draw the road sketch without internet; the list of saved cities could hint at a place of interest to someone with access to this device.</td><td>Separate on-device IndexedDB <code>toilet-nav-offline-roads</code> (capped at 50 MiB, best-effort — the OS may remove it; a small on-device index of bundle sizes and unfinished downloads sits beside the bundles and is cleaned up); delete any city with <strong>삭제</strong> or by uninstalling the app.</td></tr>
     <tr><td>Road setting: automatic road layer on/off (<code>tn.roads.v1.autoLive</code>)</td><td>Remember your choice so overseas live road requests are skipped when off.</td><td>Even Hub host local storage on this device only.</td></tr>
     <tr><td>Routing settings (opt-in, BYOK): chosen provider, the API key you pasted, the one-time coordinate-transfer consent flag</td><td>Save your choice so walking directions work after a restart; send requests with your own key.</td><td>Even Hub host local storage on this device only (<code>tn.routing.v1.*</code>); never sent to the developer; delete with <strong>Delete key</strong> or by uninstalling the app.</td></tr>
     <tr><td>Daily call counter <code>{date, count}</code> (no coordinates, no key)</td><td>Enforce the app's own daily cap of 50 route calls.</td><td>Same on-device storage; resets when the local date changes.</td></tr>
@@ -148,7 +148,9 @@
   v0.5.4 made no change to what is collected or sent: it corrects stale wording about how a walking route is started (a tap on the move
   screen, or the <strong>경로 탐색 / Find route</strong> item in the tap-then-hold menu) and restates, in both the English and Korean summaries,
   that the automatic overseas road layer (on by default) sends z13 grid-tile coordinates to <code>tiles.openfreemap.org</code> — no developer
-  server is involved, and you can switch it off in the phone <code>[오프라인 도로 팩]</code> settings.</p>
+  server is involved, and you can switch it off in the phone <code>[오프라인 도로 팩]</code> settings.
+  v0.6.0 made no change to what is collected or sent: it only restructures the on-device cache (a small index of cached file sizes
+  and access times beside the cached bytes, and a memory-only fallback when on-device storage is unavailable or full).</p>
 
   <h2>9. Data sources, licenses and disclaimers</h2>
   <ul>

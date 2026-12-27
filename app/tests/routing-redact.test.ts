@@ -81,3 +81,64 @@ describe('시크릿 마스킹 필터 — REDACTED (v0.4.0)', () => {
     expect(report).toContain(REDACTED)
   })
 })
+
+describe('v0.6.0 — redactSecrets 회귀 보강(타임아웃·JSON 파싱 오류·예외 스택·JSON 덤프)', () => {
+  it('타임아웃 오류 메시지의 URL 쿼리 키(api_key=·key=)를 지운다', () => {
+    const timeout = 'TimeoutError: The operation was aborted due to timeout after 6000ms: GET https://api.heigit.org/v2/directions/foot-walking?api_key=SECRET123&start=1'
+    const out = redactSecrets(timeout)
+    expect(out).not.toContain('SECRET123')
+    expect(out).toContain('api_key=' + REDACTED)
+    expect(out).toContain('TimeoutError')
+    expect(out).toContain('6000ms')
+  })
+
+  it('JSON 파싱 오류 메시지 안의 응답 조각(JSON 덤프)의 key · appKey · token 값을 지운다', () => {
+    const parseErr = 'SyntaxError: Unexpected token < in JSON at position 0: {"key":"SECRET123","appKey":"TMAP456","token":"tok-789"}'
+    const out = redactSecrets(parseErr)
+    for (const s of ['SECRET123', 'TMAP456', 'tok-789']) expect(out).not.toContain(s)
+    expect(out).toContain('"key":"' + REDACTED + '"')
+    expect(out).toContain('"appKey":"' + REDACTED + '"')
+    expect(out).toContain('"token":"' + REDACTED + '"')
+    expect(out).toContain('Unexpected token <')
+  })
+
+  it('이스케이프된 JSON(\\"Authorization\\":\\"...\\")도 헤더·키로 가린다', () => {
+    const escaped = '{\\"Authorization\\":\\"Bearer tok12345\\",\\"apiKey\\":\\"SECRET123\\"}'
+    const out = redactSecrets(escaped)
+    expect(out).not.toContain('tok12345')
+    expect(out).not.toContain('SECRET123')
+    expect(out).toContain(REDACTED)
+  })
+
+  it('예외 스택 문자열에 섞인 Authorization · appKey 헤더를 지운다', () => {
+    const err = new Error('request failed')
+    err.stack = 'Error: request failed\n    at fetchRoute (/app/routing.ts:10:5)\n    headers: { Authorization: Bearer tok12345, appKey: TMAP4567 }'
+    const out = redactSecrets(String(err.stack))
+    expect(out).not.toContain('tok12345')
+    expect(out).not.toContain('TMAP4567')
+    expect(out).toContain('Authorization: ' + REDACTED)
+    expect(out).toContain('appKey: ' + REDACTED)
+    expect(out).toContain('at fetchRoute')
+  })
+
+  it('라벨 없이 나오는 Bearer 토큰 · JWT 를 가린다', () => {
+    const out = redactSecrets('upstream said: bearer tok12345 then eyJvcmciOiJIZWlHSVQifQ.eyJ1c2VyIjoiYWJjIn0.c2lnLTEyMw')
+    expect(out).not.toContain('tok12345')
+    expect(out).not.toContain('eyJvcmci')
+    expect(out).toContain('bearer ' + REDACTED)
+  })
+
+  it('키 없는 일반 문장·단어는 건드리지 않는다(keyboard · monkey · TimeoutError)', () => {
+    const plain = 'TimeoutError: keyboard monkey timeout after 6000ms — Unexpected token < in JSON'
+    expect(redactSecrets(plain)).toBe(plain)
+  })
+
+  it('errorText — 타임아웃·JSON 파싱 오류 Error 객체의 키를 마스킹한다', () => {
+    const e1 = errorText(new Error('timeout: https://api.heigit.org/x?api_key=SECRET123 timed out'))
+    expect(e1).not.toContain('SECRET123')
+    expect(e1).toContain(REDACTED)
+    const e2 = errorText('SyntaxError: Unexpected token < in JSON: {"key":"SECRET123"}')
+    expect(e2).not.toContain('SECRET123')
+    expect(e2).toContain(REDACTED)
+  })
+})

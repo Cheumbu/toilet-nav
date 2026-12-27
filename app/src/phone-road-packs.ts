@@ -10,6 +10,7 @@
  */
 import type { RoadSettingsStore } from './core/roads-settings.ts'
 import { OFFLINE_ROADS_MAX_BYTES } from './config.ts'
+import { isStorageFullError } from './data/idb-util.ts'
 import {
   canStorePack,
   formatMb,
@@ -167,6 +168,25 @@ export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacks
 
   const root = el('section', 'tn-packs')
   root.setAttribute('aria-labelledby', 'tn-packs-title')
+
+  // v0.6.0 — 국기 이모지(aria-hidden) 옆에 국가명을 화면 낭독기용으로 병기한다(Intl.DisplayNames, 없으면 ISO 코드)
+  let regionNames: Intl.DisplayNames | null = null
+  try {
+    if (typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function') {
+      regionNames = new Intl.DisplayNames([lang], { type: 'region' })
+    }
+  } catch {
+    regionNames = null
+  }
+  function countryName(cc: string): string {
+    const code = (cc || '').trim().toUpperCase()
+    if (!code) return ''
+    try {
+      return regionNames?.of(code) ?? code
+    } catch {
+      return code
+    }
+  }
   const title = el('h2', 'tn-packs-title', T.title)
   title.id = 'tn-packs-title'
   const lead = el('p', 'tn-packs-lead', T.lead)
@@ -233,12 +253,15 @@ export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacks
     const head = el('div', 'tn-packs-head')
     const flag = el('span', 'tn-packs-flag', region.flag)
     flag.setAttribute('aria-hidden', 'true')
+    const country = el('span', 'tn-packs-country tn-sr-only', countryName(region.cc))
     const city = el('span', 'tn-packs-city', regionLabel(region))
     const size = el('span', 'tn-packs-size', `${formatMb(region.bytes)} MB`)
     const badge = el('span', 'tn-packs-badge', T.saved)
     badge.hidden = true
-    head.append(flag, city, size, badge)
+    head.append(flag, country, city, size, badge)
     const progress = el('div', 'tn-packs-progress', '')
+    progress.setAttribute('role', 'status')
+    progress.setAttribute('aria-live', 'polite')
     progress.hidden = true
     const actions = el('div', 'tn-packs-actions')
     const downloadBtn = el('button', 'tn-packs-btn tn-packs-download', T.download)
@@ -349,7 +372,9 @@ export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacks
     setStatus(regionLabel(region), 'neutral')
     refresh()
     try {
-      if (stored) await deps.store.deletePack(id) // 다시 받기 — 기존 팩을 지우고 새로 받는다
+      // v0.6.0 — 도시 staging: 이전 번들 정리·미완료 표시 → 번들 저장 → 메타 확정(원자적)
+      if (deps.store.beginPack) await deps.store.beginPack(id)
+      else if (stored) await deps.store.deletePack(id)
       const files: string[] = []
       let done = 0
       for (const f of region.files) {
@@ -362,7 +387,9 @@ export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacks
         const row = rows.get(id)
         if (row) setProgress(row, b)
       }
-      await deps.store.putMeta({ id, version: catalog.version, bytes: done, files, downloadedAt: now() })
+      const meta = { id, version: catalog.version, bytes: done, files, downloadedAt: now() }
+      if (deps.store.commitPack) await deps.store.commitPack(meta)
+      else await deps.store.putMeta(meta)
       busy.delete(id)
       await reloadStore()
       setStatus(fillTemplate(T.savedOk, { city: regionLabel(region) }), 'ok')
@@ -371,14 +398,18 @@ export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacks
     } catch (e) {
       busy.delete(id)
       const aborted = controller.signal.aborted || (e instanceof Error && e.message === 'aborted')
+      // 부분 저장 정리 — 중단·실패 모두 번들·staging 을 지운다
+      try {
+        if (deps.store.abortPack) await deps.store.abortPack(id)
+        else await deps.store.deletePack(id)
+      } catch {
+        /* ignore */
+      }
       if (!aborted) {
-        try {
-          await deps.store.deletePack(id) // 부분 저장 정리
-        } catch {
-          /* ignore */
-        }
-        errors.set(id, T.failed)
-        setStatus(T.failed, 'error')
+        // v0.6.0 — QuotaExceededError(저장 공간 부족)는 일반 실패와 다른 안내
+        const msg = isStorageFullError(e) ? T.noSpace : T.failed
+        errors.set(id, msg)
+        setStatus(msg, 'error')
       }
       await reloadStore()
       refresh()
@@ -409,9 +440,14 @@ export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacks
     })
   })
 
-  // 첫 렌더: 토글·용량 표시 → 카탈로그 로드 → 목록
+  // 첫 렌더: 토글·용량 표시 → 고아 번들 정리 → 카탈로그 로드 → 목록
   refresh()
   void (async () => {
+    try {
+      await deps.store.cleanupOrphans?.()
+    } catch {
+      /* 정리 실패는 무시 — 표시는 그대로 */
+    }
     await reloadStore()
     refresh()
     try {

@@ -361,3 +361,24 @@ describe('v0.5.2 오프라인 도로 팩 설정 화면 — 고대비 다크(AA 4
     for (const [a, b] of borders) expect(contrast(T[a], T[b]), `${a} on ${b}`).toBeGreaterThanOrEqual(3)
   })
 })
+
+describe('v0.6.0 폰 UI 터치 영역 44px · 화면 낭독기 전용 클래스', () => {
+  it('버튼·라벨·선택 행의 누를 수 있는 영역은 min-height 44px 이상', () => {
+    for (const sel of [
+      '.tn-packs-btn',
+      '.tn-packs-toggle-label',
+      '.tn-diag-btn',
+      '.tn-routing-btn',
+      '.tn-routing-provider-option',
+      '.tn-routing-consent',
+    ]) {
+      expect(ruleBody(indexCss, sel), sel).toMatch(/min-height\s*:\s*44px/)
+    }
+  })
+
+  it('tn-sr-only · tn-packs-country 클래스가 정의되어 있다(국가명 병기)', () => {
+    expect(indexCss).toContain('.tn-sr-only')
+    expect(indexCss).toContain('.tn-packs-country')
+    expect(ruleBody(indexCss, '.tn-sr-only')).toMatch(/clip\s*:\s*rect\(/)
+  })
+})
