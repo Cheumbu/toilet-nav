@@ -1,5 +1,12 @@
 # toilet-nav app — Even Hub app (G2 glasses UI + source-only web companion)
 
+> **v0.6.2** — save roads around your current location worldwide (`src/data/local-pins.ts`: OpenFreeMap z13 3×3 tiles →
+> `local-pin:{latGrid}:{lonGrid}` in the 50 MiB offline store, `loader.saveLocalPinAround` / `loadRoadLinesFromLocalPin`,
+> consulted before live OpenFreeMap) and a phone UI overhaul: 3×2 language grid, collapsible status summary (collapsed when OK,
+> auto-expands on warnings/failures), capacity gauge bar, card A `내 주변 바로 저장` + saved pin list, card B `여행지 도시 미리 받기`
+> with collapsible city list, 2-step walking-route switch (`기본 직선 안내` ↔ `본인 키로 실제 도보 경로`), and `피드백 · 정보`
+> (Google Form · GitHub Issues · privacy policy · attribution). 5 languages throughout, 44 px targets, dark AA tokens only.
+>
 > **v0.6.1** — Simplified (`zh-Hans`) + Traditional (`zh-Hant`) Chinese across every screen (5 complete dictionaries, 157 keys each),
 > phone language bar at the top of the phone screen (`src/ui-lang.ts` — Auto · 한국어 · English · 日本語 · 简体中文 · 繁體中文,
 > stored in Even Hub host storage `tn.ui.lang.v1` with a `localStorage` fallback, whole phone screen re-rendered and
@@ -118,10 +125,11 @@ app/
 │   │   ├── cache.ts            IndexedDB per-layer cache (20 MB LRU incl. layer `ofm`; in-memory when IndexedDB is absent)
 │   │   ├── ofm.ts              OpenFreeMap z13 tile math, bbox→tiles (1–4), MVT transportation parser (pbf + @mapbox/vector-tile), DP 20 m, clipping
 │   │   ├── roads-regions.ts    roads/regions manifest parser, bundle selection, 50 MiB IndexedDB store `toilet-nav-offline-roads` (+ memory store)
+│   │   ├── local-pins.ts       v0.6.2 nearby road pin `local-pin:{latGrid}:{lonGrid}` — 3×3 z13 tiles, atomic staging save, offline lookup (clipped), isKoreaLatLon
 │   │   ├── loader.ts           manifest → global geoindex (0.25° cell → packs) → nearby packs → display list / lazy roads; Seoul layer only in Korea; cache-first for hashed files, in-flight dedupe, SHA-256 prefix check, no automatic expansion beyond radius
 │   │   └── geoindex.ts         global spatial index parser + `selectGeoPacks` (cells → packs within the radius, sorted by bbox distance then smaller bbox area)
 │   ├── core/roads-settings.ts  RoadSettingsStore — automatic overseas road layer ON/OFF (tn.roads.v1.autoLive, default ON)
-│   ├── phone-road-packs.ts     phone WebView `[오프라인 도로 팩]` section (toggle, usage / 50.0 MB, city rows, progress, download/redownload/delete, credit)
+│   ├── phone-road-packs.ts     phone WebView `오프라인 지도` section (capacity gauge, `내 주변 바로 저장` card + saved pins, `여행지 도시 미리 받기` card + toggle + collapsible city list, credit)
 │   ├── i18n/                   en, ko, ja — complete dictionaries (app.json declares the same 3); unsupported → en
 │   ├── glasses/
 │   │   ├── text-guard.ts       G2 text guard (999 UTF-8 byte cap, no emoji; 26-unit wrap = rollback path)
@@ -217,6 +225,10 @@ app/
 - Actual G2 glyph count per line, line wrapping, and the 999-byte simulator
 - Long-press back from detail and double-tap exit on a real G2 device; `.ehpk` install and the lock-screen test
 - OpenFreeMap tiles/glyphs/sprites CORS and MapLibre WebGL performance on a phone (web companion only)
+- v0.6.2 on device: saving roads around the current location on a real phone (bridge `getAppLocation` → 9 OpenFreeMap z13 tiles
+  through the Even App WebView, progress, saved pin after an app restart), the road sketch appearing offline from that pin, the
+  collapsible status summary auto-expanding on an error, the capacity gauge, the 2-step walking-route switch, and the privacy /
+  attribution links.
 - v0.6.1 on device: G2 firmware font rendering of zh-Hans/zh-Hant glyphs, the phone language bar + host-storage persistence, the glasses redraw on a language change, feedback links opening in the Even App WebView.
 - v0.6.0 on device: v1→v2 cache/offline-store migration on a device with existing caches and saved city packs, `저장 공간이 부족해요` on a
   full store, partial-download cleanup after an app kill, screen-reader announcement of road-pack progress + country name, 44 px touch

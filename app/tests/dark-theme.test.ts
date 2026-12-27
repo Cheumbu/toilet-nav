@@ -459,3 +459,103 @@ describe('v0.6.1 폰 최상단 언어 선택 바 · 피드백 링크 — 고대�
     expect(ruleBody(webCss, '.tn-feedback')).toMatch(/background-color\s*:\s*var\(--tn-card\)/)
   })
 })
+
+describe('v0.6.2 폰 UI 개편 — 접이식 상태 요약 · 게이지 · 핀 카드 · 2단 전환 · 피드백 정보 — 고대비 다크 AA · 44px', () => {
+  const v062Classes = [
+    'tn-status-acc', 'tn-status-summary', 'tn-status-body',
+    'tn-gauge', 'tn-gauge-head', 'tn-gauge-text', 'tn-gauge-pct', 'tn-gauge-track', 'tn-gauge-fill', 'tn-gauge-note',
+    'tn-pin-card', 'tn-pin-card-head', 'tn-pin-title', 'tn-pin-tag', 'tn-pin-desc', 'tn-pin-save', 'tn-pin-note',
+    'tn-pin-geo', 'tn-pin-status', 'tn-pin-list', 'tn-pin-item', 'tn-pin-head', 'tn-pin-name', 'tn-pin-coords',
+    'tn-pin-meta', 'tn-pin-delete',
+    'tn-city-card', 'tn-city-title', 'tn-city-desc', 'tn-cities-acc', 'tn-cities-summary', 'tn-cities-body',
+    'tn-routing-mode', 'tn-routing-mode-option', 'tn-routing-mode-radio', 'tn-routing-mode-text', 'tn-routing-keypanel',
+    'tn-feedback-info', 'tn-feedback-info-link',
+  ]
+
+  it('v0.6.2 클래스가 전부 index.html CSS 에 정의되어 있다', () => {
+    for (const cls of v062Classes) expect(indexCss, cls).toContain(`.${cls}`)
+  })
+
+  it('언어 선택 바는 3열 × 2줄 격자 — 6버튼이 고르게 놓인다(繁體中文 한 줄 떨어짐 해소)', () => {
+    const bar = ruleBody(indexCss, '.tn-langbar')
+    expect(bar).toMatch(/display\s*:\s*grid/)
+    expect(bar).toMatch(/grid-template-columns\s*:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/)
+  })
+
+  it('누를 수 있는 버튼·행은 min-height 44px 이상(강조 저장 버튼은 52px)', () => {
+    for (const sel of [
+      '.tn-status-summary', '.tn-cities-summary', '.tn-pin-delete', '.tn-routing-mode-option', '.tn-feedback-info-link',
+    ]) {
+      expect(ruleBody(indexCss, sel), sel).toMatch(/min-height\s*:\s*44px/)
+    }
+    expect(ruleBody(indexCss, '.tn-pin-save')).toMatch(/min-height\s*:\s*52px/)
+  })
+
+  it('접이식 상태 요약 — 상태별 색이 토큰(성공·주의·오류·대기)만 쓴다', () => {
+    const base = ruleBody(indexCss, '.tn-status-summary')
+    expect(base).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-fg\)/)
+    expect(ruleBody(indexCss, '.tn-status-acc[data-status="ok"] > .tn-status-summary')).toMatch(/color\s*:\s*var\(--tn-ok\)/)
+    expect(ruleBody(indexCss, '.tn-status-acc[data-status="warn"] > .tn-status-summary')).toMatch(/color\s*:\s*var\(--tn-warn\)/)
+    expect(ruleBody(indexCss, '.tn-status-acc[data-status="fail"] > .tn-status-summary')).toMatch(/color\s*:\s*var\(--tn-err\)/)
+    expect(ruleBody(indexCss, '.tn-status-acc[data-status="pending"] > .tn-status-summary')).toMatch(/color\s*:\s*var\(--tn-muted\)/)
+    expect(ruleBody(indexCss, '.tn-status-acc')).toMatch(/background-color\s*:\s*var\(--tn-card\)/)
+  })
+
+  it('게이지·핀 저장 버튼·카드·모드 선택이 테마 토큰을 명시한다', () => {
+    const track = ruleBody(indexCss, '.tn-gauge-track')
+    expect(track).toMatch(/background-color\s*:\s*var\(--tn-card-alt\)/)
+    expect(track).toMatch(/border\s*:[^;]*var\(--tn-border-strong\)/)
+    expect(ruleBody(indexCss, '.tn-gauge-fill')).toMatch(/background-color\s*:\s*var\(--tn-accent\)/)
+    expect(ruleBody(indexCss, '.tn-gauge-fill[data-level="high"]')).toMatch(/background-color\s*:\s*var\(--tn-warn\)/)
+    expect(ruleBody(indexCss, '.tn-gauge-pct')).toMatch(/color\s*:\s*var\(--tn-muted\)/)
+
+    const save = ruleBody(indexCss, '.tn-pin-save')
+    expect(save).toMatch(/background-color\s*:\s*var\(--tn-btn-bg-primary\)/)
+    expect(save).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-btn-fg\)/)
+    expect(save).toMatch(/border\s*:[^;]*var\(--tn-border-primary\)/)
+    expect(ruleBody(indexCss, '.tn-pin-save:disabled')).toMatch(/background-color\s*:\s*var\(--tn-disabled-bg\)/)
+    expect(ruleBody(indexCss, '.tn-pin-card, .tn-city-card')).toMatch(/background-color\s*:\s*var\(--tn-card-alt\)/)
+    expect(ruleBody(indexCss, '.tn-pin-item')).toMatch(/background-color\s*:\s*var\(--tn-card\)/)
+    expect(ruleBody(indexCss, '.tn-pin-tag')).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-ok\)/)
+    expect(ruleBody(indexCss, '.tn-pin-geo[hidden]')).toMatch(/display\s*:\s*none/)
+    expect(ruleBody(indexCss, '.tn-pin-delete')).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-err\)/)
+    expect(ruleBody(indexCss, '.tn-pin-delete')).toMatch(/border\s*:[^;]*var\(--tn-err\)/)
+    expect(ruleBody(indexCss, '.tn-pin-status[data-kind="ok"]')).toMatch(/color\s*:\s*var\(--tn-ok\)/)
+    expect(ruleBody(indexCss, '.tn-pin-status[data-kind="error"]')).toMatch(/color\s*:\s*var\(--tn-err\)/)
+    expect(ruleBody(indexCss, '.tn-pin-title, .tn-city-title')).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-fg\)/)
+    expect(ruleBody(indexCss, '.tn-cities-summary')).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-fg\)/)
+
+    const mode = ruleBody(indexCss, '.tn-routing-mode-option')
+    expect(mode).toMatch(/background-color\s*:\s*var\(--tn-card-alt\)/)
+    expect(mode).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-fg\)/)
+    expect(ruleBody(indexCss, '.tn-routing-mode-radio')).toMatch(/accent-color\s*:\s*var\(--tn-accent\)/)
+    expect(ruleBody(indexCss, '.tn-routing-keypanel[hidden]')).toMatch(/display\s*:\s*none/)
+
+    const info = ruleBody(indexCss, '.tn-feedback-info-link')
+    expect(info).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-accent\)/)
+    expect(info).toMatch(/background-color\s*:\s*var\(--tn-card-alt\)/)
+    expect(ruleBody(indexCss, '.tn-feedback-info-link:visited')).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-accent\)/)
+  })
+
+  it('v0.6.2 새 요소 글자 대비 >= 4.5:1, 경계·게이지 대비 >= 3:1 (AA)', () => {
+    const text: Array<[string, string]> = [
+      ['--tn-ok', '--tn-card'],
+      ['--tn-warn', '--tn-card'],
+      ['--tn-err', '--tn-card'],
+      ['--tn-muted', '--tn-card-alt'],
+      ['--tn-fg', '--tn-card-alt'],
+      ['--tn-ok', '--tn-ok-bg'],
+      ['--tn-btn-fg', '--tn-btn-bg-primary'],
+      ['--tn-accent', '--tn-card-alt'],
+      ['--tn-err', '--tn-btn-bg'],
+    ]
+    for (const [fg, bg] of text) expect(contrast(T[fg], T[bg]), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+    const borders: Array<[string, string]> = [
+      ['--tn-accent', '--tn-card-alt'], // 게이지 채움 / 트랙 바탕(비텍스트 3:1)
+      ['--tn-border-primary', '--tn-btn-bg-primary'],
+      ['--tn-border-strong', '--tn-card-alt'],
+      ['--tn-err', '--tn-btn-bg'],
+    ]
+    for (const [a, b] of borders) expect(contrast(T[a], T[b]), `${a} on ${b}`).toBeGreaterThanOrEqual(3)
+  })
+})

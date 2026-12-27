@@ -173,7 +173,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.6.1'
+export const APP_VERSION = '0.6.2'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -234,5 +234,9 @@ export const FEEDBACK_FORM_URL =
 export const FEEDBACK_ISSUES_URL = `https://github.com/${PUBLIC_OWNER}/${PUBLIC_REPO}/issues/new/choose`
 /** v0.6.1 — 폰 화면 언어 선택(사용자 지정) 저장 키 — host localStorage(bridge.setLocalStorage) 우선, 없으면 localStorage */
 export const UI_LANG_STORAGE_KEY = 'tn.ui.lang.v1'
+
+/** v0.6.2 — 폰 하단 `피드백 · 정보` 링크(공개 GitHub Pages 정적 페이지) */
+export const PRIVACY_POLICY_URL = `${PAGES_DATA_BASE}/privacy.html`
+export const ATTRIBUTION_URL = `${PAGES_DATA_BASE}/attribution.html`
 
 export const APP_LABEL = '공공 화장실 내비'

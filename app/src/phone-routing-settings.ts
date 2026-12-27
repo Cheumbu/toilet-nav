@@ -38,6 +38,9 @@ export interface PhoneRoutingView {
 interface PhoneText {
   title: string
   lead: string
+  modeAria: string
+  modeBasic: string
+  modeKey: string
   step1: string
   ors: string
   tmap: string
@@ -80,8 +83,11 @@ interface PhoneText {
 
 const TEXT: Record<Lang, PhoneText> = {
   ko: {
-    title: '도보 경로 설정 (선택)',
-    lead: '내 API 키로 실제 걷는 길을 안내해요. 키가 없으면 지금의 직선 방향 안내를 그대로 써요.',
+    title: '도보 경로 (선택 사항)',
+    lead: '기본은 직선 방향 안내예요. 키를 넣으면 실제 걷는 길을 안내해요.',
+    modeAria: '도보 경로 방식',
+    modeBasic: '기본 직선 안내 (무료 · 키 불필요)',
+    modeKey: '본인 키로 실제 도보 경로 (ORS / TMAP)',
     step1: '1. 경로 서비스 선택',
     ors: 'ORS / HeiGIT · 전 세계 · 카드 불필요 · 2,000건/일',
     tmap: 'TMAP · 한국 전용 · 카드 불필요 · 1,000건/일',
@@ -123,7 +129,10 @@ const TEXT: Record<Lang, PhoneText> = {
   },
   en: {
     title: 'Walking directions (optional)',
-    lead: 'Use your own API key for real walking routes. Without a key, the current direct-direction guide still works.',
+    lead: 'The default is a straight-line guide. With your own key, real walking routes.',
+    modeAria: 'Walking route mode',
+    modeBasic: 'Basic straight-line guide (free · no key)',
+    modeKey: 'Real walking routes with your own key (ORS / TMAP)',
     step1: '1. Choose a routing service',
     ors: 'ORS / HeiGIT · worldwide · no card · 2,000/day',
     tmap: 'TMAP · Korea only · no card · 1,000/day',
@@ -164,8 +173,11 @@ const TEXT: Record<Lang, PhoneText> = {
     attributionNote: 'Route and map data: © OpenStreetMap contributors (ODbL) · HeiGIT/ORS · TMAP SK open API. Responses are not stored, only shown in this session.',
   },
   ja: {
-    title: '徒歩ルート設定（任意）',
-    lead: '自分の API キーで実際に歩くルートを案内します。キーがなくても今の直線方向案内はそのまま使えます。',
+    title: '徒歩ルート（任意）',
+    lead: '基本は直線方向の案内です。キーを入れると実際に歩くルートを案内します。',
+    modeAria: '徒歩ルートの方式',
+    modeBasic: '基本の直線案内（無料・キー不要）',
+    modeKey: '自分のキーで実際の徒歩ルート（ORS / TMAP）',
     step1: '1. ルートサービスを選択',
     ors: 'ORS / HeiGIT · 全世界 · カード不要 · 2,000件/日',
     tmap: 'TMAP · 韓国専用 · カード不要 · 1,000件/日',
@@ -207,8 +219,11 @@ const TEXT: Record<Lang, PhoneText> = {
   },
   // v0.6.1 — 简体中文
   'zh-Hans': {
-    title: '步行路线设置（可选）',
-    lead: '使用自己的 API 密钥获取真实步行路线。没有密钥时，仍可使用目前的直线方向指引。',
+    title: '步行路线（可选）',
+    lead: '默认是直线方向指引。填入密钥后可获取真实步行路线。',
+    modeAria: '步行路线方式',
+    modeBasic: '默认直线指引（免费 · 无需密钥）',
+    modeKey: '用我的密钥走真实步行路线（ORS / TMAP）',
     step1: '1. 选择路线服务',
     ors: 'ORS / HeiGIT · 全球 · 无需银行卡 · 2,000次/天',
     tmap: 'TMAP · 仅限韩国 · 无需银行卡 · 1,000次/天',
@@ -250,8 +265,11 @@ const TEXT: Record<Lang, PhoneText> = {
   },
   // v0.6.1 — 繁體中文
   'zh-Hant': {
-    title: '步行路線設定（選填）',
-    lead: '使用自己的 API 金鑰取得實際步行路線。沒有金鑰時，仍可使用目前的直線方向指引。',
+    title: '步行路線（選填）',
+    lead: '預設是直線方向指引。填入金鑰後可取得真實步行路線。',
+    modeAria: '步行路線方式',
+    modeBasic: '預設直線指引（免費 · 免金鑰）',
+    modeKey: '用自己的金鑰走真實步行路線（ORS / TMAP）',
     step1: '1. 選擇路線服務',
     ors: 'ORS / HeiGIT · 全球 · 免信用卡 · 2,000次/天',
     tmap: 'TMAP · 僅限韓國 · 免信用卡 · 1,000次/天',
@@ -324,9 +342,29 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
 
   const root = el('section', 'tn-routing')
   const title = el('h2', 'tn-routing-title', T.title)
-  const lead = el('p', 'tn-routing-lead', T.lead)
-  // v0.4.2 — 카드 맨 위 요약 배지: 선택한 provider 의 키 저장 여부를 한눈에
+  // v0.4.2 — 카드 맨 위 요약 배지: 선택한 provider 의 키 저장 여부를 한눈에 (v0.6.2 — 제목 바로 아래 상단 배치)
   const summaryBadge = el('div', 'tn-routing-summary-badge')
+  const lead = el('p', 'tn-routing-lead', T.lead)
+
+  // v0.6.2 — 기본 직선 안내 ↔ 본인 키 도보 경로 전환(간단한 2단 선택)
+  const modeSwitch = el('div', 'tn-routing-mode')
+  modeSwitch.setAttribute('role', 'radiogroup')
+  modeSwitch.setAttribute('aria-label', T.modeAria)
+  const modeBasicLabel = el('label', 'tn-routing-mode-option')
+  const modeBasic = el('input', 'tn-routing-mode-radio tn-routing-mode-basic')
+  modeBasic.type = 'radio'
+  modeBasic.name = 'tn-routing-mode'
+  modeBasic.value = 'basic'
+  modeBasicLabel.append(modeBasic, el('span', 'tn-routing-mode-text', T.modeBasic))
+  const modeKeyLabel = el('label', 'tn-routing-mode-option')
+  const modeKey = el('input', 'tn-routing-mode-radio tn-routing-mode-key')
+  modeKey.type = 'radio'
+  modeKey.name = 'tn-routing-mode'
+  modeKey.value = 'key'
+  modeKeyLabel.append(modeKey, el('span', 'tn-routing-mode-text', T.modeKey))
+  modeSwitch.append(modeBasicLabel, modeKeyLabel)
+
+  const keyPanel = el('div', 'tn-routing-keypanel')
 
   // ① 서비스 선택
   const step1 = el('div', 'tn-routing-step')
@@ -393,10 +431,12 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
   const attributionNote = el('p', 'tn-routing-note', T.attributionNote)
   step3.append(h3, actions, status, savedLine, usageLine, attributionNote)
 
-  root.append(title, lead, summaryBadge, step1, step2, step3)
+  keyPanel.append(step1, step2, step3)
+  root.append(title, summaryBadge, lead, modeSwitch, keyPanel)
   container.appendChild(root)
 
   let busy = false
+  let mode: 'basic' | 'key' = deps.settings.snapshot().hasKey.ors || deps.settings.snapshot().hasKey.tmap ? 'key' : 'basic'
 
   function currentProvider(): ProviderId {
     return deps.settings.provider
@@ -409,6 +449,9 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
 
   function refresh(): void {
     const provider = currentProvider()
+    modeBasic.checked = mode === 'basic'
+    modeKey.checked = mode === 'key'
+    keyPanel.hidden = mode !== 'key'
     radioOrs.checked = provider === 'ors'
     radioTmap.checked = provider === 'tmap'
     consentBox.checked = deps.settings.hasConsent() || consentBox.checked === true
@@ -448,6 +491,18 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
       deps.onChanged?.()
     })
   }
+  modeBasic.addEventListener('change', () => {
+    modeBasic.checked = true
+    mode = 'basic'
+    refresh()
+    deps.onChanged?.()
+  })
+  modeKey.addEventListener('change', () => {
+    modeKey.checked = true
+    mode = 'key'
+    refresh()
+    deps.onChanged?.()
+  })
   radioOrs.addEventListener('change', () => {
     radioOrs.checked = true
     onProviderChange('ors')
@@ -517,6 +572,7 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
       busy = false
       if (okProvider && okKey && okConsent) {
         keyInput.value = ''
+        mode = 'key'
         setStatus(T.saveOk, 'ok')
       } else {
         setStatus(T.saveFail, 'error')

@@ -22,7 +22,6 @@ import {
   DATA_SOURCES,
   GEOINDEX_DEFAULT_FILE,
   HOST_TIMEOUT_MS,
-  KR_BBOXES,
   LAYER_PATHS,
   NEARBY_SEARCH_RADIUS_M,
   OFM_CACHE_LAYER,
@@ -67,19 +66,25 @@ import {
   type OfflineRoadPackStore,
   type RoadsRegionsManifest,
 } from './roads-regions.ts'
+import {
+  LOCAL_PIN_CONCURRENCY,
+  LOCAL_PIN_TILE_TIMEOUT_MS,
+  isKoreaLatLon,
+  loadLocalPinLines,
+  saveLocalPin,
+  type LocalPinMeta,
+  type LocalPinProgress,
+} from './local-pins.ts'
 import { fetchBinaryWithFallback } from './sources.ts'
 import type { Facility, LayerId, LayerManifest, PackFile, RegionIndex } from './types.ts'
 
 /**
  * 한국(제주·울릉도·독도 포함) 판정 — 서울 레이어·간선 roads 약도 로드 여부 판단용.
  * v0.6.0: 단일 사각형 대신 `KR_BBOXES` 위도 띠 상자들로 판정한다(쓰시마·규슈·야마구치 오판 제거).
+ * v0.6.2: 구현은 `local-pins.ts` 의 `isKoreaLatLon` 으로 옮겼다(폰 UI 가 같은 판정을 쓴다).
  */
 export function isKorea(lat: number, lon: number): boolean {
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return false
-  for (const b of KR_BBOXES) {
-    if (lat >= b[0] && lat <= b[2] && lon >= b[1] && lon <= b[3]) return true
-  }
-  return false
+  return isKoreaLatLon(lat, lon)
 }
 
 /** 디코드된 번들 메모리 사용량 추정(좌표 점 1개 ≈ 8B + 줄/타일 오버헤드) */
@@ -207,6 +212,8 @@ export class ToiletDataLoader {
   /** v0.6.0 — 한국 roads/kr 번들 디코드 결과 LRU(용량 상한) — 이동 중 반복 IndexedDB 읽기·gzip 재해제 제거 */
   private krBundleMemo: BoundedLru<string, RoadsBundle>
   private krBundleInflight = new Map<string, Promise<RoadsBundle | null>>()
+  /** v0.6.2 — 저장된 주변 핀 타일 디코드 메모 LRU(핀|타일 키 → 도로선) */
+  private localPinTileMemo: BoundedLru<string, RoadLine[]>
 
   constructor(opts: LoaderOpts = {}) {
     this.sources = opts.sources ?? DATA_SOURCES
@@ -220,6 +227,7 @@ export class ToiletDataLoader {
     this.ofmTileJsonUrl = opts.ofmTileJsonUrl ?? OFM_TILEJSON_URL
     this.ofmTemplateFix = opts.ofmTemplate ?? null
     this.ofmTileMemo = new BoundedLru<string, RoadLine[]>(opts.ofmTileMemoMax ?? OFM_TILE_MEMO_MAX_ENTRIES)
+    this.localPinTileMemo = new BoundedLru<string, RoadLine[]>(opts.ofmTileMemoMax ?? OFM_TILE_MEMO_MAX_ENTRIES)
     this.krBundleMemo = new BoundedLru<string, RoadsBundle>(
       opts.bundleMemoMaxEntries ?? BUNDLE_MEMO_MAX_ENTRIES,
       opts.bundleMemoMaxBytes ?? BUNDLE_MEMO_MAX_BYTES,
@@ -362,6 +370,7 @@ export class ToiletDataLoader {
     this.roadsRegionsInflight = null
     this.roadsRegionsFailedAt = 0
     this.ofmTileMemo.clear()
+    this.localPinTileMemo.clear()
     this.krBundleMemo.clear()
     this.krBundleInflight.clear()
     this.ofmTemplateMemo = null
@@ -692,20 +701,93 @@ export class ToiletDataLoader {
     return clipped.length > 0 ? clipped : null
   }
 
+  // ------------------------------------------------------------------------- v0.6.2 주변 도로 저장(로컬 핀)
+
+  /** OpenFreeMap z13 타일 1개 원본 MVT 바이트(타임아웃 기본 8초). 실패·빈 본문은 null. */
+  async fetchOfmTileBytes(tile: OfmTile, timeoutMs: number = LOCAL_PIN_TILE_TIMEOUT_MS, signal?: AbortSignal): Promise<Uint8Array | null> {
+    if (signal?.aborted) return null
+    const template = await this.resolveOfmTemplate(signal)
+    try {
+      const res = await this.fetchWithTimeout(ofmTileUrl(template, tile.z, tile.x, tile.y), timeoutMs, signal)
+      if (!res || !res.ok) return null
+      const buf = new Uint8Array(await res.arrayBuffer())
+      return buf.byteLength > 0 ? buf : null
+    } catch {
+      return null
+    }
+  }
+
   /**
-   * 현재 위치 주변 도로선 — 공급 우선순위(v0.5.2):
-   *   1) 한국 `roads/kr` → 2) 휴대폰 IndexedDB 오프라인 도로 팩 → 3) OpenFreeMap 실시간 z13(autoLive ≠ false) → 4) null
+   * v0.6.2 — 현재 위치 주변 3×3 z13 도로 타일을 오프라인 저장소에 `local-pin:{latGrid}:{lonGrid}` 핀으로 저장.
+   *  - 동시성 ≤2 · 타일당 8초 타임아웃 · 원자적 staging(beginPack → putBundle → commitPack / 실패 abortPack)
+   *  - 용량 초과(`OfflineStorageFullError`/`QuotaExceededError`)는 그대로 올린다(호출부가 안내).
+   */
+  async saveLocalPinAround(
+    lat: number,
+    lon: number,
+    opts: {
+      onProgress?: (p: LocalPinProgress) => void
+      signal?: AbortSignal
+      timeoutMs?: number
+      concurrency?: number
+      now?: () => number
+    } = {},
+  ): Promise<LocalPinMeta> {
+    const timeoutMs = opts.timeoutMs ?? LOCAL_PIN_TILE_TIMEOUT_MS
+    return saveLocalPin({
+      store: this.offlineStore,
+      fetchTile: (tile, signal) => this.fetchOfmTileBytes(tile, timeoutMs, signal),
+      lat,
+      lon,
+      now: opts.now ?? this.now,
+      concurrency: opts.concurrency ?? LOCAL_PIN_CONCURRENCY,
+      signal: opts.signal,
+      onProgress: opts.onProgress,
+    })
+  }
+
+  /**
+   * v0.6.2 — 기기에 저장한 주변 핀(`local-pin:*`)에서 현재 위치 주변 도로선(오프라인).
+   * 약도 bbox 와 교차하는 z13 타일을 가진 핀을 가까운 순으로 찾아 파싱·클리핑한다. 없으면 null.
+   */
+  async loadRoadLinesFromLocalPin(
+    lat: number,
+    lon: number,
+    opts: { spanM?: number; signal?: AbortSignal } = {},
+  ): Promise<RoadLine[] | null> {
+    return loadLocalPinLines(this.offlineStore, lat, lon, {
+      spanM: opts.spanM,
+      signal: opts.signal,
+      memo: this.localPinTileMemo,
+    })
+  }
+
+  /**
+   * 현재 위치 주변 도로선 — 공급 우선순위(v0.6.2):
+   *   1) 한국 `roads/kr` → 2) 휴대폰 IndexedDB 오프라인 도시 팩 → 3) 저장한 주변 핀(`local-pin:*`)
+   *   → 4) OpenFreeMap 실시간 z13(autoLive ≠ false) → 5) null
    * 해외에서는 roads/kr 요청을 보내지 않는다(0회). v0.6.0: isKorea 경계를 KR_BBOXES 로 보정해
-   * 쓰시마·규슈(후쿠오카·시모노세키 등)는 해외 경로(오프라인 팩·OFM)로 간다.
+   * 쓰시마·규슈(후쿠오카·시모노세키 등)는 해외 경로(오프라인 팩·OFM·핀)로 간다.
    */
   async loadRoadLinesAround(lat: number, lon: number, opts: RoadLinesOpts = {}): Promise<RoadLine[] | null> {
-    if (isKorea(lat, lon)) return this.loadKrRoadLines(lat, lon)
+    if (isKorea(lat, lon)) {
+      const kr = await this.loadKrRoadLines(lat, lon)
+      if (kr !== null) return kr
+      // 한국 기본 팩을 아예 못 받았으면(매니페스트·번들 실패) 저장된 핀·실시간으로 내려간다
+    }
     if (opts.signal?.aborted) return null
     try {
       const off = await this.loadRoadLinesFromOfflinePack(lat, lon)
       if (off && off.length > 0) return off
     } catch {
       /* 오프라인 팩 조회 실패 → 다음 공급원 */
+    }
+    if (opts.signal?.aborted) return null
+    try {
+      const pin = await this.loadRoadLinesFromLocalPin(lat, lon, opts)
+      if (pin && pin.length > 0) return pin
+    } catch {
+      /* 저장한 주변 핀 조회 실패 → 다음 공급원 */
     }
     if (opts.signal?.aborted) return null
     if (opts.autoLive !== false) {

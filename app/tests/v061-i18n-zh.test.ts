@@ -126,8 +126,8 @@ describe('v0.6.1 중국어 간·번체 사전 — 5개 국어 완성', () => {
       expect(T.download.length).toBeGreaterThan(0)
       expect(T.noSpace.length).toBeGreaterThan(0)
     }
-    expect(ROAD_PACKS_TEXT['zh-Hans'].title).toBe('离线道路包')
-    expect(ROAD_PACKS_TEXT['zh-Hant'].title).toBe('離線道路包')
+    expect(ROAD_PACKS_TEXT['zh-Hans'].title).toBe('离线地图')
+    expect(ROAD_PACKS_TEXT['zh-Hant'].title).toBe('離線地圖')
     expect(REGION_NAME_ZH['jp-tokyo']['zh-Hans']).toBe('东京')
     expect(REGION_NAME_ZH['jp-tokyo']['zh-Hant']).toBe('東京')
     expect(REGION_NAME_ZH['gb-london']['zh-Hant']).toBe('倫敦')

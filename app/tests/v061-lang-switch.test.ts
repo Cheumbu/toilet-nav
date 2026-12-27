@@ -162,10 +162,10 @@ describe('v0.6.1 phone-diag — 최상단 언어 선택 바 + 피드백 링크',
     const header = root.byClass('tn-diag-head')!
     const idxTitleRow = header.children.findIndex((c) => c.className === 'tn-diag-title-row')
     const idxBar = header.children.findIndex((c) => c.className === 'tn-langbar')
-    const idxLead = header.children.findIndex((c) => c.className === 'tn-diag-lead')
     expect(idxTitleRow).toBe(0)
     expect(idxBar).toBe(idxTitleRow + 1) // 제목·버전 바로 아래
-    expect(idxLead).toBeGreaterThan(idxBar)
+    // v0.6.2 — 안내문(lead)은 접이식 상태 상세 안으로 들어갔다
+    expect(root.byClass('tn-status-acc')!.byClass('tn-diag-lead')).toBeTruthy()
 
     const bar = header.byClass('tn-langbar')!
     expect(bar.getAttribute('role')).toBe('group')
@@ -224,11 +224,11 @@ describe('v0.6.1 phone-diag — 최상단 언어 선택 바 + 피드백 링크',
 
   it('하단 피드백 링크 — Google Form + GitHub Issues, 5개 국어 라벨 · 새 창 · noopener', () => {
     const FB: Record<string, { title: string; form: string }> = {
-      ko: { title: '피드백', form: '피드백 보내기' },
-      en: { title: 'Feedback', form: 'Send feedback' },
-      ja: { title: 'フィードバック', form: 'フィードバックを送る' },
-      'zh-Hans': { title: '反馈', form: '发送反馈' },
-      'zh-Hant': { title: '意見回饋', form: '傳送意見回饋' },
+      ko: { title: '피드백 · 정보', form: '피드백 보내기' },
+      en: { title: 'Feedback & info', form: 'Send feedback' },
+      ja: { title: 'フィードバック・情報', form: 'フィードバックを送る' },
+      'zh-Hans': { title: '反馈 · 信息', form: '发送反馈' },
+      'zh-Hant': { title: '意見回饋 · 資訊', form: '傳送意見回饋' },
     }
     for (const [lang, exp] of Object.entries(FB)) {
       const r = new FakeEl('div')
@@ -251,11 +251,11 @@ describe('v0.6.1 phone-diag — 최상단 언어 선택 바 + 피드백 링크',
         expect(a.getAttribute('rel')).toContain('noreferrer')
       }
       expect(sec.byClass('tn-feedback-note')!.textContent.length).toBeGreaterThan(0)
-      // 피드백 섹션은 진단 단계·도로 팩 섹션 뒤, 푸터 앞(폰 UI 하단)
+      // v0.6.2 — 피드백 · 정보 섹션은 상태 요약(진단 접이식) 뒤, 폰 UI 의 맨 아래(마지막 섹션)
       const wrap = r.children[0]
       const names = wrap.children.map((c) => c.className)
-      expect(names.indexOf('tn-feedback')).toBeGreaterThan(names.indexOf('tn-diag-actions'))
-      expect(names.indexOf('tn-diag-foot')).toBeGreaterThan(names.indexOf('tn-feedback'))
+      expect(names.indexOf('tn-feedback')).toBeGreaterThan(names.indexOf('tn-status-acc'))
+      expect(names[names.length - 1]).toBe('tn-feedback')
     }
   })
 
@@ -273,7 +273,7 @@ describe('v0.6.1 phone-diag — 최상단 언어 선택 바 + 피드백 링크',
     mount()
     expect(root.byClass('tn-diag-title')!.textContent).toBe('공공 화장실 내비')
     expect(root.byClass('tn-diag-overall')!.textContent).toBe('전체 상태: 정상')
-    expect(root.byClass('tn-feedback-title')!.textContent).toBe('피드백')
+    expect(root.byClass('tn-feedback-title')!.textContent).toBe('피드백 · 정보')
 
     // 简体中文 버튼 클릭 → 폰 전체(제목·단계·전체 상태·버튼·피드백)가 중국어로
     root.byClass('tn-langbar')!.allByClass('tn-lang-btn').find((b) => b.dataset.pref === 'zh-Hans')!.click()
@@ -281,7 +281,7 @@ describe('v0.6.1 phone-diag — 최상단 언어 선택 바 + 피드백 링크',
     expect(root.byClass('tn-diag-title')!.textContent).toBe('公共厕所导航')
     expect(root.byClass('tn-diag-overall')!.textContent).toBe('整体状态: 正常')
     expect(root.byClass('tn-diag-btn-primary')!.textContent).toBe('重试')
-    expect(root.byClass('tn-feedback-title')!.textContent).toBe('反馈')
+    expect(root.byClass('tn-feedback-title')!.textContent).toBe('反馈 · 信息')
     expect(root.byClass('tn-langbar')!.allByClass('tn-lang-btn').find((b) => b.getAttribute('aria-pressed') === 'true')!.dataset.pref).toBe('zh-Hans')
     expect(root.textContent).not.toContain('전체 상태')
     expect(root.textContent).not.toContain('다시 시도')
@@ -291,7 +291,7 @@ describe('v0.6.1 phone-diag — 최상단 언어 선택 바 + 피드백 링크',
     expect(pref).toBe('zh-Hant')
     expect(root.byClass('tn-diag-title')!.textContent).toBe('公共廁所導航')
     expect(root.byClass('tn-diag-btn-primary')!.textContent).toBe('重試')
-    expect(root.byClass('tn-feedback-title')!.textContent).toBe('意見回饋')
+    expect(root.byClass('tn-feedback-title')!.textContent).toBe('意見回饋 · 資訊')
 
     // 자동으로 되돌리면 시스템 로케일(ko-KR)로
     root.byClass('tn-langbar')!.allByClass('tn-lang-btn').find((b) => b.dataset.pref === 'auto')!.click()

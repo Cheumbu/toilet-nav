@@ -179,9 +179,9 @@
       .tn-packs-delete { color: var(--tn-err); border-color: var(--tn-err); }
       .tn-packs-attr { font-size: 11.5px; color: var(--tn-muted); margin: 8px 0 2px; }
 
-      /* v0.6.1 폰 최상단 언어 선택 바 — 자동 + 5개 국어 · 고대비 다크 · 44px 터치 */
-      .tn-langbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
-      .tn-lang-btn { flex: 1 1 auto; min-height: 44px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--tn-border-strong); background-color: var(--tn-btn-bg); color: var(--tn-btn-fg); font-size: 13.5px; font-weight: 600; line-height: 1.2; text-align: center; }
+      /* v0.6.1 폰 최상단 언어 선택 바 — 자동 + 5개 국어 · 고대비 다크 · 44px 터치 · v0.6.2 3×2 격자(한 줄에 3개씩 두 줄) */
+      .tn-langbar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 8px 0 4px; }
+      .tn-lang-btn { min-width: 0; min-height: 44px; padding: 8px 6px; border-radius: 10px; border: 1px solid var(--tn-border-strong); background-color: var(--tn-btn-bg); color: var(--tn-btn-fg); font-size: 13.5px; font-weight: 600; line-height: 1.2; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .tn-lang-btn:active { background-color: var(--tn-btn-bg-active); }
       .tn-lang-btn[aria-pressed="true"] { background-color: var(--tn-btn-bg-primary); border-color: var(--tn-border-primary); color: var(--tn-fg); font-weight: 700; }
       .tn-lang-btn[aria-pressed="true"]::after { content: " ✓"; }
@@ -196,6 +196,74 @@
       .tn-feedback-link:active { background-color: var(--tn-btn-bg-active); }
       .tn-feedback-link-form { background-color: var(--tn-btn-bg-primary); border-color: var(--tn-border-primary); font-weight: 700; }
       .tn-feedback-note { font-size: 12px; color: var(--tn-muted); margin: 8px 0 2px; }
+
+      /* v0.6.2 접이식 상태 요약 — 정상이면 기본 접힘(✓ 안경 연결 정상 · 상세 보기), 오류/경고면 자동 펼침 */
+      .tn-status-acc { margin: 10px 0 4px; border: 1px solid var(--tn-border-strong); border-radius: 12px; background-color: var(--tn-card); color: var(--tn-fg); }
+      .tn-status-summary { display: flex; align-items: center; min-height: 44px; padding: 10px 12px; font-size: 14px; font-weight: 700; color: var(--tn-fg); cursor: pointer; list-style: none; }
+      .tn-status-summary::-webkit-details-marker { display: none; }
+      .tn-status-summary::after { content: "▾"; margin-left: auto; padding-left: 8px; color: var(--tn-muted); }
+      .tn-status-acc[open] > .tn-status-summary::after { content: "▴"; }
+      .tn-status-acc[data-status="ok"] > .tn-status-summary { color: var(--tn-ok); }
+      .tn-status-acc[data-status="warn"] > .tn-status-summary { color: var(--tn-warn); }
+      .tn-status-acc[data-status="fail"] > .tn-status-summary { color: var(--tn-err); }
+      .tn-status-acc[data-status="pending"] > .tn-status-summary { color: var(--tn-muted); }
+      .tn-status-body { padding: 2px 12px 12px; border-top: 1px solid var(--tn-border); }
+
+      /* v0.6.2 오프라인 지도 — 용량 게이지 · 내 주변 바로 저장 카드 · 여행지 도시 카드 */
+      .tn-gauge { margin: 4px 0 12px; }
+      .tn-gauge-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+      .tn-gauge-text { margin-top: 0; }
+      .tn-gauge-pct { flex: none; font-size: 12.5px; font-weight: 700; color: var(--tn-muted); }
+      .tn-gauge-track { height: 10px; border-radius: 999px; border: 1px solid var(--tn-border-strong); background-color: var(--tn-card-alt); overflow: hidden; }
+      .tn-gauge-fill { height: 100%; width: 0%; background-color: var(--tn-accent); border-radius: 999px; }
+      .tn-gauge-fill[data-level="high"] { background-color: var(--tn-warn); }
+      .tn-gauge-note { margin-top: 6px; }
+      .tn-pin-card, .tn-city-card { margin: 12px 0 0; padding: 12px; border: 1px solid var(--tn-border-strong); border-radius: 12px; background-color: var(--tn-card-alt); color: var(--tn-fg); }
+      .tn-pin-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+      .tn-pin-title, .tn-city-title { font-size: 15.5px; margin: 0; color: var(--tn-fg); }
+      .tn-pin-tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--tn-ok-border); background-color: var(--tn-ok-bg); color: var(--tn-ok); }
+      .tn-pin-desc, .tn-city-desc { font-size: 12.5px; color: var(--tn-muted); margin: 4px 0 10px; }
+      .tn-pin-save { display: block; width: 100%; min-height: 52px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--tn-border-primary); background-color: var(--tn-btn-bg-primary); color: var(--tn-btn-fg); font-size: 15px; font-weight: 700; }
+      .tn-pin-save:active:not(:disabled) { background-color: var(--tn-btn-bg-primary-active); }
+      .tn-pin-save:disabled { opacity: 1; background-color: var(--tn-disabled-bg); color: var(--tn-disabled-fg); border-color: var(--tn-disabled-border); }
+      .tn-pin-note { font-size: 12px; color: var(--tn-muted); margin: 8px 0 0; }
+      .tn-pin-geo { padding: 8px 10px; border: 1px solid var(--tn-border-strong); border-radius: 8px; background-color: var(--tn-card); color: var(--tn-fg); }
+      .tn-pin-geo[hidden] { display: none; }
+      .tn-pin-status { font-size: 13px; min-height: 1.3em; margin: 6px 0 2px; color: var(--tn-fg); }
+      .tn-pin-status[data-kind="ok"] { color: var(--tn-ok); }
+      .tn-pin-status[data-kind="error"] { color: var(--tn-err); }
+      .tn-pin-list { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 8px; }
+      .tn-pin-list[hidden] { display: none; }
+      .tn-pin-item { padding: 9px 10px; border: 1px solid var(--tn-border-strong); border-radius: 10px; background-color: var(--tn-card); color: var(--tn-fg); }
+      .tn-pin-head { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
+      .tn-pin-name { font-size: 14px; font-weight: 700; color: var(--tn-fg); }
+      .tn-pin-coords { flex: none; font-size: 12px; color: var(--tn-muted); }
+      .tn-pin-meta { font-size: 12.5px; color: var(--tn-muted); margin: 4px 0 8px; }
+      .tn-pin-delete { width: 100%; min-height: 44px; padding: 9px 8px; border-radius: 10px; border: 1px solid var(--tn-err); background-color: var(--tn-btn-bg); color: var(--tn-err); font-size: 13.5px; }
+      .tn-pin-delete:active:not(:disabled) { background-color: var(--tn-btn-bg-active); }
+      .tn-pin-delete:disabled { opacity: 1; background-color: var(--tn-disabled-bg); color: var(--tn-disabled-fg); border-color: var(--tn-disabled-border); }
+      .tn-city-card .tn-packs-toggle-row { padding: 8px 0 4px; border-top: 1px solid var(--tn-border); }
+      .tn-cities-acc { margin-top: 8px; border-top: 1px solid var(--tn-border); }
+      .tn-cities-summary { display: flex; align-items: center; min-height: 44px; padding: 8px 0; font-size: 14px; font-weight: 600; color: var(--tn-fg); cursor: pointer; list-style: none; }
+      .tn-cities-summary::-webkit-details-marker { display: none; }
+      .tn-cities-summary::after { content: "▾"; margin-left: auto; color: var(--tn-muted); }
+      .tn-cities-acc[open] > .tn-cities-summary::after { content: "▴"; }
+      .tn-cities-body { padding-top: 2px; }
+
+      /* v0.6.2 도보 경로 — 기본 직선 ↔ 본인 키 전환(2단 선택) */
+      .tn-routing-mode { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 4px; }
+      .tn-routing-mode-option { display: flex; gap: 8px; align-items: center; min-height: 44px; padding: 8px 10px; border: 1px solid var(--tn-border-strong); border-radius: 10px; background-color: var(--tn-card-alt); color: var(--tn-fg); font-size: 13.5px; font-weight: 600; }
+      .tn-routing-mode-text { flex: 1; min-width: 0; }
+      .tn-routing-mode-radio { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--tn-accent); }
+      .tn-routing-keypanel { margin-top: 4px; }
+      .tn-routing-keypanel[hidden] { display: none; }
+
+      /* v0.6.2 피드백 · 정보 — 개인정보처리방침 · 출처/라이선스 링크 */
+      .tn-feedback-info { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--tn-border); }
+      .tn-feedback-info-link { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--tn-border-strong); background-color: var(--tn-card-alt); color: var(--tn-accent); font-size: 13px; font-weight: 600; text-decoration: underline; }
+      .tn-feedback-info-link:visited { color: var(--tn-accent); }
+      .tn-feedback-info-link:hover { color: var(--tn-accent-strong); }
+      .tn-feedback-info-link:active { background-color: var(--tn-btn-bg-active); }
     </style>
   </head>
   <body>

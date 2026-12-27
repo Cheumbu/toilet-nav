@@ -1,5 +1,55 @@
 # Changelog
 
+## [0.6.2] — 2026-12-27 (data `2026.12.27.4`, unchanged) — save roads around your current location (worldwide offline pin) + phone UI/UX overhaul (Beta)
+
+Beta build (uploaded to Even Hub and promoted to Beta in place of 0.6.1; no Public submission, no forum post, the
+`Privacy and terms` public phone number stays blank by the owner's decision — SEC-03). Data tag `data-2026.12.27.4`,
+site data (`odbl/`, `public-seoul/`, `roads/`) and gesture contract v1 (tap = forward, double-tap = back / exit confirm only
+at roots, tap-then-hold = OS menu) are unchanged.
+
+### Save roads around my location — worldwide free offline pin (`src/data/local-pins.ts`, `loader.ts`, `config.ts`, `main.ts`)
+- New `[현재 위치 주변 도로 저장]` (phone `오프라인 지도` → `내 주변 바로 저장`): one tap on the phone reads the current GPS
+  position (`bridge.getAppLocation`, memory only — never sent to or stored on a server) and saves the OpenFreeMap **z13** road
+  tiles around it — the centre tile + the 8 neighbours (3×3 = up to 9 tiles, about 0.13° across) — into the existing offline
+  store `toilet-nav-offline-roads` v2 (50 MiB cap) as a pin **`local-pin:{latGrid}:{lonGrid}`** (0.02° grid ≈ 2.2 km; saving
+  again in the same cell atomically replaces the pin). Tile fetch concurrency ≤ 2, 8 s timeout per tile; atomic staging
+  (`beginPack` → `putBundle(id, 'z13/x/y.pbf')` → `commitPack`, and `abortPack` on failure, abort or quota; bundle writes
+  serialised so the store counters never lose an update).
+- `loader.loadRoadLinesAround` consults saved pins after the built-in Korea pack and the 15 city packs and before live
+  OpenFreeMap: `loadRoadLinesFromLocalPin` takes the stored MVT tiles that intersect the sketch bbox, parses them with
+  `parseOfmTransportation`, clips to the bbox and memoises the decoded tiles (LRU shared with the live path). Works anywhere,
+  Korea included: `roads/kr` still wins there, and if the built-in pack cannot be loaded the pin is the fallback. For Korea
+  locations the phone card shows `한국은 기본 도로 팩에 포함돼 있어요`.
+- Phone notices: missing location, poor accuracy (> 300 m), progress (`타일 n / 9 저장 중…`), saved / partial tile count,
+  quota full (`저장 공간이 부족해요`), failure, deletion. Saved pins are listed (time · tile count · size) and can be deleted;
+  `cleanupOrphans` treats a committed pin like a city pack and removes stale (> 1 h) pin staging.
+  Attribution `© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles` is unchanged.
+
+### Phone UI/UX overhaul — 5 languages ko · en · ja · zh-Hans · zh-Hant (`phone-diag.ts`, `phone-road-packs.ts`, `phone-routing-settings.ts`, `diag-i18n.ts`, `index.html`)
+- Header: app name + version + a tidy **3×2 grid language bar** (Auto + the five languages — the v0.6.1 wrap that left
+  `繁體中文` alone on a second row is gone).
+- **Collapsible status summary** (one line `<details>`): when everything is fine it is collapsed by default —
+  `✓ 안경 연결 정상 · 상세 보기`; it **auto-expands** when a warning or failure appears and collapses again when resolved
+  (after the user opens it by hand it is left as the user set it). Inside: the 6 diagnostic steps, `다시 시도`, `진단 복사`,
+  overall badge, error texts and update time.
+- Section 1 **`오프라인 지도`**: capacity **gauge bar** (`사용 중 X.X / 50 MB`, `role="progressbar"`), card A **`내 주변 바로 저장`
+  (전 세계 어디서나)** with the large save button and the saved pin list, card B **`여행지 도시 미리 받기 (15개 도시)`** with the
+  `자동 도로 정보 받기 (OFM 실시간)` toggle and a collapsible city list (opened automatically when a city pack is stored).
+- Section 2 **`도보 경로 (선택 사항)`**: a two-option switch `기본 직선 안내 (무료 · 키 불필요)` vs
+  `본인 키로 실제 도보 경로 (ORS / TMAP)`; the key-saved green badge sits at the top (under the title) and the key panel
+  (service · key · consent · test / save / delete · daily usage) opens only in the key mode.
+- Section 3 **`피드백 · 정보`**: Google Form · GitHub Issues plus **개인정보처리방침** and **출처 · 라이선스** links
+  (`PRIVACY_POLICY_URL`, `ATTRIBUTION_URL`).
+- Every new control is ≥ 44 px (large save button 52 px); dark WCAG AA tokens only — no hard-coded colour outside `:root`.
+
+### Version alignment `0.6.2`
+- `app/app.json` (version; permission descriptions mention saving roads around you on the phone), `package.json`,
+  `package-lock.json`, `src/config.ts APP_VERSION`, `.github/workflows/ci.yml`, READMEs, `docs/EVEN_HUB_SUBMISSION_CHECKLIST.md`,
+  `docs/ARCHITECTURE.md`, `docs/DEPLOYMENT.md`, `site/index.html`, `site/privacy.html`, `PRIVACY.md`, `CHANGELOG.md`.
+- Verification: `tsc --noEmit` 0 errors · **vitest 50 files / 647 tests** (was 48 / 604; new `v062-local-pin` 15 · `v062-phone-ui`
+  22 · dark-theme v0.6.2 6) · `vite build` · `build:web` OK · Python `unittest` 62/62 · `verify_layer_separation.py` 0 problems ·
+  `audit_public_repo.py` 0 hits · `.ehpk` `build/toilet-nav-v0.6.2.ehpk`.
+
 ## [0.6.1] — 2026-12-27 (data `2026.12.27.4`, unchanged) — Simplified & Traditional Chinese + phone language bar + feedback links + GitHub issue templates (Beta)
 
 Beta build (uploaded to Even Hub and promoted to Beta in place of 0.6.0; no Public submission, no forum post, the

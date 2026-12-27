@@ -169,7 +169,7 @@ describe('폰 설정 화면 — BYOK 도보 경로 3단계 온보딩 (v0.4.0 · 
   it('3단계 온보딩 요소가 모두 있다 — 서비스 선택(2개) · password 키 입력 · 안내 문구 · 동의 · 테스트/저장/삭제 · 사용량 N/50', async () => {
     const s = await setup('ko')
     const root = s.container
-    expect(root.byClass('tn-routing-title')!.textContent).toBe('도보 경로 설정 (선택)')
+    expect(root.byClass('tn-routing-title')!.textContent).toBe('도보 경로 (선택 사항)')
     const radios = root.find((e) => e.tagName === 'INPUT' && e.type === 'radio')
     expect(radios).toBeTruthy()
     const orsRadio = root.byClass('tn-routing-radio-ors')!
@@ -314,16 +314,16 @@ describe('폰 설정 화면 — BYOK 도보 경로 3단계 온보딩 (v0.4.0 · 
     expect(en.container.byClass('tn-routing-test')!.textContent).toBe('Test key')
     expect(en.container.byClass('tn-routing-usage')!.textContent).toBe('Today: 0 / 50')
     const ja = await setup('ja')
-    expect(ja.container.textContent).toContain('徒歩ルート設定（任意）')
+    expect(ja.container.textContent).toContain('徒歩ルート（任意）')
     expect(ja.container.byClass('tn-routing-save')!.textContent).toBe('保存')
     // v0.6.1 — 중국어 간체·번체
     const zh = await setup('zh-Hans')
-    expect(zh.container.textContent).toContain('步行路线设置（可选）')
+    expect(zh.container.textContent).toContain('步行路线（可选）')
     expect(zh.container.byClass('tn-routing-test')!.textContent).toBe('测试密钥')
     expect(zh.container.byClass('tn-routing-save')!.textContent).toBe('保存')
     expect(zh.container.byClass('tn-routing-summary-badge')!.textContent).toBe('未保存密钥 · 直线方向模式')
     const zhT = await setup('zh-Hant')
-    expect(zhT.container.textContent).toContain('步行路線設定（選填）')
+    expect(zhT.container.textContent).toContain('步行路線（選填）')
     expect(zhT.container.byClass('tn-routing-test')!.textContent).toBe('測試金鑰')
     expect(zhT.container.byClass('tn-routing-delete')!.textContent).toBe('刪除金鑰')
     expect(zhT.container.byClass('tn-routing-summary-badge')!.textContent).toBe('未儲存金鑰 · 直線方向模式')
@@ -372,11 +372,13 @@ describe('v0.4.2 키 저장 상태 시인성 — 요약 배지 · 라디오 태�
     const badge = s.container.byClass('tn-routing-summary-badge')!
     expect(badge.textContent).toBe('저장된 키 없음 · 직선 방향 모드')
     expect(badge.dataset.kind).toBe('empty')
-    // 요약 배지는 title/lead 바로 아래(step1 위)
+    // v0.6.2 — 요약 배지는 제목 바로 아래 상단 배치(lead·모드 전환·키 패널보다 위)
     const root = s.container.byClass('tn-routing')!
     const order = root.children.map((c) => c.className)
-    expect(order.indexOf('tn-routing-summary-badge')).toBe(order.indexOf('tn-routing-lead') + 1)
-    expect(order.indexOf('tn-routing-summary-badge')).toBeLessThan(order.indexOf('tn-routing-step'))
+    expect(order.indexOf('tn-routing-summary-badge')).toBe(order.indexOf('tn-routing-title') + 1)
+    expect(order.indexOf('tn-routing-summary-badge')).toBeLessThan(order.indexOf('tn-routing-lead'))
+    expect(order.indexOf('tn-routing-lead')).toBeLessThan(order.indexOf('tn-routing-mode'))
+    expect(order.indexOf('tn-routing-mode')).toBeLessThan(order.indexOf('tn-routing-keypanel'))
     // 서비스 라디오 두 항목 모두 '저장됨' 태그를 숨긴다
     const tags = s.container.allByClass('tn-routing-tag-saved')
     expect(tags).toHaveLength(2)

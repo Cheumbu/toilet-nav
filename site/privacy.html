@@ -32,7 +32,7 @@
 <main>
   <nav><a href="index.html">← Toilet Nav</a><a href="attribution.html">Attribution</a></nav>
   <h1>Privacy Policy — Toilet Nav</h1>
-  <p class="meta">Effective date: 2026-12-27 · v0.6.1 · Data 2026.12.27.4 · App: Toilet Nav (공공 화장실 내비), package <code>com.cheumbu.toiletnav</code></p>
+  <p class="meta">Effective date: 2026-12-27 · v0.6.2 · Data 2026.12.27.4 · App: Toilet Nav (공공 화장실 내비), package <code>com.cheumbu.toiletnav</code></p>
   <p>Toilet Nav is an unofficial, non-commercial open-source companion app for Even Realities G2 smart glasses.
   It is not affiliated with or endorsed by Even Realities, any government body, HeiGIT / openrouteservice or SK open API.
   Contact: open an issue at <a href="https://github.com/Cheumbu/toilet-nav/issues">github.com/Cheumbu/toilet-nav/issues</a>.</p>
@@ -69,6 +69,7 @@
     <tr><td>Downloaded toilet / road packs</td><td>Offline lists, nearby search, glasses road sketch.</td><td>App cache on your device (IndexedDB, capped at 20 MB with LRU eviction; a small on-device index of cached file sizes and access times sits beside the cached bytes). You can clear app data at any time.</td></tr>
     <tr><td>Overseas road tiles (OpenFreeMap z13)</td><td>Road sketch for overseas positions.</td><td>The same on-device 20 MB LRU cache only (no developer server); the tile coordinate sent to OpenFreeMap identifies an area of roughly 2–5 km, not your exact position.</td></tr>
     <tr><td>Offline road packs you downloaded (city bundles)</td><td>Draw the road sketch without internet; the list of saved cities could hint at a place of interest to someone with access to this device.</td><td>Separate on-device IndexedDB <code>toilet-nav-offline-roads</code> (capped at 50 MiB, best-effort — the OS may remove it; a small on-device index of bundle sizes and unfinished downloads sits beside the bundles and is cleaned up); delete any city with <strong>삭제</strong> or by uninstalling the app.</td></tr>
+    <tr><td>Nearby road pin saved with <strong>내 주변 바로 저장</strong> (v0.6.2): OpenFreeMap z13 road tiles around the saved spot and the saved position</td><td>Draw the road sketch offline anywhere; the list of saved spots could hint at a place of interest to someone with access to this device.</td><td>Same on-device IndexedDB <code>toilet-nav-offline-roads</code> (capped at 50 MiB, best-effort) as a <code>local-pin</code> entry; the z13 tile coordinates go to OpenFreeMap only when you tap save; delete a pin with <strong>삭제</strong> or by uninstalling the app.</td></tr>
     <tr><td>Road setting: automatic road layer on/off (<code>tn.roads.v1.autoLive</code>)</td><td>Remember your choice so overseas live road requests are skipped when off.</td><td>Even Hub host local storage on this device only.</td></tr>
     <tr><td>Language choice <code>tn.ui.lang.v1</code>: <code>auto</code>, <code>ko</code>, <code>en</code>, <code>ja</code>, <code>zh-Hans</code> or <code>zh-Hant</code> (v0.6.1)</td><td>Show the app in the language you picked, or follow the phone's system language when <code>auto</code>.</td><td>Even Hub host local storage on this device only (browser localStorage if host storage is unavailable); no personal data; change it any time on the phone language bar.</td></tr>
     <tr><td>Routing settings (opt-in, BYOK): chosen provider, the API key you pasted, the one-time coordinate-transfer consent flag</td><td>Save your choice so walking directions work after a restart; send requests with your own key.</td><td>Even Hub host local storage on this device only (<code>tn.routing.v1.*</code>); never sent to the developer; delete with <strong>Delete key</strong> or by uninstalling the app.</td></tr>
@@ -153,6 +154,9 @@
   server is involved, and you can switch it off in the phone <code>[오프라인 도로 팩]</code> settings.
   v0.6.0 made no change to what is collected or sent: it only restructures the on-device cache (a small index of cached file sizes
   and access times beside the cached bytes, and a memory-only fallback when on-device storage is unavailable or full).
+  v0.6.2 made no change in the categories collected or the recipients: tapping <strong>내 주변 바로 저장</strong> saves the OpenFreeMap z13
+  road tiles of that area and the saved position on this device in the same 50 MiB offline store (a <code>local-pin</code> entry you can
+  delete); the same z13 tile coordinates go to OpenFreeMap only when you tap save, and nothing goes to a developer server.
   v0.6.1 made no change to what is collected or sent: it adds a language choice kept on this device (<code>tn.ui.lang.v1</code>) and
   links to an external 5-language feedback Google Form and GitHub Issues — nothing is sent unless you open the link and submit it
   yourself under that service's own terms.</p>

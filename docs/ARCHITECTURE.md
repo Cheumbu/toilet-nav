@@ -151,6 +151,18 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
     `main.ts` remounts the whole phone diagnostic view on a change and calls `ToiletGlassesPlugin.setLang`, which re-localises
     diagnostics and requests a redraw (`textContainerUpgrade` for text-only changes, `rebuildPageContainer` when list/menu text
     changes); `config.ts` `FEEDBACK_FORM_URL` · `FEEDBACK_ISSUES_URL` · `UI_LANG_STORAGE_KEY`.
+9g. **v0.6.2 nearby road pin + phone UI overhaul** — `data/local-pins.ts`: `localPinId` (`local-pin:{latGrid}:{lonGrid}`, 0.02°
+    grid), `localPinTiles` (centre + 8 neighbours = 3×3 z13), `saveLocalPin` (atomic staging `beginPack` → `putBundle('z13/x/y.pbf')`
+    → `commitPack` / `abortPack`, concurrency ≤ 2, serialised bundle writes, quota errors propagated), `loadLocalPinLines` (stored MVT
+    tiles intersecting the sketch bbox → `parseOfmTransportation` → `clipRoadLinesToBbox`, memo LRU), `isKoreaLatLon`. `loader.ts`
+    `fetchOfmTileBytes` · `saveLocalPinAround` · `loadRoadLinesFromLocalPin`; `loadRoadLinesAround` order: Korea `roads/kr` → city
+    offline packs → local pins → live OpenFreeMap (`roads/kr` null falls through). `main.ts` passes `bridge.getAppLocation` and
+    `loader.saveLocalPinAround` to the phone section. `phone-diag.ts`: header + language bar only, `<details class="tn-status-acc">`
+    collapsible summary (default collapsed when OK, auto-open on warn/fail), section order `오프라인 지도` → `도보 경로` →
+    `피드백 · 정보` (`PRIVACY_POLICY_URL`, `ATTRIBUTION_URL`). `phone-road-packs.ts`: gauge, pin card (`내 주변 바로 저장`), city card
+    (`여행지 도시 미리 받기`, `<details>` list), `formatPinTime`. `phone-routing-settings.ts`: two-option mode switch + key panel.
+    `diag-i18n.ts` adds `statusSummary*`, `statusDetails`, `privacyLink`, `attributionLink`. `index.html`: 3×2 `.tn-langbar` grid and
+    the new dark AA token-only classes.
 
 9c. **Loading screen 1안 (v0.5.3)** — 1 image container `loadingArt` (96×110 4-bit pin + restroom pictogram + ripples, x=240, y=12;
     `loading-art.ts`, 5,280 B) + 5 centred text containers: app name (y=122 tc4) · loading dots (y=154 tc3, capture — `● ○ ○` →

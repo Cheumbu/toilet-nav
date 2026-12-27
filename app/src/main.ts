@@ -102,6 +102,8 @@ export async function bootG2(): Promise<void> {
   let langPref: LangPref = 'auto'
   let effectiveLang = effectiveLanguage(langPref, uiLang)
   const pluginRef: { current: ToiletGlassesPlugin | null } = { current: null }
+  // v0.6.2 — 폰 `내 주변 바로 저장` 이 쓰는 현재 위치(브리지 획득 뒤 설정)
+  let bridgeRef: GlassesBridgeLike | null = null
 
   const diagOptions = (): PhoneDiagOptions => ({
     onRetry: () => {
@@ -125,6 +127,23 @@ export async function bootG2(): Promise<void> {
       store: offlineRoads,
       settings: roadSettings,
       lang: effectiveLang,
+      // v0.6.2 — 현재 위치 주변 도로 저장(전 세계) · 현재 위치는 브리지 getAppLocation(메모리만 — 저장 안 함)
+      getLocation: async () => {
+        const b = bridgeRef
+        if (!b || typeof b.getAppLocation !== 'function') return null
+        try {
+          const loc = await b.getAppLocation({ timeoutMs: 4000 })
+          if (!loc || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)) return null
+          return {
+            lat: loc.latitude,
+            lon: loc.longitude,
+            accuracy: typeof loc.accuracy === 'number' && Number.isFinite(loc.accuracy) ? loc.accuracy : null,
+          }
+        } catch {
+          return null
+        }
+      },
+      savePin: (lat, lon, opts) => loader.saveLocalPinAround(lat, lon, opts),
       onChanged: () => diagRef.current?.refreshRoadPacks(),
     },
   })
@@ -175,6 +194,7 @@ export async function bootG2(): Promise<void> {
     return
   }
   state.bridge.status = 'ok'
+  bridgeRef = bridge
   publish()
 
   // Even Hub host-backed localStorage 에 붙여 저장된 키·동의·사용량·도로 설정을 읽는다(키는 기기에만).

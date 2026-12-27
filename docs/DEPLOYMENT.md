@@ -3,7 +3,7 @@
 Current state (2026-12-27): the repository `https://github.com/Cheumbu/toilet-nav` and the Pages site
 `https://cheumbu.github.io/toilet-nav/` are public, data tags `data-2026.12.27.1` (first staging),
 `data-2026.12.27.2` (audit-fix data), `data-2026.12.27.3` (global spatial index) and `data-2026.12.27.4` (overseas offline road packs
-`roads/regions/`) exist, and the Even Hub project `com.cheumbu.toiletnav` has private builds v0.2.0 – v0.6.0 and **v0.6.1 promoted to Beta** (no Public submission; the `Privacy and terms` public phone number stays blank by the owner's decision).
+`roads/regions/`) exist, and the Even Hub project `com.cheumbu.toiletnav` has private builds v0.2.0 – v0.6.0 and **v0.6.1 · v0.6.2 promoted to Beta** (no Public submission; the `Privacy and terms` public phone number stays blank by the owner's decision).
 Everything below is the sequence used to publish and the steps left for a person.
 
 ## 0. Prerequisites

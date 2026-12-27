@@ -88,6 +88,14 @@ export interface DiagText {
   feedbackForm: string
   feedbackIssues: string
   feedbackNote: string
+  // ── v0.6.2 접이식 상태 요약 + 피드백 · 정보 링크
+  statusSummaryOk: string
+  statusSummaryWarn: string
+  statusSummaryFail: string
+  statusSummaryPending: string
+  statusDetails: string
+  privacyLink: string
+  attributionLink: string
 }
 
 function secsText(ms: number, unit: string): string {
@@ -177,10 +185,17 @@ const KO: DiagText = {
   menuItemPicked: '항목 선택',
   langLabel: '언어',
   langAuto: '자동',
-  feedbackTitle: '피드백',
+  feedbackTitle: '피드백 · 정보',
   feedbackForm: '피드백 보내기',
   feedbackIssues: 'GitHub Issues',
   feedbackNote: '로그인 없이 보내기 · 개인정보는 적지 마세요',
+  statusSummaryOk: '안경 연결 정상',
+  statusSummaryWarn: '일부 항목 확인 필요',
+  statusSummaryFail: '연결에 문제가 있어요',
+  statusSummaryPending: '확인 중…',
+  statusDetails: '상세 보기',
+  privacyLink: '개인정보처리방침',
+  attributionLink: '출처 · 라이선스',
 }
 
 const EN: DiagText = {
@@ -266,10 +281,17 @@ const EN: DiagText = {
   menuItemPicked: 'item picked',
   langLabel: 'Language',
   langAuto: 'Auto',
-  feedbackTitle: 'Feedback',
+  feedbackTitle: 'Feedback & info',
   feedbackForm: 'Send feedback',
   feedbackIssues: 'GitHub Issues',
   feedbackNote: 'No login needed · Please do not include personal info',
+  statusSummaryOk: 'Glasses connected',
+  statusSummaryWarn: 'Some checks need attention',
+  statusSummaryFail: 'Connection problem',
+  statusSummaryPending: 'Checking…',
+  statusDetails: 'Details',
+  privacyLink: 'Privacy policy',
+  attributionLink: 'Attribution & licenses',
 }
 
 const JA: DiagText = {
@@ -355,10 +377,17 @@ const JA: DiagText = {
   menuItemPicked: '項目選択',
   langLabel: '言語',
   langAuto: '自動',
-  feedbackTitle: 'フィードバック',
+  feedbackTitle: 'フィードバック・情報',
   feedbackForm: 'フィードバックを送る',
   feedbackIssues: 'GitHub Issues',
   feedbackNote: 'ログイン不要 · 個人情報は書かないでください',
+  statusSummaryOk: 'グラス接続正常',
+  statusSummaryWarn: '要確認の項目があります',
+  statusSummaryFail: '接続に問題があります',
+  statusSummaryPending: '確認中…',
+  statusDetails: '詳細を見る',
+  privacyLink: 'プライバシーポリシー',
+  attributionLink: '出典・ライセンス',
 }
 
 
@@ -445,10 +474,17 @@ const ZH_HANS: DiagText = {
   menuItemPicked: '选择项目',
   langLabel: '语言',
   langAuto: '自动',
-  feedbackTitle: '反馈',
+  feedbackTitle: '反馈 · 信息',
   feedbackForm: '发送反馈',
   feedbackIssues: 'GitHub Issues',
   feedbackNote: '无需登录 · 请勿填写个人信息',
+  statusSummaryOk: '眼镜连接正常',
+  statusSummaryWarn: '有项目需要检查',
+  statusSummaryFail: '连接出现问题',
+  statusSummaryPending: '正在检查…',
+  statusDetails: '查看详情',
+  privacyLink: '隐私政策',
+  attributionLink: '来源与许可',
 }
 
 const ZH_HANT: DiagText = {
@@ -534,10 +570,17 @@ const ZH_HANT: DiagText = {
   menuItemPicked: '選擇項目',
   langLabel: '語言',
   langAuto: '自動',
-  feedbackTitle: '意見回饋',
+  feedbackTitle: '意見回饋 · 資訊',
   feedbackForm: '傳送意見回饋',
   feedbackIssues: 'GitHub Issues',
   feedbackNote: '無需登入 · 請勿填寫個人資料',
+  statusSummaryOk: '眼鏡連線正常',
+  statusSummaryWarn: '有項目需要檢查',
+  statusSummaryFail: '連線發生問題',
+  statusSummaryPending: '正在檢查…',
+  statusDetails: '查看詳情',
+  privacyLink: '隱私權政策',
+  attributionLink: '來源與授權',
 }
 
 export const DIAG_TEXT: Record<Lang, DiagText> = { ko: KO, en: EN, ja: JA, 'zh-Hans': ZH_HANS, 'zh-Hant': ZH_HANT }

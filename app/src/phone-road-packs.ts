@@ -1,16 +1,27 @@
 /**
- * v0.5.2 — 휴대폰 WebView `[오프라인 도로 팩]` 설정 화면 (진단 페이지·도보 경로 설정과 분리된 별도 섹션).
+ * v0.6.2 — 휴대폰 WebView `오프라인 지도` 섹션 (진단 페이지와 분리된 별도 섹션, 폰 UI 전면 개편).
  *
- *  - `자동 도로 정보 받기 (OFM 실시간)` ON/OFF 토글 (기본 ON · `RoadSettingsStore`)
- *  - 저장 용량 `사용량 / 50.0 MB` + best-effort 안내
- *  - 해외 주요 여행지 목록: 국기 · 도시명 · 예상 용량 · `저장됨` 배지 · 진행률 `% / MB` · `다운로드` / `다시 받기` / `삭제`
+ *  - 용량 게이지 바: `사용 중 X.X / 50 MB` + 진행 막대(role=progressbar)
+ *  - 카드 A `내 주변 바로 저장` (전 세계 어디서나): 큰 강조 버튼 `현재 위치 주변 도로 저장`
+ *      → 현재 GPS 위치(없음·정확도 불량이면 안내) 기준 OpenFreeMap z13 3×3 타일을
+ *        `toilet-nav-offline-roads` v2(50 MiB)에 `local-pin:{latGrid}:{lonGrid}` 핀으로 원자적 저장
+ *      → 저장된 주변 핀 목록(`현재 위치 주변 · 저장 시각 · 타일 수 · 크기`) + 삭제
+ *      → 한국이면 `한국은 기본 도로 팩에 포함돼 있어요` 안내
+ *  - 카드 B `여행지 도시 미리 받기 (15개 도시)`: 1줄 설명 + `자동 도로 정보 받기 (OFM 실시간)` 토글
+ *      + 접이식 도시 목록(국기 · 도시명 · 예상 용량 · 저장됨 배지 · 진행률 · 다운로드/다시 받기/삭제)
  *  - 하단 attribution: `© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles`
- *  - 다크모드 고대비(AA 4.5:1+) — index.html 의 `--tn-*` 토큰만 쓴다.
- *  - 모든 글자는 textContent 로만 넣는다(HTML 해석 없음).
+ *  - 다크모드 고대비(AA 4.5:1+) — index.html 의 `--tn-*` 토큰만 쓴다. 글자는 textContent 로만 넣는다.
  */
 import type { RoadSettingsStore } from './core/roads-settings.ts'
 import { OFFLINE_ROADS_MAX_BYTES } from './config.ts'
 import { isStorageFullError } from './data/idb-util.ts'
+import {
+  LOCAL_PIN_MAX_ACCURACY_M,
+  isKoreaLatLon,
+  isLocalPinMeta,
+  type LocalPinMeta,
+  type LocalPinProgress,
+} from './data/local-pins.ts'
 import {
   canStorePack,
   formatMb,
@@ -22,6 +33,13 @@ import {
 } from './data/roads-regions.ts'
 import { resolveLanguage, type Lang } from './i18n/index.ts'
 
+/** v0.6.2 — 현재 위치(폰 브리지 getAppLocation). 정확도는 선택(없으면 null/undefined). */
+export interface PhoneGeoLocation {
+  lat: number
+  lon: number
+  accuracy?: number | null
+}
+
 export interface PhoneRoadPacksDeps {
   lang?: string
   /** 지역 카탈로그 (loader.loadRoadsRegionsManifest) */
@@ -30,6 +48,14 @@ export interface PhoneRoadPacksDeps {
   fetchFile: (file: string, signal?: AbortSignal) => Promise<Uint8Array>
   store: OfflineRoadPackStore
   settings: RoadSettingsStore
+  /** v0.6.2 — 현재 위치(없거나 실패하면 null) */
+  getLocation?: () => Promise<PhoneGeoLocation | null>
+  /** v0.6.2 — 현재 위치 주변 도로 저장(loader.saveLocalPinAround) */
+  savePin?: (
+    lat: number,
+    lon: number,
+    opts?: { signal?: AbortSignal; onProgress?: (p: LocalPinProgress) => void },
+  ) => Promise<StoredRoadPackMeta>
   onChanged?: () => void
   now?: () => number
 }
@@ -42,11 +68,33 @@ export interface PhoneRoadPacksView {
 
 interface PacksText {
   title: string
-  lead: string
+  gauge: string
+  gaugeAria: string
+  bestEffort: string
+  // 카드 A — 내 주변 바로 저장
+  pinTitle: string
+  pinTag: string
+  pinDesc: string
+  pinSave: string
+  pinSaveBusy: string
+  pinProgress: string
+  pinLocating: string
+  pinNoLocation: string
+  pinPoorAccuracy: string
+  pinKoreaNote: string
+  pinSaved: string
+  pinFailed: string
+  pinDeleted: string
+  pinName: string
+  pinMeta: string
+  pinListLabel: string
+  // 카드 B — 여행지 도시 미리 받기
+  citiesTitle: string
+  citiesDesc: string
+  citiesSummary: string
   toggle: string
   toggleNote: string
-  usage: string
-  bestEffort: string
+  // 도시 목록
   saved: string
   download: string
   redownload: string
@@ -64,12 +112,31 @@ interface PacksText {
 
 export const ROAD_PACKS_TEXT: Record<Lang, PacksText> = {
   ko: {
-    title: '오프라인 도로 팩',
-    lead: '해외 여행지의 간선 도로 약도를 휴대폰에 저장해 두면 인터넷이 없어도 안경 약도에 도로가 표시돼요.',
-    toggle: '자동 도로 정보 받기 (OFM 실시간)',
-    toggleNote: '켜면 해외에서 OpenFreeMap 도로 타일을 받아 약도를 그려요. 끄면 저장된 오프라인 팩만 사용하고, 없으면 점 약도로 안내해요.',
-    usage: '사용량 {used} / {cap} MB',
+    title: '오프라인 지도',
+    gauge: '사용 중 {used} / {cap} MB',
+    gaugeAria: '오프라인 저장 용량',
     bestEffort: '기기 저장공간 정리 시 삭제될 수 있으며 다시 받을 수 있습니다.',
+    pinTitle: '내 주변 바로 저장',
+    pinTag: '전 세계 어디서나',
+    pinDesc: '지금 있는 곳 주변 도로를 기기에 저장해요',
+    pinSave: '현재 위치 주변 도로 저장',
+    pinSaveBusy: '저장하는 중…',
+    pinProgress: '타일 {done} / {total} 저장 중…',
+    pinLocating: '현재 위치를 확인하는 중…',
+    pinNoLocation: '현재 위치를 확인할 수 없어요. 위치 권한을 확인한 뒤 다시 시도해 주세요.',
+    pinPoorAccuracy: '위치 정확도가 낮아요(±{acc}m). 잠시 후 다시 시도해 주세요.',
+    pinKoreaNote: '한국은 기본 도로 팩에 포함돼 있어요 — 오프라인에서도 기본 약도가 보여요.',
+    pinSaved: '주변 도로 타일 {n}개를 저장했어요. 오프라인에서도 약도가 보여요.',
+    pinFailed: '저장하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.',
+    pinDeleted: '저장한 주변 지역을 삭제했어요.',
+    pinName: '현재 위치 주변',
+    pinMeta: '{time} · 타일 {n}개 · {mb} MB',
+    pinListLabel: '저장한 주변 지역',
+    citiesTitle: '여행지 도시 미리 받기 ({n}개 도시)',
+    citiesDesc: '출발 전에 도시 통째로 한 번에 받아 두세요',
+    citiesSummary: '도시 목록 보기 ({n}개)',
+    toggle: '자동 도로 정보 받기 (OFM 실시간)',
+    toggleNote: '켜면 해외에서 OpenFreeMap 도로 타일을 받아 약도를 그려요. 끄면 저장된 오프라인 지도만 사용해요.',
     saved: '저장됨',
     download: '다운로드',
     redownload: '다시 받기',
@@ -85,19 +152,38 @@ export const ROAD_PACKS_TEXT: Record<Lang, PacksText> = {
     attribution: '© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles',
   },
   en: {
-    title: 'Offline road packs',
-    lead: 'Save the main-road sketch of an overseas city on this phone, and the glasses road sketch still works without internet.',
-    toggle: 'Download road data automatically (OpenFreeMap live)',
-    toggleNote: 'On: overseas, road tiles are fetched from OpenFreeMap to draw the sketch. Off: only saved offline packs are used, otherwise the dot sketch is shown.',
-    usage: 'Used {used} / {cap} MB',
+    title: 'Offline map',
+    gauge: 'Used {used} / {cap} MB',
+    gaugeAria: 'Offline storage usage',
     bestEffort: 'May be removed when the device clears storage — you can download it again.',
+    pinTitle: 'Save around me now',
+    pinTag: 'Anywhere worldwide',
+    pinDesc: 'Saves the roads around your current spot to this device',
+    pinSave: 'Save roads around my location',
+    pinSaveBusy: 'Saving…',
+    pinProgress: 'Saving tile {done} / {total}…',
+    pinLocating: 'Checking your location…',
+    pinNoLocation: 'Could not get your location. Check location permission and try again.',
+    pinPoorAccuracy: 'Location accuracy is low (±{acc}m). Try again in a moment.',
+    pinKoreaNote: 'Korea is already included in the built-in road pack — the road sketch works offline there.',
+    pinSaved: 'Saved {n} road tiles around you. The sketch works offline too.',
+    pinFailed: 'Could not save. Check the connection and try again.',
+    pinDeleted: 'Deleted the saved nearby area.',
+    pinName: 'Around my location',
+    pinMeta: '{time} · {n} tiles · {mb} MB',
+    pinListLabel: 'Saved nearby areas',
+    citiesTitle: 'Download travel cities ({n} cities)',
+    citiesDesc: 'Download a whole city in one tap before you leave',
+    citiesSummary: 'Show city list ({n})',
+    toggle: 'Download road data automatically (OpenFreeMap live)',
+    toggleNote: 'On: overseas, road tiles are fetched from OpenFreeMap. Off: only saved offline maps are used.',
     saved: 'Saved',
     download: 'Download',
     redownload: 'Download again',
     delete: 'Delete',
     progress: '{pct}% · {mb} / {total} MB',
     failed: 'Download failed · retry',
-    noSpace: 'Not enough storage. Delete another city and try again.',
+    noSpace: 'Not enough storage. Delete another area and try again.',
     deleted: 'Deleted the {city} pack.',
     savedOk: 'Saved the {city} pack.',
     loading: 'Loading the city list…',
@@ -106,12 +192,31 @@ export const ROAD_PACKS_TEXT: Record<Lang, PacksText> = {
     attribution: '© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles',
   },
   ja: {
-    title: 'オフライン道路パック',
-    lead: '海外の都市の幹線道路略図をスマホに保存しておくと、インターネットがなくてもグラスの略図に道路が表示されます。',
-    toggle: '道路データを自動取得（OpenFreeMap リアルタイム）',
-    toggleNote: 'オンにすると海外で OpenFreeMap の道路タイルを取得して略図を描きます。オフにすると保存済みのオフラインパックのみを使い、なければ点の略図になります。',
-    usage: '使用量 {used} / {cap} MB',
+    title: 'オフライン地図',
+    gauge: '使用中 {used} / {cap} MB',
+    gaugeAria: 'オフライン保存容量',
     bestEffort: '端末の空き容量整理で削除されることがあります。再ダウンロードできます。',
+    pinTitle: '現在地の周辺を保存',
+    pinTag: '世界中どこでも',
+    pinDesc: '今いる場所の周辺の道路を端末に保存します',
+    pinSave: '現在地の周辺の道路を保存',
+    pinSaveBusy: '保存中…',
+    pinProgress: 'タイル {done} / {total} を保存中…',
+    pinLocating: '現在地を確認中…',
+    pinNoLocation: '現在地を確認できません。位置情報の権限を確認して再試行してください。',
+    pinPoorAccuracy: '位置の精度が低いです（±{acc}m）。少し待ってからお試しください。',
+    pinKoreaNote: '韓国は基本の道路パックに含まれています — オフラインでも基本の略図が表示されます。',
+    pinSaved: '周辺の道路タイル {n}枚を保存しました。オフラインでも略図が表示されます。',
+    pinFailed: '保存できませんでした。接続を確認して再試行してください。',
+    pinDeleted: '保存した周辺地域を削除しました。',
+    pinName: '現在地の周辺',
+    pinMeta: '{time} · タイル {n}枚 · {mb} MB',
+    pinListLabel: '保存した周辺地域',
+    citiesTitle: '旅行先の都市を先にダウンロード（{n}都市）',
+    citiesDesc: '出発前に都市をまるごと1回で受け取る',
+    citiesSummary: '都市一覧を見る（{n}）',
+    toggle: '道路データを自動取得（OpenFreeMap リアルタイム）',
+    toggleNote: 'オンにすると海外で OpenFreeMap の道路タイルを取得します。オフにすると保存済みのオフライン地図のみを使います。',
     saved: '保存済み',
     download: 'ダウンロード',
     redownload: '再ダウンロード',
@@ -126,21 +231,40 @@ export const ROAD_PACKS_TEXT: Record<Lang, PacksText> = {
     noRegions: '保存できる地域がありません。',
     attribution: '© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles',
   },
-  // v0.6.1 — 简体中文
+  // v0.6.1 — 简体中文（v0.6.2 개편 문구 반영）
   'zh-Hans': {
-    title: '离线道路包',
-    lead: '将海外旅行城市的主要道路示意图保存到手机后，即使没有网络，眼镜示意图也会显示道路。',
-    toggle: '自动获取道路数据（OpenFreeMap 实时）',
-    toggleNote: '开启后，在海外会从 OpenFreeMap 获取道路瓦片来绘制示意图。关闭后只使用已保存的离线包，没有时显示点状示意图。',
-    usage: '已用 {used} / {cap} MB',
+    title: '离线地图',
+    gauge: '已用 {used} / {cap} MB',
+    gaugeAria: '离线存储用量',
     bestEffort: '设备清理存储空间时可能会被删除，可重新下载。',
+    pinTitle: '保存当前位置周边',
+    pinTag: '全球任何地方',
+    pinDesc: '把当前所在位置周边的道路保存到本机',
+    pinSave: '保存当前位置周边道路',
+    pinSaveBusy: '正在保存…',
+    pinProgress: '正在保存瓦片 {done} / {total}…',
+    pinLocating: '正在确认当前位置…',
+    pinNoLocation: '无法确认当前位置。请检查位置权限后重试。',
+    pinPoorAccuracy: '位置精度较低（±{acc}m）。请稍后重试。',
+    pinKoreaNote: '韩国已包含在默认道路包中 — 离线时也会显示默认示意图。',
+    pinSaved: '已保存周边道路瓦片 {n} 个。离线时也会显示示意图。',
+    pinFailed: '保存失败。请检查网络后重试。',
+    pinDeleted: '已删除保存的周边区域。',
+    pinName: '当前位置周边',
+    pinMeta: '{time} · {n} 个瓦片 · {mb} MB',
+    pinListLabel: '已保存的周边区域',
+    citiesTitle: '预先下载旅行城市（{n} 个城市）',
+    citiesDesc: '出发前一次下载整座城市',
+    citiesSummary: '查看城市列表（{n}）',
+    toggle: '自动获取道路数据（OpenFreeMap 实时）',
+    toggleNote: '开启后，在海外会从 OpenFreeMap 获取道路瓦片。关闭后只使用已保存的离线地图。',
     saved: '已保存',
     download: '下载',
     redownload: '重新下载',
     delete: '删除',
     progress: '{pct}% · {mb} / {total} MB',
     failed: '下载失败 · 请重试',
-    noSpace: '存储空间不足。请删除其他城市后再试。',
+    noSpace: '存储空间不足。请删除其他区域后再试。',
     deleted: '已删除 {city} 离线包。',
     savedOk: '已保存 {city} 离线包。',
     loading: '正在加载城市列表…',
@@ -148,21 +272,40 @@ export const ROAD_PACKS_TEXT: Record<Lang, PacksText> = {
     noRegions: '没有可保存的城市。',
     attribution: '© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles',
   },
-  // v0.6.1 — 繁體中文
+  // v0.6.1 — 繁體中文（v0.6.2 개편 문구 반영）
   'zh-Hant': {
-    title: '離線道路包',
-    lead: '將海外旅遊城市的主要道路示意圖儲存到手機後，即使沒有網路，眼鏡示意圖也會顯示道路。',
-    toggle: '自動取得道路資料（OpenFreeMap 即時）',
-    toggleNote: '開啟後，在海外會從 OpenFreeMap 取得道路圖磚來繪製示意圖。關閉後只使用已儲存的離線包，沒有時顯示點狀示意圖。',
-    usage: '已用 {used} / {cap} MB',
+    title: '離線地圖',
+    gauge: '已用 {used} / {cap} MB',
+    gaugeAria: '離線儲存用量',
     bestEffort: '裝置清理儲存空間時可能會被刪除，可重新下載。',
+    pinTitle: '儲存目前位置周邊',
+    pinTag: '全球任何地方',
+    pinDesc: '把目前所在位置周邊的道路儲存到本機',
+    pinSave: '儲存目前位置周邊道路',
+    pinSaveBusy: '正在儲存…',
+    pinProgress: '正在儲存圖磚 {done} / {total}…',
+    pinLocating: '正在確認目前位置…',
+    pinNoLocation: '無法確認目前位置。請檢查位置權限後重試。',
+    pinPoorAccuracy: '位置精度較低（±{acc}m）。請稍後重試。',
+    pinKoreaNote: '韓國已包含在預設道路包中 — 離線時也會顯示預設示意圖。',
+    pinSaved: '已儲存周邊道路圖磚 {n} 個。離線時也會顯示示意圖。',
+    pinFailed: '儲存失敗。請檢查網路後重試。',
+    pinDeleted: '已刪除儲存的周邊區域。',
+    pinName: '目前位置周邊',
+    pinMeta: '{time} · {n} 個圖磚 · {mb} MB',
+    pinListLabel: '儲存的周邊區域',
+    citiesTitle: '預先下載旅遊城市（{n} 個城市）',
+    citiesDesc: '出發前一次下載整座城市',
+    citiesSummary: '查看城市列表（{n}）',
+    toggle: '自動取得道路資料（OpenFreeMap 即時）',
+    toggleNote: '開啟後，在海外會從 OpenFreeMap 取得道路圖磚。關閉後只使用已儲存的離線地圖。',
     saved: '已儲存',
     download: '下載',
     redownload: '重新下載',
     delete: '刪除',
     progress: '{pct}% · {mb} / {total} MB',
     failed: '下載失敗 · 請重試',
-    noSpace: '儲存空間不足。請刪除其他城市後再試。',
+    noSpace: '儲存空間不足。請刪除其他區域後再試。',
     deleted: '已刪除 {city} 離線包。',
     savedOk: '已儲存 {city} 離線包。',
     loading: '正在載入城市列表…',
@@ -209,6 +352,16 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
   return node
 }
 
+/** v0.6.2 — 저장한 주변 핀의 저장 시각 표기(언어 로케일, 실패 시 ISO) */
+export function formatPinTime(ms: number, lang: Lang): string {
+  const locale = lang === 'ko' ? 'ko-KR' : lang === 'ja' ? 'ja-JP' : lang === 'zh-Hans' ? 'zh-CN' : lang === 'zh-Hant' ? 'zh-TW' : 'en-US'
+  try {
+    return new Intl.DateTimeFormat(locale, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(ms))
+  } catch {
+    return new Date(ms).toISOString().slice(5, 16).replace('T', ' ')
+  }
+}
+
 interface RegionRow {
   region: RoadsRegion
   li: HTMLLIElement
@@ -227,6 +380,15 @@ interface BusyState {
   total: number
   controller: AbortController
 }
+
+interface PinBusyState {
+  done: number
+  total: number
+  ok: number
+  controller: AbortController
+}
+
+const DEFAULT_CITY_COUNT = 15
 
 export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacksDeps): PhoneRoadPacksView {
   const lang = resolveLanguage(deps.lang) as Lang
@@ -255,9 +417,53 @@ export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacks
       return code
     }
   }
+
   const title = el('h2', 'tn-packs-title', T.title)
   title.id = 'tn-packs-title'
-  const lead = el('p', 'tn-packs-lead', T.lead)
+
+  // ── 용량 게이지 바 (사용 중 X.X / 50 MB)
+  const gauge = el('div', 'tn-gauge')
+  const gaugeHead = el('div', 'tn-gauge-head')
+  const usage = el('span', 'tn-packs-usage tn-gauge-text', '')
+  usage.setAttribute('role', 'status')
+  usage.setAttribute('aria-live', 'polite')
+  const gaugePct = el('span', 'tn-gauge-pct', '0%')
+  gaugeHead.append(usage, gaugePct)
+  const gaugeTrack = el('div', 'tn-gauge-track')
+  gaugeTrack.setAttribute('role', 'progressbar')
+  gaugeTrack.setAttribute('aria-label', T.gaugeAria)
+  gaugeTrack.setAttribute('aria-valuemin', '0')
+  const gaugeFill = el('div', 'tn-gauge-fill')
+  gaugeTrack.appendChild(gaugeFill)
+  const bestEffort = el('p', 'tn-packs-note tn-gauge-note', T.bestEffort)
+  gauge.append(gaugeHead, gaugeTrack, bestEffort)
+
+  // ── 카드 A: 내 주변 바로 저장 (전 세계 어디서나)
+  const pinCard = el('section', 'tn-pin-card')
+  pinCard.setAttribute('aria-labelledby', 'tn-pin-title')
+  const pinHead = el('div', 'tn-pin-card-head')
+  const pinTitle = el('h3', 'tn-pin-title', T.pinTitle)
+  pinTitle.id = 'tn-pin-title'
+  const pinTag = el('span', 'tn-pin-tag', T.pinTag)
+  pinHead.append(pinTitle, pinTag)
+  const pinDesc = el('p', 'tn-pin-desc', T.pinDesc)
+  const pinSaveBtn = el('button', 'tn-pin-save', T.pinSave)
+  pinSaveBtn.type = 'button'
+  const pinGeoNote = el('p', 'tn-pin-note tn-pin-geo', T.pinKoreaNote)
+  pinGeoNote.hidden = true
+  const pinStatus = el('div', 'tn-pin-status', '')
+  pinStatus.setAttribute('role', 'status')
+  pinStatus.setAttribute('aria-live', 'polite')
+  const pinList = el('ul', 'tn-pin-list')
+  pinList.setAttribute('aria-label', T.pinListLabel)
+  pinCard.append(pinHead, pinDesc, pinSaveBtn, pinGeoNote, pinStatus, pinList)
+
+  // ── 카드 B: 여행지 도시 미리 받기 (15개 도시)
+  const cityCard = el('section', 'tn-city-card')
+  cityCard.setAttribute('aria-labelledby', 'tn-city-title')
+  const cityTitle = el('h3', 'tn-city-title', fillTemplate(T.citiesTitle, { n: DEFAULT_CITY_COUNT }))
+  cityTitle.id = 'tn-city-title'
+  const cityDesc = el('p', 'tn-city-desc', T.citiesDesc)
 
   // 자동 받기 토글
   const toggleRow = el('div', 'tn-packs-toggle-row')
@@ -269,21 +475,21 @@ export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacks
   const toggleNote = el('p', 'tn-packs-note', T.toggleNote)
   toggleRow.append(toggleLabel, toggleNote)
 
-  // 저장 용량 + best-effort
-  const usage = el('div', 'tn-packs-usage', '')
-  usage.setAttribute('role', 'status')
-  usage.setAttribute('aria-live', 'polite')
-  const bestEffort = el('p', 'tn-packs-note', T.bestEffort)
-
-  // 목록 상태 메시지
+  // 접이식 도시 목록
+  const citiesAcc = el('details', 'tn-cities-acc')
+  const citiesSummary = el('summary', 'tn-cities-summary', fillTemplate(T.citiesSummary, { n: DEFAULT_CITY_COUNT }))
+  const citiesBody = el('div', 'tn-cities-body')
   const status = el('div', 'tn-packs-status', '')
   status.setAttribute('role', 'status')
   status.setAttribute('aria-live', 'polite')
-
   const list = el('ul', 'tn-packs-list')
+  citiesBody.append(status, list)
+  citiesAcc.append(citiesSummary, citiesBody)
+  cityCard.append(cityTitle, cityDesc, toggleRow, citiesAcc)
+
   const attr = el('p', 'tn-packs-attr', T.attribution)
 
-  root.append(title, lead, toggleRow, usage, bestEffort, status, list, attr)
+  root.append(title, gauge, pinCard, cityCard, attr)
   container.appendChild(root)
 
   let catalog: RoadsRegionsManifest | null = null
@@ -293,6 +499,9 @@ export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacks
   const errors = new Map<string, string>()
   let usedBytes = 0
   let metas = new Map<string, StoredRoadPackMeta>()
+  let pinMetas: LocalPinMeta[] = []
+  let pinBusy: PinBusyState | null = null
+  let citiesUserToggled = false
   let destroyed = false
 
   function setStatus(text: string, kind: 'neutral' | 'ok' | 'error' = 'neutral'): void {
@@ -300,8 +509,17 @@ export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacks
     status.dataset.kind = kind
   }
 
+  function setPinStatus(text: string, kind: 'neutral' | 'ok' | 'error' = 'neutral'): void {
+    pinStatus.textContent = text
+    pinStatus.dataset.kind = kind
+  }
+
   function regionLabel(r: RoadsRegion): string {
     return regionDisplayName(r, lang)
+  }
+
+  function cityCount(): number {
+    return catalog && catalog.regions.length > 0 ? catalog.regions.length : DEFAULT_CITY_COUNT
   }
 
   function setProgress(row: RegionRow, b: BusyState): void {
@@ -312,6 +530,47 @@ export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacks
       total: formatMb(b.total),
     })
     row.progress.hidden = false
+  }
+
+  function refreshGauge(): void {
+    const maxBytes = deps.store.maxBytes ?? OFFLINE_ROADS_MAX_BYTES
+    const usedMb = Math.max(0, usedBytes) / (1024 * 1024)
+    const capMb = Math.max(0, maxBytes) / (1024 * 1024)
+    const pctRaw = capMb > 0 ? (usedMb / capMb) * 100 : 0
+    const pct = Math.max(0, Math.min(100, Math.round(pctRaw * 10) / 10))
+    usage.textContent = fillTemplate(T.gauge, { used: formatMb(usedBytes), cap: formatMb(maxBytes) })
+    gaugePct.textContent = `${Math.round(pct)}%`
+    gaugeFill.style.width = `${pct}%`
+    gaugeFill.dataset.level = pct >= 90 ? 'high' : 'normal'
+    gaugeTrack.setAttribute('aria-valuemax', formatMb(maxBytes))
+    gaugeTrack.setAttribute('aria-valuenow', formatMb(usedBytes))
+  }
+
+  // ── 저장한 주변 핀 목록
+  function buildPinRow(pin: LocalPinMeta): HTMLLIElement {
+    const li = el('li', 'tn-pin-item')
+    li.dataset.pin = pin.id
+    const head = el('div', 'tn-pin-head')
+    const name = el('span', 'tn-pin-name', T.pinName)
+    const coords = el('span', 'tn-pin-coords', `${pin.center[0].toFixed(3)}, ${pin.center[1].toFixed(3)}`)
+    head.append(name, coords)
+    const meta = el('div', 'tn-pin-meta', fillTemplate(T.pinMeta, {
+      time: formatPinTime(pin.downloadedAt, lang),
+      n: pin.tileCount ?? pin.files.length,
+      mb: formatMb(pin.bytes),
+    }))
+    const del = el('button', 'tn-pin-delete', T.delete)
+    del.type = 'button'
+    del.disabled = pinBusy != null
+    del.addEventListener('click', () => void deletePin(pin.id))
+    li.append(head, meta, del)
+    return li
+  }
+
+  function renderPins(): void {
+    pinList.replaceChildren()
+    for (const pin of pinMetas) pinList.appendChild(buildPinRow(pin))
+    pinList.hidden = pinMetas.length === 0
   }
 
   function buildRow(region: RoadsRegion): RegionRow {
@@ -372,10 +631,11 @@ export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacks
   function refresh(): void {
     if (destroyed) return
     toggle.checked = deps.settings.autoLive
-    usage.textContent = fillTemplate(T.usage, {
-      used: formatMb(usedBytes),
-      cap: formatMb(deps.store.maxBytes ?? OFFLINE_ROADS_MAX_BYTES),
-    })
+    refreshGauge()
+    renderPins()
+    const n = cityCount()
+    cityTitle.textContent = fillTemplate(T.citiesTitle, { n })
+    citiesSummary.textContent = fillTemplate(T.citiesSummary, { n })
     if (!catalog) {
       if (catalogState !== 'loading') setStatus(T.loadFailed, 'error')
       return
@@ -404,6 +664,8 @@ export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacks
         if (err) row.progress.hidden = false
       }
     }
+    // 저장된 도시가 있으면 목록을 펼쳐 둔다(사용자가 직접 접지 않은 한)
+    if (!citiesUserToggled) citiesAcc.open = [...metas.values()].some((m) => !isLocalPinMeta(m))
   }
 
   async function reloadStore(): Promise<void> {
@@ -415,9 +677,89 @@ export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacks
     try {
       const listMeta = await deps.store.listMeta()
       metas = new Map(listMeta.map((m) => [m.id, m]))
+      pinMetas = listMeta.filter(isLocalPinMeta).sort((a, b) => b.downloadedAt - a.downloadedAt)
     } catch {
       metas = new Map()
+      pinMetas = []
     }
+  }
+
+  // ── 내 주변 바로 저장
+  async function savePinNow(): Promise<void> {
+    if (pinBusy || destroyed) return
+    if (!deps.savePin) {
+      setPinStatus(T.pinFailed, 'error')
+      return
+    }
+    setPinStatus(T.pinLocating, 'neutral')
+    pinSaveBtn.disabled = true
+    let loc: PhoneGeoLocation | null = null
+    try {
+      loc = deps.getLocation ? await deps.getLocation() : null
+    } catch {
+      loc = null
+    }
+    if (destroyed) return
+    if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lon)) {
+      pinSaveBtn.disabled = false
+      setPinStatus(T.pinNoLocation, 'error')
+      return
+    }
+    const korea = isKoreaLatLon(loc.lat, loc.lon)
+    pinGeoNote.hidden = !korea
+    pinGeoNote.textContent = T.pinKoreaNote
+    if (typeof loc.accuracy === 'number' && Number.isFinite(loc.accuracy) && loc.accuracy > LOCAL_PIN_MAX_ACCURACY_M) {
+      pinSaveBtn.disabled = false
+      setPinStatus(fillTemplate(T.pinPoorAccuracy, { acc: Math.round(loc.accuracy) }), 'error')
+      return
+    }
+    const controller = new AbortController()
+    pinBusy = { done: 0, total: 9, ok: 0, controller }
+    pinSaveBtn.disabled = true
+    pinSaveBtn.textContent = T.pinSaveBusy
+    setPinStatus(fillTemplate(T.pinProgress, { done: 0, total: 9 }), 'neutral')
+    let ok = false
+    try {
+      const meta = await deps.savePin(loc.lat, loc.lon, {
+        signal: controller.signal,
+        onProgress: (p) => {
+          if (!pinBusy) return
+          pinBusy.done = p.done
+          pinBusy.total = p.total
+          pinBusy.ok = p.ok
+          setPinStatus(fillTemplate(T.pinProgress, { done: p.done, total: p.total }), 'neutral')
+        },
+      })
+      ok = true
+      pinBusy = null
+      await reloadStore()
+      const tileCount = typeof (meta as LocalPinMeta).tileCount === 'number' ? (meta as LocalPinMeta).tileCount : meta.files.length
+      setPinStatus(fillTemplate(T.pinSaved, { n: tileCount }), 'ok')
+    } catch (e) {
+      pinBusy = null
+      const aborted = controller.signal.aborted || (e instanceof Error && e.message === 'aborted')
+      if (!aborted) setPinStatus(isStorageFullError(e) ? T.noSpace : T.pinFailed, 'error')
+      await reloadStore()
+    }
+    if (destroyed) return
+    if (!ok && controller.signal.aborted) return
+    pinSaveBtn.disabled = false
+    pinSaveBtn.textContent = T.pinSave
+    refresh()
+    deps.onChanged?.()
+  }
+
+  async function deletePin(id: string): Promise<void> {
+    if (pinBusy || destroyed) return
+    try {
+      await deps.store.deletePack(id)
+      await reloadStore()
+      setPinStatus(T.pinDeleted, 'neutral')
+    } catch {
+      setPinStatus(T.pinFailed, 'error')
+    }
+    refresh()
+    deps.onChanged?.()
   }
 
   async function downloadPack(id: string): Promise<void> {
@@ -508,6 +850,11 @@ export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacks
     })
   })
 
+  pinSaveBtn.addEventListener('click', () => void savePinNow())
+  citiesSummary.addEventListener('click', () => {
+    citiesUserToggled = true
+  })
+
   // 첫 렌더: 토글·용량 표시 → 고아 번들 정리 → 카탈로그 로드 → 목록
   refresh()
   void (async () => {
@@ -547,6 +894,8 @@ export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacks
       destroyed = true
       for (const b of busy.values()) b.controller.abort()
       busy.clear()
+      pinBusy?.controller.abort()
+      pinBusy = null
       root.remove()
     },
   }

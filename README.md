@@ -3,7 +3,7 @@
 [한국어 README](README.ko.md) · Source: `https://github.com/Cheumbu/toilet-nav` · Site: `https://cheumbu.github.io/toilet-nav/`
 
 > **Unofficial community project.** Not affiliated with or endorsed by Even Realities, OpenStreetMap, Seoul Metropolitan Government,
-> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.6.1, data `2026.12.27.4`) — public repository and Pages, plus Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 / v0.5.1 / v0.5.2 / v0.5.3 / v0.5.4 / v0.6.0 (private) and **v0.6.1 promoted to Beta** (not submitted for Public review) for testing on the author's own glasses.**
+> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.6.2, data `2026.12.27.4`) — public repository and Pages, plus Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 / v0.5.1 / v0.5.2 / v0.5.3 / v0.5.4 / v0.6.0 (private), v0.6.1 and **v0.6.2 promoted to Beta** (not submitted for Public review) for testing on the author's own glasses.**
 >
 > **Feedback:** [5-language beta feedback form](https://docs.google.com/forms/d/e/1FAIpQLSdlbQx_zLJhudVB3uTfB-gL2teoAdJ1F7zybMHW9gkx9XXLQw/viewform) (no login — 한국어 · English · 日本語 · 简体中文 · 繁體中文) · [GitHub Issues](https://github.com/Cheumbu/toilet-nav/issues/new/choose) (bug report · toilet data issue · feature suggestion). Please do not enter personal information or API keys.
 
@@ -13,7 +13,7 @@ No account, no ads, and **in the default mode (no API key) your exact location i
 The optional **walking-directions mode is BYOK** (bring your own key): if you save your own ORS/HeiGIT or TMAP key, start and end coordinates go
 **directly from your phone to that provider only when you start a route** — no developer server, no bundled key, no shared free routing server.
 
-## What it does (v0.6.1 G2 build · 5 languages + phone language bar · feedback links · worldwide 212 regions · cache & storage redesign · overseas road sketch (live z13 · offline packs) · loading screen 1안 · two-line turn guidance · gesture contract v1 + BYOK walking directions)
+## What it does (v0.6.2 G2 build · save roads around your current location worldwide · phone UI overhaul (collapsible status · capacity gauge · 3×2 language grid · 2-step walking-route switch) · 5 languages · feedback links · worldwide 212 regions · cache & storage redesign · overseas road sketch (live z13 · offline packs · local pins) · loading screen 1안 · two-line turn guidance · gesture contract v1 + BYOK walking directions)
 
 1. **Nearest public toilets first** — sorted from the phone's location in any of the 212 covered regions. Opening status is *hours-based*:
    derived from each facility's published schedule in its own timezone — *Hours-based open* / *Hours-based closed* /
@@ -90,6 +90,22 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
     details; nothing is sent unless the user opens them). `.github/ISSUE_TEMPLATE/` now has `bug_report.yml`, `data_issue.yml`
     (toilet data: location · hours · fee · wheelchair · changing table · access · closed/missing) and `feature_request.yml`, with
     `config.yml` disabling blank issues and pointing to the feedback form, SECURITY.md and the privacy policy.
+15. **Save roads around your current location — worldwide offline pin (v0.6.2)** — one tap on the phone (`오프라인 지도` →
+    `내 주변 바로 저장`) reads the current GPS position and stores the OpenFreeMap **z13** road tiles around it — centre tile + 8
+    neighbours (3×3 = up to 9 tiles, about 0.13° across) — into the on-device offline store (`toilet-nav-offline-roads` v2, 50 MiB
+    cap) as a pin `local-pin:{latGrid}:{lonGrid}` (0.02° grid ≈ 2.2 km; atomic staging, concurrency ≤ 2, 8 s per tile). No server
+    storage or cost. `loadRoadLinesAround` uses a saved pin after the built-in Korea pack / 15 city packs and before live
+    OpenFreeMap, so the road sketch appears offline anywhere; in Korea the built-in `roads/kr` pack still wins (the card says
+    `한국은 기본 도로 팩에 포함돼 있어요`). The phone also shows missing-location / low-accuracy (> 300 m) notices, tile progress,
+    quota-full (`저장 공간이 부족해요`) and failure messages; saved pins (time · tile count · size) can be deleted. Attribution
+    `© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles` is unchanged.
+16. **Phone UI overhaul (v0.6.2 · 5 languages)** — the header now has the app name, version and a 3×2 language grid (Auto + the five
+    languages). The 6-step diagnostic is a one-line collapsible summary — collapsed by default when everything is fine
+    (`✓ 안경 연결 정상 · 상세 보기`) and auto-expanded on a warning or failure. Section 1 `오프라인 지도` puts a capacity gauge
+    (`사용 중 X.X / 50 MB`) above card A `내 주변 바로 저장` (전 세계 어디서나) and card B `여행지 도시 미리 받기 (15개 도시)` (live toggle +
+    collapsible city list). Section 2 `도보 경로 (선택 사항)` switches between `기본 직선 안내 (무료 · 키 불필요)` and
+    `본인 키로 실제 도보 경로 (ORS / TMAP)` with the key-saved green badge at the top. Section 3 `피드백 · 정보` links the Google
+    Form, GitHub Issues, the privacy policy and the attribution page. All controls ≥ 44 px, dark WCAG AA tokens only.
 
 ## Architecture
 
@@ -204,7 +220,11 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
   errors) — the app then says “No toilets within 1.5 km”. Hong Kong/Macau facilities are stored in the `cn` region packs (no
   separate `hk`/`mo` code). TMAP walking routes are Korea only (ORS works worldwide).
 - **Not yet verified on hardware:** Even Hub WebView location bridge, 4-bit sketch upload, G2 glyph wrapping, lock-screen
-  behaviour and `.ehpk` install. **v0.6.1 on-device checks open:** whether the G2 firmware font actually renders the
+  behaviour and `.ehpk` install. **v0.6.2 on-device checks open:** saving roads around the current location on a real phone
+  (bridge `getAppLocation` → 9 OpenFreeMap z13 tiles through the Even App WebView whitelist/CORS, progress, saved pin in the
+  offline store after an app restart), the road sketch appearing offline from that pin, the collapsible status summary
+  (auto-expand on an error), the capacity gauge after saving, the 2-step walking-route switch, and the privacy/attribution links.
+  **v0.6.1 on-device checks open:** whether the G2 firmware font actually renders the
   Simplified/Traditional Chinese glyphs (the bundled advance table covers the CJK ranges and every zh string passes the
   glyph-table test, but no device run yet), the phone language bar and its persistence in Even Hub host storage, the glasses
   redraw on a language change, the feedback links opening in the Even App WebView, and the 5-language loading/detail screens in
@@ -219,7 +239,7 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
   y=12 — placement, crispness over BLE, 4-bit nibble order) and the 3-dot cycle timing/centring in the G2 font.
   **v0.5.2 on-device checks still open:** direct OpenFreeMap z13 GET (whitelist · CORS ·
   Referer/UA), overseas road sketch legibility, IndexedDB 50 MiB offline pack store/eviction, the phone `[오프라인 도로 팩]`
-  screen, and the centred two-line loading notice. Even Hub builds (v0.2.0 … v0.6.0 private, **v0.6.1 promoted to Beta**) are uploaded for the author's own
+  screen, and the centred two-line loading notice. Even Hub builds (v0.2.0 … v0.6.0 private, v0.6.1 and **v0.6.2 promoted to Beta**) are uploaded for the author's own
   glasses; nothing has been submitted for Public review yet.
 
 ## Repository layout

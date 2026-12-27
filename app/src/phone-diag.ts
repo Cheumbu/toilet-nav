@@ -1,8 +1,12 @@
 /**
- * 폰 WebView 진단 화면(DOM) — v0.2.1.
+ * 폰 WebView 화면(DOM) — v0.2.1 진단에서 v0.6.2 폰 UI/UX 전면 개편.
  *
- * 안경 화면(glasses)은 v0.2.0 그대로 두고, 폰 화면은 빈 화면 대신 이 페이지를 보여 준다.
- * 모든 글자는 textContent 로만 넣는다(오류 문자열도 그대로 표시 — HTML 해석 없음).
+ *  - 최상단 헤더: 앱 이름 + 버전 + 3×2 언어 선택 바(자동 + 5개 국어)
+ *  - 상태 요약 1줄(접이식 `<details>`): 정상이면 **기본 접힘**(`✓ 안경 연결 정상 · 상세 보기`),
+ *    오류/경고가 생기면 **자동 펼침** → 6단계 진단 + `다시 시도` + `진단 복사` + 오류 원문 + 갱신 시각
+ *  - 섹션 1 `오프라인 지도`(phone-road-packs.ts) → 섹션 2 `도보 경로`(phone-routing-settings.ts)
+ *    → 섹션 3 `피드백 · 정보`(Google Form · GitHub Issues · 개인정보처리방침 · 출처)
+ *  - 모든 글자는 textContent 로만 넣는다(오류 문자열도 그대로 표시 — HTML 해석 없음).
  */
 import {
   buildDiagSteps,
@@ -17,7 +21,7 @@ import {
 import { mountPhoneRoutingSettings, type PhoneRoutingDeps, type PhoneRoutingView } from './phone-routing-settings.ts'
 import { mountPhoneRoadPacks, type PhoneRoadPacksDeps, type PhoneRoadPacksView } from './phone-road-packs.ts'
 import { diagLang, diagText, type DiagText } from './diag-i18n.ts'
-import { FEEDBACK_FORM_URL, FEEDBACK_ISSUES_URL } from './config.ts'
+import { ATTRIBUTION_URL, FEEDBACK_FORM_URL, FEEDBACK_ISSUES_URL, PRIVACY_POLICY_URL } from './config.ts'
 import { LANGUAGE_LABELS } from './i18n/index.ts'
 import { LANG_PREFS, type LangPref } from './ui-lang.ts'
 
@@ -27,7 +31,7 @@ export interface PhoneDiagOptions {
   lang?: string
   /** v0.4.0 BYOK 도보 경로 — 폰 설정 3단계 온보딩(선택). 없으면 진단 화면만. */
   routing?: PhoneRoutingDeps
-  /** v0.5.2 — `[오프라인 도로 팩]` 섹션(진단·도보 경로 설정과 분리). 없으면 표시하지 않는다. */
+  /** v0.5.2 — `오프라인 지도` 섹션(진단·도보 경로 설정과 분리). 없으면 표시하지 않는다. */
   roadPacks?: PhoneRoadPacksDeps
   /** v0.6.1 — 현재 언어 선택값(`auto` | 언어). 없으면 `auto` 로 표시(선택 바는 항상 그린다) */
   langPref?: LangPref
@@ -40,7 +44,7 @@ export interface PhoneDiagView {
   update(snapshot: DiagSnapshot): void
   /** 설정 저장소가 바뀐 뒤 도보 경로 설정 섹션을 다시 그린다. */
   refreshRouting(): void
-  /** v0.5.2 — 오프라인 도로 팩 섹션을 다시 그린다. */
+  /** v0.5.2 — 오프라인 지도 섹션을 다시 그린다. */
   refreshRoadPacks(): void
   destroy(): void
 }
@@ -95,7 +99,7 @@ function timeText(ms: number, lang?: string): string {
   }
 }
 
-/** v0.6.1 — 폰 화면 최상단 언어 선택 바: 자동 + 5개 언어(한국어·English·日本語·简体中文·繁體中文) */
+/** v0.6.1 — 폰 화면 최상단 언어 선택 바: 자동 + 5개 언어(한국어·English·日本語·简体中文·繁體中文) — v0.6.2 3×2 격자 */
 function buildLangBar(T: DiagText, current: LangPref, onSelect?: (pref: LangPref) => void): HTMLElement {
   const bar = el('div', 'tn-langbar')
   bar.setAttribute('role', 'group')
@@ -114,7 +118,7 @@ function buildLangBar(T: DiagText, current: LangPref, onSelect?: (pref: LangPref
   return bar
 }
 
-/** v0.6.1 — 하단 피드백 링크(Google Form 5개 국어 분기 · GitHub Issues) — 0원 · 개인 연락처 0건 */
+/** v0.6.2 — 하단 `피드백 · 정보`: Google Form · GitHub Issues + 개인정보처리방침 · 출처/라이선스 (0원 · 개인 연락처 0건) */
 function buildFeedback(T: DiagText): HTMLElement {
   const sec = el('section', 'tn-feedback')
   sec.appendChild(el('h2', 'tn-feedback-title', T.feedbackTitle))
@@ -128,8 +132,29 @@ function buildFeedback(T: DiagText): HTMLElement {
   issues.setAttribute('target', '_blank')
   issues.setAttribute('rel', 'noopener noreferrer')
   links.append(form, issues)
-  sec.append(links, el('p', 'tn-feedback-note', T.feedbackNote))
+  const note = el('p', 'tn-feedback-note', T.feedbackNote)
+  const info = el('div', 'tn-feedback-info')
+  const privacy = el('a', 'tn-feedback-info-link', T.privacyLink)
+  privacy.setAttribute('href', PRIVACY_POLICY_URL)
+  privacy.setAttribute('rel', 'noopener noreferrer')
+  const attribution = el('a', 'tn-feedback-info-link', T.attributionLink)
+  attribution.setAttribute('href', ATTRIBUTION_URL)
+  attribution.setAttribute('rel', 'noopener noreferrer')
+  info.append(privacy, attribution)
+  sec.append(links, note, info)
   return sec
+}
+
+function summaryLineText(st: DiagStatus, T: DiagText): string {
+  const line =
+    st === 'ok'
+      ? T.statusSummaryOk
+      : st === 'warn'
+        ? T.statusSummaryWarn
+        : st === 'fail'
+          ? T.statusSummaryFail
+          : T.statusSummaryPending
+  return `${ICON[st]} ${line} · ${T.statusDetails}`
 }
 
 export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): PhoneDiagView {
@@ -138,20 +163,27 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
   const L = opts.lang
   let lastSnapshot: DiagSnapshot | null = null
   let copiedTimer: ReturnType<typeof setTimeout> | null = null
+  let prevStatus: DiagStatus | null = null
+  let userToggled = false
 
   const wrap = el('div', 'tn-diag')
 
+  // ── 최상단 헤더: 앱 이름 + 버전 + 3×2 언어 선택 바
   const header = el('header', 'tn-diag-head')
   const titleRow = el('div', 'tn-diag-title-row')
   const title = el('h1', 'tn-diag-title', T.appTitle)
   const ver = el('span', 'tn-diag-ver', '')
   titleRow.append(title, ver)
-  // v0.6.1 — 앱 제목·버전 바로 아래에 눈에 띄는 언어 선택 바
   const langBar = buildLangBar(T, opts.langPref ?? 'auto', opts.onLanguageChange)
+  header.append(titleRow, langBar)
+
+  // ── 상태 요약 1줄 + 접이식 상세(정상 기본 접힘 · 오류/경고 자동 펼침)
+  const statusAcc = el('details', 'tn-status-acc')
+  const statusSummary = el('summary', 'tn-status-summary', summaryLineText('pending', T))
+  statusAcc.dataset.status = 'pending'
+  const statusBody = el('div', 'tn-status-body')
   const lead = el('p', 'tn-diag-lead', T.lead)
   const overall = el('div', 'tn-diag-overall', '')
-  header.append(titleRow, langBar, lead, overall)
-
   const list = el('ol', 'tn-diag-steps')
 
   const actions = el('div', 'tn-diag-actions')
@@ -169,23 +201,25 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
 
   const footer = el('footer', 'tn-diag-foot', '')
 
-  const routingWrap = opts.routing ? el('div', 'tn-routing-wrap') : null
-  let routingView: PhoneRoutingView | null = null
+  statusBody.append(lead, overall, list, actions, errorsBox, footer)
+  statusAcc.append(statusSummary, statusBody)
+
   const roadPacksWrap = opts.roadPacks ? el('div', 'tn-packs-wrap') : null
   let roadPacksView: PhoneRoadPacksView | null = null
+  const routingWrap = opts.routing ? el('div', 'tn-routing-wrap') : null
+  let routingView: PhoneRoutingView | null = null
 
-  wrap.append(header, list, actions, errorsBox)
-  if (routingWrap) {
-    wrap.appendChild(routingWrap)
-    routingView = mountPhoneRoutingSettings(routingWrap, opts.routing!)
-  }
+  // 섹션 순서: 상태 요약 → 1 오프라인 지도 → 2 도보 경로 → 3 피드백 · 정보
+  wrap.append(header, statusAcc)
   if (roadPacksWrap) {
     wrap.appendChild(roadPacksWrap)
     roadPacksView = mountPhoneRoadPacks(roadPacksWrap, opts.roadPacks!)
   }
-  // v0.6.1 — 피드백 링크(폰 UI 하단)
+  if (routingWrap) {
+    wrap.appendChild(routingWrap)
+    routingView = mountPhoneRoutingSettings(routingWrap, opts.routing!)
+  }
   wrap.appendChild(buildFeedback(T))
-  wrap.appendChild(footer)
   root.appendChild(wrap)
 
   retryBtn.addEventListener('click', () => opts.onRetry())
@@ -198,6 +232,10 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
         copyBtn.textContent = T.copyBtn
       }, 1800)
     })
+  })
+  // 사용자가 직접 여닫으면 그 뒤 자동 접힘/펼침으로 되돌리지 않는다(오류가 새로 생길 때만 펼침)
+  statusSummary.addEventListener('click', () => {
+    userToggled = true
   })
 
   function renderStep(li: HTMLLIElement, step: DiagStep): void {
@@ -225,6 +263,19 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
     return li
   }
 
+  function applyAccordion(st: DiagStatus): void {
+    const prev = prevStatus
+    const enteringError = (st === 'warn' || st === 'fail') && !(prev === 'warn' || prev === 'fail')
+    if (enteringError) {
+      // 오류/경고 발생 → 자동 펼침
+      statusAcc.open = true
+    } else if (!userToggled) {
+      // 정상·확인 중 → 기본 접힘
+      statusAcc.open = st === 'warn' || st === 'fail'
+    }
+    prevStatus = st
+  }
+
   function update(snapshot: DiagSnapshot): void {
     lastSnapshot = snapshot
     ver.textContent = `v${snapshot.version}`
@@ -240,6 +291,9 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
       }
     }
     const st = overallStatus(steps)
+    statusAcc.dataset.status = st
+    statusSummary.textContent = summaryLineText(st, T)
+    applyAccordion(st)
     overall.dataset.status = st
     overall.textContent = `${T.overallPrefix}${diagStatusLabel(st, L)}`
 
