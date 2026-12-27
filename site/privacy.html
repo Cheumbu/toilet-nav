@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Privacy Policy — Toilet Nav</title>
-<meta name="description" content="Toilet Nav privacy policy: location stays on your phone, no account, no tracking, only three declared network origins.">
+<meta name="description" content="Toilet Nav privacy policy: location stays in phone memory, no account, no tracking, only two static data origins.">
 <style>
   :root { color-scheme: light dark; --fg:#16181d; --bg:#f7f8fa; --card:#ffffff; --muted:#5b6472; --line:#dfe3e9; --accent:#1d6f42; --accent-soft:#e6f2ea; }
   @media (prefers-color-scheme: dark) { :root { --fg:#e9edf2; --bg:#111418; --card:#191d23; --muted:#9aa5b4; --line:#2a303a; --accent:#78d39b; --accent-soft:#173323; } }
@@ -32,7 +32,7 @@
 <main>
   <nav><a href="index.html">← Toilet Nav</a><a href="attribution.html">Attribution</a></nav>
   <h1>Privacy Policy — Toilet Nav</h1>
-  <p class="meta">Effective date: 2026-12-27 · Version 0.1.0 · App: Toilet Nav (공공 화장실 내비), package <code>com.cheumbu.toiletnav</code></p>
+  <p class="meta">Effective date: 2026-12-27 · v0.2.0 · Data 2026.12.27.2 · App: Toilet Nav (공공 화장실 내비), package <code>com.cheumbu.toiletnav</code></p>
   <p>Toilet Nav is an unofficial, non-commercial open-source companion app for Even Realities G2 smart glasses.
   It is not affiliated with or endorsed by Even Realities or any government body.
   Contact: open an issue at <a href="https://github.com/Cheumbu/toilet-nav/issues">github.com/Cheumbu/toilet-nav/issues</a>.</p>
@@ -41,8 +41,10 @@
   <div class="card">
     <ul>
       <li><strong>No account, no login.</strong></li>
-      <li><strong>Your location is used on the device only.</strong> Coordinates are processed in the phone's memory to sort nearby public
-      toilets and to draw the direction and sketch. They are <strong>not sent to and not stored on any developer server</strong>.</li>
+      <li><strong>Your location is used on the device only.</strong> Exact coordinates are processed in the phone's memory to sort nearby public
+      toilets, compute direction and draw the sketch. They are <strong>not sent to and not stored on any server</strong>.
+      What does leave the phone is only the static file request: the data host receives your IP address and the requested file path
+      (a regional pack file that identifies a region code such as <code>kr</code>, not your exact position).</li>
       <li><strong>No ads, no analytics, no tracking SDKs, no selling of data.</strong></li>
       <li>The app makes HTTPS requests only to the hosts declared below (and in the app manifest <code>app.json</code>).
       Like any internet request, those hosts receive your IP address, user agent and timestamp.</li>
@@ -52,33 +54,34 @@
   <h2>2. Data processed on your device</h2>
   <table>
     <tr><th>Data</th><th>Purpose</th><th>Where it stays</th></tr>
-    <tr><td>Location (GPS / network)</td><td>Sort nearby toilets by distance, compute direction and heading, draw the sketch map. Used only while the app is in use and you granted the location permission.</td><td>Phone memory during the session only — not stored, not transmitted to the developer.</td></tr>
-    <tr><td>App settings (language, unit, last region, layer toggles)</td><td>Remember your preferences.</td><td><code>localStorage</code> on your device.</td></tr>
+    <tr><td>Location (GPS / network)</td><td>Sort nearby toilets by distance, compute direction, draw the sketch and the arrival hint. Used only while the app is in use and you granted the location permission.</td><td>Phone memory during the session only — not stored, not transmitted to the developer.</td></tr>
+    <tr><td>Location updates while the app is open</td><td>Follow you as you move (distance filter) so the list and sketch update.</td><td>Memory only.</td></tr>
     <tr><td>Downloaded toilet / road packs</td><td>Offline lists, nearby search, glasses road sketch.</td><td>App cache on your device (IndexedDB, capped at 20 MB with LRU eviction). You can clear app data at any time.</td></tr>
   </table>
+  <p class="muted">The app stores <strong>no settings in <code>localStorage</code></strong> and has no settings screen, unit toggle, manual region picker or layer toggle. The language follows the phone's system language (English, Korean or Japanese).</p>
 
   <h2>3. Network requests and third parties (all origins)</h2>
-  <p>The app fetches static files and map data directly from the following hosts. These providers necessarily receive your IP address,
-  user agent, time and the requested file/tile path (for map tiles and regional packs this can indicate the approximate area you are viewing).
-  We do not operate a server that collects this information.</p>
+  <p>The app fetches static files directly from the following hosts. These providers necessarily receive your IP address,
+  user agent, time and the requested file path (the regional pack name includes a region code such as <code>kr</code>;
+  the Seoul layer is requested only when your location is in Korea). We do not operate a server that collects this information.</p>
   <table>
     <tr><th>Host (origin)</th><th>Purpose</th><th>Provider / location</th><th>Their policy</th></tr>
     <tr><td><code>https://cheumbu.github.io</code></td><td>Toilet packs, manifests, region indexes, road packs, this privacy page and the attribution page (GitHub Pages)</td><td>GitHub, Inc. — United States</td><td>GitHub Privacy Statement</td></tr>
-    <tr><td><code>https://cdn.jsdelivr.net</code> (optional fallback mirror)</td><td>The same static dataset files when GitHub Pages is unavailable</td><td>jsDelivr (Volentio JSD Limited, United Kingdom; CDN via Cloudflare/Fastly)</td><td>jsDelivr Terms &amp; Privacy Policy</td></tr>
-    <tr><td><code>https://tiles.openfreemap.org</code></td><td>Vector map style, tiles, glyphs and sprites for the phone companion map</td><td>OpenFreeMap — Hungary / EU</td><td>OpenFreeMap terms &amp; privacy notice</td></tr>
+    <tr><td><code>https://cdn.jsdelivr.net</code> (fallback mirror)</td><td>The same static dataset files when GitHub Pages is unavailable</td><td>jsDelivr (Volentio JSD Limited, United Kingdom; CDN via Cloudflare/Fastly)</td><td>jsDelivr Terms &amp; Privacy Policy</td></tr>
   </table>
   <ul>
-    <li><strong>International transfer:</strong> these providers operate outside the Republic of Korea (for example GitHub in the United States,
-    OpenFreeMap in Hungary, jsDelivr in the United Kingdom with global CDNs). Requests to them may be processed abroad.</li>
+    <li><strong>International transfer:</strong> these providers operate outside the Republic of Korea (GitHub in the United States,
+    jsDelivr in the United Kingdom with global CDNs). Requests to them may be processed abroad.</li>
+    <li><strong>Not requested by this build:</strong> no map tile provider. The phone-map companion (OpenFreeMap / MapLibre) is kept as a
+    separate web build and is <em>not</em> included in the G2 app package.</li>
     <li>No other external hosts are contacted. The glasses receive display data only, over the Bluetooth connection with your phone.</li>
-    <li>If the phone map (OpenFreeMap) is unavailable, the app falls back to locally generated sketches and the list; no alternative map provider is contacted.</li>
   </ul>
 
   <h2>4. Permissions and what happens if you deny them</h2>
   <ul>
-    <li><strong>Location (foreground use):</strong> required for automatic “nearest first” sorting, distance and direction, and the sketch map.
-    If you deny or revoke it, automatic sorting is disabled, but you can still choose a region manually and browse/search within it.</li>
-    <li><strong>Network:</strong> required to download dataset packs and the phone map.</li>
+    <li><strong>Location (foreground use):</strong> required for automatic “nearest first” sorting and distance/direction.
+    If you deny or revoke it, the app shows “Location unavailable” and offers a retry; it does not fall back to a default city.</li>
+    <li><strong>Network:</strong> required to download dataset packs.</li>
     <li>We do not request contacts, camera, microphone or background location.</li>
   </ul>
   <p class="muted">These are the only two permissions declared in the app manifest (<code>app.json</code>): <code>location</code> and <code>network</code>.</p>
@@ -87,36 +90,39 @@
   <ul>
     <li>We (the project) keep <strong>no user data</strong> on any server. There is no server-side account, location history or usage log.</li>
     <li>Location is discarded when the session ends.</li>
-    <li>Settings and cached packs stay on your device until you clear the app's storage or uninstall the app.</li>
-    <li>Logs kept by third-party hosts (GitHub, jsDelivr, OpenFreeMap) are governed by their own policies and retention periods.</li>
+    <li>Cached packs stay on your device until you clear the app's storage or uninstall the app.</li>
+    <li>Logs kept by third-party hosts (GitHub, jsDelivr) are governed by their own policies and retention periods.</li>
   </ul>
 
   <h2>6. Your rights</h2>
   <ul>
-    <li>You can view, change or delete local settings and cache in the app's storage settings or by uninstalling the app.</li>
+    <li>You can delete the cached packs in the app's storage settings or by uninstalling the app.</li>
     <li>You can revoke the location permission in your phone settings at any time.</li>
     <li>For questions or requests about this policy: <a href="https://github.com/Cheumbu/toilet-nav/issues">open an issue</a>.</li>
   </ul>
 
   <h2>7. Children</h2>
-  <p>The app has no accounts and does not knowingly collect personal data from anyone, including children. Location processing happens only on the device.</p>
+  <p>The app has no accounts, no ads and no analytics. It does not collect personal information from anyone, including children.
+  Location processing happens only on the device.</p>
 
   <h2>8. Changes</h2>
   <p>We may update this policy; the new version will be published at this URL with a new effective date. Material changes will be noted in the app's release notes.</p>
 
   <h2>9. Data sources, licenses and disclaimers</h2>
   <ul>
-    <li>Map data and public toilet data are provided “as is”. Opening hours are based on published schedules and may be incomplete or wrong;
-    real-time occupancy, closures or faults are not known.</li>
+    <li>Map data and public toilet data are provided “as is”. Opening hours are shown as “hours-based” status from published schedules and
+    may be incomplete or wrong; real-time occupancy, closures or faults are not known.</li>
     <li>See <a href="attribution.html">Attribution</a> and the repository <code>LICENSE-DATA.md</code> for data sources and licenses
     (OpenStreetMap ODbL 1.0, Korean public datasets, Seoul KOGL Type 1 separate layer).</li>
-    <li>This policy is a draft to be reviewed before public release; it is not legal advice.</li>
+    <li>This page is provided for transparency and is not legal advice.</li>
   </ul>
 
   <div class="card ko">
-    <strong>한국어 요약</strong> — 위치는 휴대폰 메모리에서만 사용하며 서버에 저장·전송하지 않습니다. 계정·로그인·광고·분석·추적 SDK가 없습니다.
-    네트워크 요청은 <code>https://cheumbu.github.io</code>, <code>https://cdn.jsdelivr.net</code>(폴백), <code>https://tiles.openfreemap.org</code>(폰 지도) 세 오리진에만 보냅니다.
-    권한은 위치(포그라운드)와 네트워크 두 가지뿐이며, 위치 권한을 거부하면 지역을 직접 골라 목록을 볼 수 있습니다. 캐시·설정은 기기에서 언제든 지울 수 있습니다.
+    <strong>한국어 요약</strong> — 위치는 휴대폰 메모리에서만 사용하며 서버에 저장·전송하지 않습니다. 정확한 좌표는 기기 밖으로 나가지 않고,
+    데이터 요청 시 전달되는 것은 요청 IP와 지역 코드가 포함된 팩 파일 경로뿐입니다. 계정·로그인·광고·분석·추적 SDK가 없습니다.
+    네트워크 요청은 <code>https://cheumbu.github.io</code>와 <code>https://cdn.jsdelivr.net</code>(폴백) 두 오리진에만 보냅니다.
+    권한은 위치(포그라운드)와 네트워크 두 가지뿐이며, 위치 권한을 거부하면 “위치를 찾을 수 없음” 안내 후 재시도할 수 있습니다.
+    캐시는 기기에서 언제든 지울 수 있습니다. 설정 저장(localStorage)이나 수동 지역 선택 기능은 없습니다.
   </div>
 
   <footer>

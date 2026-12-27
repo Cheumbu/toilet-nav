@@ -1,6 +1,6 @@
 /**
  * 지역 판별 표 — odbl 레이어의 팩 bbox(0.01° 팩)에서 자동 생성. 손으로 고치지 말 것.
- * 생성: `python3 scripts/gen_region_bboxes.py` (toilet-nav/dist/odbl/regions/<cc>/index.json)
+ * 생성: `python3 scripts/gen_region_bboxes.py` (site/odbl/regions/<cc>/index.json)
  */
 export interface RegionPackBox { cc: string; name: string; bb: [number, number, number, number] }
 
@@ -239,10 +239,10 @@ export const REGION_PACK_BOXES: RegionPackBox[] = [
   { cc: 'km', name: "코모로", bb: [-11.7317, 43.2749, -11.5343, 43.2784] },
   { cc: 'kn', name: "세인트키츠 네비스", bb: [17.1446, -62.7234, 17.299, -62.557] },
   { cc: 'kp', name: "조선민주주의인민공화국", bb: [37.9648, 125.6234, 42.5366, 130.6453] },
-  { cc: 'kr', name: "대한민국", bb: [33.0091, 125.0961, 35.199, 129.1242] },
-  { cc: 'kr', name: "대한민국", bb: [35.151, 126.2855, 36.6558, 129.5772] },
+  { cc: 'kr', name: "대한민국", bb: [33.114, 125.0961, 35.199, 129.1242] },
+  { cc: 'kr', name: "대한민국", bb: [35.151, 126.2855, 36.6876, 129.5772] },
   { cc: 'kr', name: "대한민국", bb: [36.6512, 126.1393, 37.5982, 130.9129] },
-  { cc: 'kr', name: "대한민국", bb: [37.5502, 124.7433, 66.5044, 129.1174] },
+  { cc: 'kr', name: "대한민국", bb: [37.5502, 124.7433, 38.5867, 129.1174] },
   { cc: 'kw', name: "쿠웨이트", bb: [28.6793, 47.4235, 30.1021, 48.4792] },
   { cc: 'ky', name: "케이맨제도", bb: [19.2729, -81.4153, 19.7432, -79.7698] },
   { cc: 'kz', name: "카자흐스탄", bb: [40.6282, 48.919, 55.0945, 86.4903] },

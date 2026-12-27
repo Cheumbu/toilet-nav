@@ -69,13 +69,39 @@ ATTRIBUTION = {
         "derived_db": "ODbL 1.0 (Share-Alike) — 파생 데이터베이스 공개 (https://opendatacommons.org/licenses/odbl/1-0/)",
     },
     LAYER_PUBLIC_SEOUL: {
-        "seoul_kogl": "본 저작물은 '서울특별시'에서 '작성연도 확인 필요' 작성하여 공공누리 제1유형(출처표시)으로 개방한 "
-                      "'스마트서울맵 공중화장실 정보(theme 100106)' 및 '서울시 공중화장실 위치정보(OA-22586)'를 이용하였으며, "
-                      "해당 저작물은 '서울특별시, https://map.seoul.go.kr' 및 'https://data.seoul.go.kr'에서 무료로 내려받으실 수 있습니다.",
+        # 공공누리 제1유형 표준 고지문 — 작성연도·명칭·원문 URL 을 원문 페이지에서 2026-12-27 확인했다.
+        #  스마트서울맵 테마 100106: 테마 갤러리 원문 등록일 2014-07-09, 관리부서 시민건강국 보건의료정책과, 이용허락조건 저작자표시(BY)
+        #  서울 열린데이터광장 OA-22586: 공개일자 2025-04-03, 제공부서 시민건강국 감염병관리과
+        "seoul_kogl": "본 저작물은 '서울특별시'에서 '2014년' 작성하여 공공누리 제1유형(출처표시)으로 개방한 "
+                      "'공중화장실(스마트서울맵 테마 100106)'을 이용하였으며, 해당 저작물은 '서울특별시, https://map.seoul.go.kr'에서 "
+                      "무료로 내려받으실 수 있습니다. 본 저작물은 '서울특별시'에서 '2025년' 작성하여 공공누리 제1유형(출처표시)으로 "
+                      "개방한 '서울시 공중화장실 위치정보(OA-22586)'를 이용하였으며, 해당 저작물은 '서울특별시, "
+                      "https://data.seoul.go.kr'에서 무료로 내려받으실 수 있습니다.",
+        "seoul_kogl_verified_at": "2026-12-27",
         "moe": "행정안전부 공중화장실정보(이용허락 제한 없음) — 서울 레이어 속성 보강(B안)",
         "notice": "이 앱은 서울특별시 및 각 공공데이터 제공기관의 후원·보증·제휴를 받지 않는 비공식 오픈소스 프로젝트입니다.",
     },
 }
+
+# 서울 KOGL 원천별 확인 내역(manifest의 attribution 밖 — attribution 은 문자열 맵 유지)
+SEOUL_KOGL_SOURCES = [
+    {
+        "dataset": "공중화장실 (스마트서울맵 테마 100106)",
+        "provider": "서울특별시", "department": "시민건강국 보건의료정책과",
+        "year": "2014", "registered": "2014-07-09", "updated": "2026-12-14",
+        "url": "https://map.seoul.go.kr/smgis2/short/6Nxda",
+        "detail_url": "https://map.seoul.go.kr/smgis/webs/jsp/themeGallery/detail.jsp?theme_id=100106",
+        "license": "저작자표시(BY) = 공공누리 제1유형(출처표시)",
+    },
+    {
+        "dataset": "서울시 공중화장실 위치정보 (OA-22586)",
+        "provider": "서울특별시", "department": "시민건강국 감염병관리과",
+        "year": "2025", "opened": "2025-04-03", "updated": "2026-12-27",
+        "url": "https://data.seoul.go.kr/dataList/OA-22586/S/1/datasetView.do",
+        "license": "공공누리 제1유형(출처표시) — 공공데이터포털 사본(등록 2025-08-14) 기준. "
+                   "data.seoul.go.kr 페이지 표기는 '이용허락범위 제한 없음'(2026-12-27 확인), 더 보수적인 KOGL 제1유형 고지를 적용한다.",
+    },
+]
 
 # 레이어별 라이선스 구성 요소(문자열 license 와 함께 상세로 둔다)
 LICENSE_COMPONENTS = {
@@ -132,6 +158,8 @@ def manifest_fields(layer: str, version: str | None = None) -> dict:
         "license_components": dict(LICENSE_COMPONENTS[layer]),
         "source_note": ld["source_note"],
     }
+    if layer == LAYER_PUBLIC_SEOUL:
+        out["seoul_kogl_sources"] = [dict(x) for x in SEOUL_KOGL_SOURCES]
     if version is not None:
         out["data_version"] = version
     return out
@@ -194,6 +222,11 @@ def layer_attribution_md(layer: str) -> str:
     lines.append("## Sources")
     for k, v in ATTRIBUTION[layer].items():
         lines.append(f"- **{k}**: {v}")
+    if layer == LAYER_PUBLIC_SEOUL:
+        lines.append("")
+        lines.append("### KOGL 원천 확인 내역 (2026-12-27 원문 페이지에서 확인)")
+        for item in SEOUL_KOGL_SOURCES:
+            lines.append("- " + " · ".join(f"{ik}: {iv}" for ik, iv in item.items()))
     lines.append("")
     if layer == LAYER_ODBL:
         lines.append("This layer is a derivative database of OpenStreetMap (ODbL 1.0). If you publicly use or redistribute it, "
@@ -219,8 +252,9 @@ def layer_license_notice_md(layer: str) -> str:
                 "- This layer contains NO Seoul KOGL Type 1 records (스마트서울맵·OA-22586). See the separate `public-seoul` layer.\n")
     return ("# LICENSE-NOTICE — public-seoul layer\n\n"
             "License: KOGL-1.0-Attribution (공공누리 제1유형 출처표시).\n"
-            "- 서울특별시 스마트서울맵 공중화장실 정보(theme 100106): 공공누리 제1유형(출처표시)\n"
-            "- 서울특별시 공중화장실 위치정보(OA-22586): 공공누리 제1유형(출처표시)\n"
+            "- 서울특별시 스마트서울맵 공중화장실(테마 100106): 공공누리 제1유형(출처표시) · 작성연도 2014년 · 관리부서 시민건강국 보건의료정책과 · https://map.seoul.go.kr/smgis2/short/6Nxda\n"
+            "- 서울특별시 서울시 공중화장실 위치정보(OA-22586): 공공누리 제1유형(출처표시) · 작성연도 2025년 · 제공부서 시민건강국 감염병관리과 · https://data.seoul.go.kr/dataList/OA-22586/S/1/datasetView.do\n"
             "- 행정안전부 공중화장실정보: 이용허락 제한 없음 (속성 보강, B안)\n"
             "- This layer contains NO OpenStreetMap data and is NOT licensed under ODbL.\n"
-            "- 작성연도·작성자: 공개 전 서울시 데이터 상세 원문으로 확정 필요.\n")
+            f"- 작성연도·작성자(제공부서)·명칭·원문 URL은 원문 페이지에서 {ATTRIBUTION[LAYER_PUBLIC_SEOUL]['seoul_kogl_verified_at']} 확인.\n"
+            f"- Required notice: {ATTRIBUTION[LAYER_PUBLIC_SEOUL]['seoul_kogl']}\n")

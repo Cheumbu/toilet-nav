@@ -1,0 +1,64 @@
+name: Data correction
+description: Report a wrong toilet location, opening hours, tag or a missing/closed facility
+title: "[Data] "
+labels: ["data"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping correct the data. Please give enough information for someone to verify it
+        against the official source. Do **not** include personal information (phone numbers, emails of other people).
+        This is not a security report — see SECURITY.md for that.
+  - type: input
+    id: facility
+    attributes:
+      label: Facility name (or "unnamed" if it has no name)
+      placeholder: e.g. 부산역 화장실
+    validations:
+      required: true
+  - type: dropdown
+    id: layer
+    attributes:
+      label: Data layer
+      description: Shown as the badge on the glasses detail screen ("OSM" or "서울시 상세").
+      options:
+        - ODbL layer (OSM badge / OpenStreetMap)
+        - Seoul layer (서울시 상세 badge / KOGL Type 1)
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where is it? (location or address)
+      description: Address, landmark, or coordinates (lat, lon) as shown in the app.
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: What does the app show now that is wrong?
+      description: e.g. wrong coordinates, wrong opening hours, "Wheelchair" tag where access is limited, a closed toilet still listed.
+    validations:
+      required: true
+  - type: textarea
+    id: correct
+    attributes:
+      label: What should it show instead, and what is the official source?
+      description: Link the official page (city/agency website, data.go.kr dataset, OpenStreetMap changeset) or describe what you saw on site. Without an official source we may exclude the record instead of guessing.
+    validations:
+      required: true
+  - type: input
+    id: refs
+    attributes:
+      label: Source reference / facility id (optional)
+      description: From the app or the pack data, e.g. `pub:seoul-metro:15` or `osm:n123456`.
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Checks
+      options:
+        - label: I have not included personal data (phone numbers, private emails, home addresses of others).
+          required: true
+        - label: This is a data correction, not a security vulnerability (see SECURITY.md).
+          required: true

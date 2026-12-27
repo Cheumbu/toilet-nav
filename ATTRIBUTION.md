@@ -3,13 +3,17 @@
 Toilet Nav is an unofficial, non-commercial open-source project. It is **not
 affiliated with, sponsored by, or endorsed by** Even Realities, OpenStreetMap,
 Seoul Metropolitan Government, or any data provider listed below.
+Data version: `2026.12.27.2`.
 
 ## Where attribution appears in the app
 
-- Glasses start screen / phone companion footer: `Data: © OpenStreetMap contributors (ODbL) + 공공데이터`
-- About / Data licenses screen: the full notices below, with links.
-- Phone map corner: `© OpenStreetMap contributors` (plus OpenFreeMap / OpenMapTiles credit via the map style).
-- Each facility detail shows its source layer badge: `서울시 상세` (Seoul KOGL Type 1 layer) or `ODbL` (default layer).
+- **Glasses — detail screen:** every facility detail ends with `© OpenStreetMap contributors (ODbL)`
+  (wrapped to the G2 line budget) and, for Seoul-layer facilities, `서울: 공공누리 제1유형`.
+  The source line shows the layer badge: `서울시 상세` (Seoul KOGL Type 1 layer) or `OSM` (ODbL layer).
+- **Glasses — list screen:** distance, opening-hours status and one tag; the layer badge appears on the detail screen.
+- **Web companion build** (source only in v0.2.0 — not shipped in the G2 package): footer with the full ODbL and
+  Seoul KOGL lines, and the map corner `© OpenStreetMap contributors` plus OpenFreeMap / OpenMapTiles credit.
+- **This file, `site/attribution.html` and each layer's `ATTRIBUTION.md`:** the full notices below, with links.
 
 ## OpenStreetMap — ODbL layer (default)
 
@@ -19,6 +23,7 @@ https://www.openstreetmap.org/copyright
 ```
 The ODbL database (packs, indexes, manifests under `odbl/`) is available at
 `https://cheumbu.github.io/toilet-nav/odbl/` and released under the ODbL 1.0 (Share-Alike).
+The road-sketch packs under `roads/kr/` carry the same terms.
 
 ## Public datasets with no usage restrictions (ODbL layer)
 
@@ -30,30 +35,39 @@ The ODbL database (packs, indexes, manifests under `odbl/`) is available at
 
 ## Seoul Metropolitan Government — KOGL Type 1 layer (separate layer)
 
-Kept separate from the ODbL database; not merged. Required KOGL Type 1 notice:
+Kept separate from the ODbL database; not merged. Required KOGL Type 1 notices — year, author (department),
+dataset name and source URL were confirmed on the original dataset pages on **2026-12-27**:
 
 ```
-본 저작물은 '서울특별시'에서 '〈작성연도〉' 작성하여 공공누리 제1유형(출처표시)으로
-개방한 '스마트서울맵 공중화장실 정보(theme 100106)' 및 '서울시 공중화장실 위치정보(OA-22586)'를
-이용하였으며, 해당 저작물은 '서울특별시, https://map.seoul.go.kr' 및
-'https://data.seoul.go.kr'에서 무료로 내려받으실 수 있습니다.
+본 저작물은 '서울특별시'에서 '2014년' 작성하여 공공누리 제1유형(출처표시)으로 개방한
+'공중화장실(스마트서울맵 테마 100106)'을 이용하였으며, 해당 저작물은
+'서울특별시, https://map.seoul.go.kr'에서 무료로 내려받으실 수 있습니다.
+
+본 저작물은 '서울특별시'에서 '2025년' 작성하여 공공누리 제1유형(출처표시)으로 개방한
+'서울시 공중화장실 위치정보(OA-22586)'를 이용하였으며, 해당 저작물은
+'서울특별시, https://data.seoul.go.kr'에서 무료로 내려받으실 수 있습니다.
 ```
-- Source: Seoul Smart Seoul Map (https://map.seoul.go.kr, theme 100106),
-  Seoul Open Data Plaza OA-22586 (https://data.seoul.go.kr/dataList/OA-22586/S/1/datasetView.do).
+
+| Dataset | Provider / department | Year & dates (original page) | Source page |
+|---|---|---|---|
+| 공중화장실 (스마트서울맵 테마 100106) | 서울특별시 · 시민건강국 보건의료정책과 | 작성연도 2014 — theme registered 2014-07-09, updated 2026-12-14 | https://map.seoul.go.kr/smgis2/short/6Nxda · detail: https://map.seoul.go.kr/smgis/webs/jsp/themeGallery/detail.jsp?theme_id=100106 |
+| 서울시 공중화장실 위치정보 (OA-22586) | 서울특별시 · 시민건강국 감염병관리과 | 작성연도 2025 — 공개일자 2025-04-03, updated 2026-12-27 | https://data.seoul.go.kr/dataList/OA-22586/S/1/datasetView.do |
+
 - License: Korea Open Government License (KOGL) Type 1 — Attribution
-  (https://www.kogl.or.kr/info/licenseType1.do).
-- No endorsement: Seoul Metropolitan Government does not sponsor or endorse
-  this app.
-- Pre-release note: the publication year and author fields of the KOGL notice
-  above must be copied verbatim from the Seoul dataset pages before the public
-  release (`docs/DEPLOYMENT.md` checklist).
+  (https://www.kogl.or.kr/info/licenseType1.do). Not ODbL.
+- The Seoul Open Data page for OA-22586 prints “이용허락범위 제한 없음” (checked 2026-12-27) while the data.go.kr copy
+  (등록 2025-08-14) lists 공공저작물 출처표시(제1유형); the more conservative KOGL Type 1 notice is applied to both.
+- The original pages show registration/publication dates and a department but no field literally labelled
+  “작성연도”; the notice uses those dates as the year (both dates are quoted above so the basis is visible).
+- No endorsement: 서울특별시 does not sponsor or endorse this app.
+- Machine-readable copy: `public-seoul/manifest.json` → `attribution` and `seoul_kogl_sources`.
 
-## Map and libraries (phone companion)
+## Third-party services and libraries
 
-- **OpenFreeMap** — https://openfreemap.org (map style, tiles, glyphs, sprites;
-  data © OpenStreetMap contributors, ODbL; OpenMapTiles schema).
-- **MapLibre GL JS** — BSD-3-Clause (https://github.com/maplibre/maplibre-gl-js).
-- **Even Hub SDK** — subject to Even Realities' own terms.
+- **Even Hub SDK** — subject to Even Realities' own terms (the G2 app ships only this dependency).
+- **Web companion build only** (source tree, not in the v0.2.0 G2 package): **OpenFreeMap** —
+  https://openfreemap.org (map style, tiles, glyphs, sprites; data © OpenStreetMap contributors, ODbL;
+  OpenMapTiles schema) and **MapLibre GL JS** — BSD-3-Clause (https://github.com/maplibre/maplibre-gl-js).
 
 ## Full data license details
 

@@ -8,7 +8,8 @@
 - **Static data, no runtime server.** Every dataset is a content-hashed gzip pack behind a small manifest on GitHub Pages.
   There is no API server, database or Cron job. Normal searches make zero requests to any first-party server.
 - **Privacy by construction.** Location is processed in phone memory only and never stored or transmitted to a project
-  server. The app contacts exactly three HTTPS origins, all declared in `app/app.json` and the privacy policy.
+  server. The G2 build contacts exactly two HTTPS origins (GitHub Pages, jsDelivr), both declared in `app/app.json` and the
+  privacy policy; the source-only web companion build adds OpenFreeMap for its phone map.
 - **Honest status.** “Available” means `opening_hours` evaluated at the facility's own timezone on its local clock, or
   “Hours unknown”. No real-time occupancy or fault data exists anywhere, so the app never claims a toilet is open now.
 - **Licenses kept in separate files and layers.** ODbL (OpenStreetMap + unrestricted Korean public data) and KOGL Type 1
@@ -18,7 +19,7 @@
 
 ```
 app/src/
-  main.ts               entry: Even Hub bridge present → glasses plugin; otherwise → phone companion
+  main.ts               G2 entry (bridge retry, glasses plugin); web.ts is the separate web companion entry (npm run build:web)
   config.ts             data base URLs (GitHub Pages primary, jsDelivr fallback), OpenFreeMap style URL, constants
   core/                 pure logic shared by glasses and companion
     geo.ts              haversine, bearing, 8-way arrow, arrival thresholds (20 m / 30 m), distance formatting
@@ -32,7 +33,7 @@ app/src/
     cache.ts            IndexedDB per-layer cache, 20 MB LRU cap; falls back to memory when IndexedDB is unavailable
     loader.ts           layer manifest → region index → nearby packs (bbox) → display list; lazy road bundles
     region-bboxes.ts    generated region lookup table (one box per pack, smallest box wins, then 150 km nearest)
-  i18n/                 supported_languages (8), complete en/ko/ja, English fallback, glasses language choice
+  i18n/                 supported languages en/ko/ja (declared in app.json and complete), glasses language choice
   glasses/
     text-guard.ts       G2 text budget: ~26 latin units / ~13 CJK full-width per line, 999 UTF-8 bytes, no emoji
     view.ts             list / detail / navigate strings (pure functions)
@@ -111,9 +112,10 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
 8. **Road sketch** — lazy fetch: position → tile `t{a}_{b}` → bundle `b{a//10}_{b//10}` → download that one bundle from
    `roads/kr/manifest.json` and decode only the tile(s) needed. If anything fails (no road data, network error), the
    screen falls back to a point sketch on the same canvas.
-9. **Phone map** — MapLibre GL JS with OpenFreeMap styles (`liberty`, fallbacks `bright`, `positron`). If MapLibre or
-   OpenFreeMap fails, the companion switches to its own canvas road sketch and then the point sketch.
-10. **Exit** — a double-tap at the root list calls `shutDownPageContainer(1)`.
+9. **Phone map (web companion build only)** — MapLibre GL JS with OpenFreeMap styles. Not part of the G2 package in v0.2.0.
+10. **Exit** — a double-tap on any screen (list, detail, move, loading, message) calls `shutDownPageContainer(1)`.
+11. **Korea-first beta** — search runs only when the location is reliably in Korea; otherwise the app shows that the region
+    is not supported yet (no default city).
 
 ## 5. Glasses text and sketch budget
 
@@ -126,30 +128,28 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
 
 ## 6. Localization
 
-- `app.json` `supported_languages`: `en, de, fr, es, it, zh, ja, ko`.
-- Complete dictionaries: `en`, `ko`, `ja`. The other five resolve to `en` per key.
-- On the glasses only `en`, `ko`, `ja` are offered; text containing unsupported scripts (Arabic, Hebrew, Thai,
-  Devanagari, …) is shown in English.
+- `app.json` `supported_languages`: `en, ko, ja` (the three complete dictionaries).
+- The phone's system language selects the language; unsupported scripts fall back to English.
 - Numbers, tags and status words are formatted in `core/` as functions so the same strings drive tests.
 
 ## 7. Privacy
 
 - No account, login, analytics or tracking SDK.
 - Location and heading are used in memory only; nothing is written to disk.
-- Settings live in `localStorage`; packs live in IndexedDB (20 MB LRU cap).
-- Network origins (also listed in `app.json` `network.whitelist` and `PRIVACY.md` / `site/privacy.html`):
-  - `https://cheumbu.github.io` — static data and policy pages (GitHub Pages)
-  - `https://cdn.jsdelivr.net` — optional fallback mirror of the same files
-  - `https://tiles.openfreemap.org` — phone map style, tiles, glyphs, sprites
+- No `localStorage` settings; packs live in IndexedDB (20 MB LRU cap).
+- Network origins of the G2 build (also listed in `app.json` `network.whitelist` and `PRIVACY.md` / `site/privacy.html`):
+  - `https://cheumbu.github.io` — static data (GitHub Pages)
+  - `https://cdn.jsdelivr.net` — fallback mirror of the same files
+  - (`https://tiles.openfreemap.org` is used only by the source-only web companion build, never by the G2 package)
 - Requests are plain `GET` without custom headers (no CORS preflight; GitHub Pages does not handle `OPTIONS` well).
 
 ## 8. Cost model (why it is free)
 
 | Item | Choice | Why $0 |
 |---|---|---|
-| Data hosting | GitHub Pages project site (~17.4 MB) + jsDelivr mirror | Free for public open-source repos; repo stays far below the 1 GB site allowance |
+| Data hosting | GitHub Pages project site (~18 MB) + jsDelivr mirror | Free for public open-source repos; repo stays far below the 1 GB site allowance |
 | Deployment | GitHub Actions → Pages artifact | Free for public repositories; custom workflow avoids the 10 builds/hour soft limit of the built-in pipeline |
 | CI | GitHub Actions | Free for public repositories |
-| Phone map | OpenFreeMap (single origin) | Free, no API key, no account |
+| Phone map | OpenFreeMap (single origin) — web companion build only | Free, no API key, no account |
 | Backend | none | Static files only — no server, database or scheduled job |
 | Data updates | local / scheduled pipeline run | Overpass API and official Korean open-data portals are free |

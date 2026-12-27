@@ -384,6 +384,8 @@ def main(argv=None) -> int:
         manifest["attribution"] = dict(layers.ATTRIBUTION[layer])
         manifest["license_components"] = dict(layers.LICENSE_COMPONENTS[layer])
         manifest["source_note"] = ld["source_note"]
+        if layer == layers.LAYER_PUBLIC_SEOUL:
+            manifest["seoul_kogl_sources"] = [dict(x) for x in layers.SEOUL_KOGL_SOURCES]
         manifest["osm_base"] = osm_base if ld["include_osm"] else None
         manifest["pack_item_fields_note"] = "각 항목의 data_version 은 팩의 v(지역 data_version)를 따른다. " \
                                            "레이어 라이선스는 manifest 의 layer·license 를 따른다."

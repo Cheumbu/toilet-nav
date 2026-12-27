@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from toiletnav import config, layers  # noqa: E402
+from toiletnav import config, coord_gate, layers  # noqa: E402
 from toiletnav.geo import haversine_m  # noqa: E402
 from toiletnav.normalize import clean, clean_multi, norm_yn, normalize_ko_hours, to_float  # noqa: E402
 
@@ -468,6 +468,10 @@ def build_layer(layer: str, out_dir: Path | None = None) -> dict:
     for p in pub:
         stats[f"public_{p['_src']}"] += 1
     kr_items.extend(pub)
+
+    # 좌표·시간대 게이트 — 원천 접두별 허용 상자·기대 시간대(Asia/Seoul) 밖 레코드는 격리한다.
+    kr_items, coord_dropped, coord_counts = coord_gate.filter_records(kr_items)
+    stats.update(coord_counts)
     stats["kr_before_dedupe"] = len(kr_items)
 
     clusters = cluster(kr_items, stats, candidates)
@@ -540,6 +544,11 @@ def build_layer(layer: str, out_dir: Path | None = None) -> dict:
     }
     (config.REPORTS / f"merge_report_{layer}.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    (config.REPORTS / f"coord_gate_{layer}.json").write_text(
+        json.dumps({"generated_at": UTC_NOW, "layer": layer, "rules": [
+            {"prefix": p, "box": list(b), "timezone": tz, "source": d}
+            for p, b, tz, d in coord_gate.PREFIX_RULES],
+            "counts": dict(coord_counts), "dropped": coord_dropped}, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps({"layer": layer, "stats": dict(stats)}, ensure_ascii=False)[:2000])
     return report
 

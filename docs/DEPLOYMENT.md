@@ -1,7 +1,9 @@
 # Deployment guide
 
-This repository is staged locally: **no GitHub repository, Pages site, data tag or Even Hub project exists yet**.
-Everything below is the short sequence to run once the public owner is decided.
+Current state (2026-12-27): the repository `https://github.com/Cheumbu/toilet-nav` and the Pages site
+`https://cheumbu.github.io/toilet-nav/` are public, data tags `data-2026.12.27.1` (first staging) and
+`data-2026.12.27.2` (audit-fix data) exist, and the Even Hub project has **not** been created yet.
+Everything below is the sequence used to publish and the steps left for a person.
 
 ## 0. Prerequisites
 
@@ -16,9 +18,10 @@ Everything below is the short sequence to run once the public owner is decided.
 Nothing here costs money: GitHub public repositories, GitHub Pages and GitHub Actions are free for public projects;
 OpenFreeMap is free and keyless.
 
-## 1. Substitute the placeholders (one command)
+## 1. Substitute the placeholders (one command) — already applied
 
-The repository contains four placeholders: `Cheumbu`, `toilet-nav`, `data-2026.12.27.1` and the package id `com.cheumbu.toiletnav`.
+The repository contains four placeholders: `Cheumbu`, `toilet-nav`, the data tag (`data-2026.12.27.2`) and the package id
+`com.cheumbu.toiletnav`. They are already substituted on `main`; the command is kept for forks and re-runs.
 
 ```bash
 # preview: validates arguments, lists every replacement, writes nothing
@@ -84,15 +87,19 @@ Notes:
 
 ## 5. jsDelivr fallback mirror (optional but recommended)
 
-The app falls back to `https://cdn.jsdelivr.net/gh/Cheumbu/toilet-nav@data-2026.12.27.1/…` when GitHub Pages fails.
+The app falls back to `https://cdn.jsdelivr.net/gh/Cheumbu/toilet-nav@data-2026.12.27.2/…` when GitHub Pages fails.
 jsDelivr serves the repository content at the tag path, so the tag's **root** must be the contents of `site/`
 (`odbl/`, `public-seoul/`, `roads/`), not `site/…`. Create an orphan tag whose tree is the `site` subtree:
 
 ```bash
-TAG=data-2026.12.27.1
+TAG=data-2026.12.27.2
 git tag -a "$TAG" -m "Data $TAG" "$(git commit-tree "$(git rev-parse main:site)" -m "Data $TAG")"
 git push origin "$TAG"
 ```
+
+**Never overwrite a published data tag** (`data-2026.12.27.1` stays immutable; jsDelivr caches it for a year).
+Publish a correction as a new tag (`data-2026.12.27.3`, …) and update `DATA_TAG` in `app/src/config.ts`
+(`scripts/configure_owner.py --data-tag <tag>`) before rebuilding the app.
 
 Check `https://cdn.jsdelivr.net/gh/Cheumbu/toilet-nav@data-2026.12.27.1/odbl/manifest.json` (HTTP 200, `access-control-allow-origin: *`).
 The same tag is a convenient archive of the exact published data. If `DATA_TAG` in `app/src/config.ts` differs, re-run
@@ -103,11 +110,11 @@ The same tag is a convenient archive of the exact published data. If `DATA_TAG` 
 ```bash
 # install the CLI once (or use npx @evenrealities/evenhub-cli)
 npm install -g @evenrealities/evenhub-cli
-bash scripts/build_ehpk.sh        # npm ci + vite build + evenhub pack app.json dist --sdk-ver 0.0.16
+bash scripts/build_ehpk.sh        # npm ci + npm run build (G2 build, no MapLibre) + evenhub pack app.json dist --sdk-ver 0.0.16
 ```
 
-The script puts the package in `build/toilet-nav-<version>.ehpk` and prints the CLI output. It does **not** contact any
-server (`--sdk-ver 0.0.16` uses the CLI's bundled SDK map; `--check` is not used).
+The script puts the package in `build/toilet-nav-v<version>.ehpk` (0.2.0 → `build/toilet-nav-v0.2.0.ehpk`) and prints the CLI
+output. It does **not** contact any server (`--sdk-ver 0.0.16` uses the CLI's bundled SDK map; `--check` is not used).
 
 Upload and promote (one-time, by a person):
 
@@ -121,12 +128,13 @@ Upload and promote (one-time, by a person):
 
 ## 7. Pre-release checklist (confirm before pressing publish)
 
-- [ ] `Cheumbu` chosen and `configure_owner.py --check` reports 0 placeholders.
-- [ ] Seoul KOGL notice: publication year and author copied verbatim from the Seoul dataset pages into
-      `ATTRIBUTION.md`, `site/attribution.html`, `src/toiletnav/layers.py` (the manifest attribution) and rebuild
-      `public-seoul` if changed. (Not present in the bulk files; currently `〈작성연도〉`.)
-- [ ] Re-check OpenFreeMap terms/attribution text and that `https://tiles.openfreemap.org/styles/liberty` responds.
-- [ ] Pages is live, `privacy.html` and `attribution.html` return 200, manifests return 200 with CORS `*`.
+- [x] `Cheumbu` chosen and `configure_owner.py --check` reports 0 placeholders.
+- [x] Seoul KOGL notice: years, departments, dataset names and URLs confirmed on the original pages (2026-12-27) and
+      applied to `ATTRIBUTION.md`, `site/attribution.html`, `src/toiletnav/layers.py` and `public-seoul/manifest.json`
+      (`2026.12.27.2`).
+- [x] Data `2026.12.27.2` published: 9 source-typo coordinates excluded by the coordinate gate, `kr` bbox clean.
+- [ ] Pages is live, `privacy.html` and `attribution.html` return 200, manifests return 200 with CORS `*` (both Pages and the
+      `data-2026.12.27.2` jsDelivr tag).
 - [ ] Even Hub checklist items in [`EVEN_HUB_SUBMISSION_CHECKLIST.md`](EVEN_HUB_SUBMISSION_CHECKLIST.md) all pass on a
       real G2 device (lock screen 5 minutes, root double-tap exit, permission denial path, sketch image).
 - [ ] `ci.yml` is green on the pushed `main`.

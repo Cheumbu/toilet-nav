@@ -27,7 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from toiletnav import config, layers  # noqa: E402
+from toiletnav import config, coord_gate, layers  # noqa: E402
 from toiletnav.geo import haversine_m, valid_latlon  # noqa: E402
 from toiletnav.verify import PackClient, brute_force, load_merged_by_region  # noqa: E402
 
@@ -149,6 +149,9 @@ def check_packs(dist_root: Path, layer: str) -> dict:
     n_bytes = 0
     n_regions = 0
     forbidden_id = 0
+    coord_gate_violations = 0
+    coord_gate_examples: list[dict] = []
+    index_by_region: dict[str, dict] = {}
     for region, rm in manifest["regions"].items():
         n_regions += 1
         idx_path = dist_root / rm["index"]
@@ -156,6 +159,7 @@ def check_packs(dist_root: Path, layer: str) -> dict:
             problems.append(f"{region}: index missing")
             continue
         idx = json.loads(idx_path.read_text(encoding="utf-8"))
+        index_by_region[region] = idx
         if idx.get("data_version") != rm["data_version"]:
             problems.append(f"{region}: index data_version != manifest")
         if idx.get("count") != rm["items"]:
@@ -200,15 +204,29 @@ def check_packs(dist_root: Path, layer: str) -> dict:
                 ids.add(iid)
                 if layers.record_violations(layer, {"id": iid, "source_refs": row[10] or []}):
                     forbidden_id += 1
+                # coordinate / timezone gate: Korean public source prefixes must sit in their box & Asia/Seoul
+                reasons = coord_gate.check_record({"id": iid, "lat": row[1], "lon": row[2],
+                                                    "timezone": row[6], "source_refs": row[10] or []})
+                if reasons:
+                    coord_gate_violations += 1
+                    if len(coord_gate_examples) < 10:
+                        coord_gate_examples.append({"id": iid, "reasons": reasons})
         if region_items != rm["items"]:
             problems.append(f"{region}: items {region_items} != manifest {rm['items']}")
     if dup:
         problems.append(f"duplicate ids within layer: {len(dup)} e.g. {sorted(dup)[:5]}")
     if forbidden_id:
         problems.append(f"forbidden ref/id tokens in items: {forbidden_id}")
+    if coord_gate_violations:
+        problems.append(f"coordinate/timezone gate violations: {coord_gate_violations}")
+    bbox_issues = coord_gate.check_region_bboxes(index_by_region)
+    if bbox_issues:
+        problems.append(f"region bbox area cap exceeded: {[x['region'] for x in bbox_issues]}")
     return {
         "ok": not problems, "problems": problems[:30], "problem_count": len(problems),
         "regions": n_regions, "packs": n_packs, "items": n_items, "bytes": n_bytes, "ids": ids,
+        "coord_gate": {"violations": coord_gate_violations, "examples": coord_gate_examples,
+                       "bbox_cap_issues": bbox_issues},
     }
 
 

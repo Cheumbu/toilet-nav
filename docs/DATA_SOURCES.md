@@ -18,8 +18,8 @@ pipeline are. Per-layer attribution texts are also embedded in each manifest and
 ### 1.1 Obligations
 
 - **Attribution:** `© OpenStreetMap contributors` + license notice (https://www.openstreetmap.org/copyright) + ODbL link.
-  - In the app: glasses start screen / phone footer `Data: © OpenStreetMap contributors (ODbL) + 공공데이터`; About/data
-    licenses screen with the full notices and links; phone map corner `© OpenStreetMap contributors`.
+  - In the app: **glasses detail screen** credit line `© OpenStreetMap contributors (ODbL)` (wrapped to the G2 text budget) and
+    the layer badge (`OSM` / `서울시 상세`); web companion build footer + map corner (source only, not in the v0.2.0 G2 package).
   - Recommended full text: `화장실 위치·개방시간 데이터: © OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright). 한국 공공데이터: 행정안전부, 서울특별시, 서울교통공사, 제주특별자치도 제주시, 부산광역시(동래구·갈맷길).`
 - **Share-Alike:** the ODbL layer (`site/odbl/**` and `site/roads/kr/**`) is an **Adapted Database** of OpenStreetMap.
   It is published under ODbL 1.0 at `https://cheumbu.github.io/toilet-nav/odbl/` (manifest at `odbl/manifest.json`) and in
@@ -52,16 +52,28 @@ legally required); credit is kept anyway in `ATTRIBUTION.md` and in every pack's
 
 ### 2.2 Seoul KOGL Type 1 layer (`public-seoul/`)
 
-Required notice (year and author must be taken verbatim from the Seoul dataset pages before public release):
+Required notices — confirmed on the original dataset pages on 2026-12-27 (registration/publication dates used as the year;
+both original dates are quoted):
 
 ```
-본 저작물은 '서울특별시'에서 '〈작성연도〉' 작성하여 공공누리 제1유형(출처표시)으로 개방한
-'스마트서울맵 공중화장실 정보(theme 100106)' 및 '서울시 공중화장실 위치정보(OA-22586)'를 이용하였으며,
-해당 저작물은 '서울특별시, https://map.seoul.go.kr' 및 'https://data.seoul.go.kr'에서 무료로 내려받으실 수 있습니다.
+본 저작물은 '서울특별시'에서 '2014년' 작성하여 공공누리 제1유형(출처표시)으로 개방한
+'공중화장실(스마트서울맵 테마 100106)'을 이용하였으며, 해당 저작물은
+'서울특별시, https://map.seoul.go.kr'에서 무료로 내려받으실 수 있습니다.
+
+본 저작물은 '서울특별시'에서 '2025년' 작성하여 공공누리 제1유형(출처표시)으로 개방한
+'서울시 공중화장실 위치정보(OA-22586)'를 이용하였으며, 해당 저작물은
+'서울특별시, https://data.seoul.go.kr'에서 무료로 내려받으실 수 있습니다.
 ```
+
+| Dataset | Department | Year / dates on the original page | Source page |
+|---|---|---|---|
+| 공중화장실 (스마트서울맵 테마 100106) | 시민건강국 보건의료정책과 | 2014 (registered 2014-07-09, updated 2026-12-14) | https://map.seoul.go.kr/smgis2/short/6Nxda |
+| 서울시 공중화장실 위치정보 (OA-22586) | 시민건강국 감염병관리과 | 2025 (공개일자 2025-04-03, updated 2026-12-27) | https://data.seoul.go.kr/dataList/OA-22586/S/1/datasetView.do |
 
 - KOGL Type 1 allows use, modification and commercial use **on condition of attribution** (institution, year, title,
   author, homepage link, free-download notice) and no implication of endorsement.
+- The data.seoul.go.kr page for OA-22586 prints “이용허락범위 제한 없음” (2026-12-27) while the data.go.kr copy (등록 2025-08-14)
+  lists 공공저작물 출처표시(제1유형); the more conservative KOGL Type 1 notice is applied.
 - The layer is **not** ODbL and is not merged into the ODbL database. Terms may change; if breached, use must stop.
 - No endorsement: `이 앱은 서울특별시 및 각 공공데이터 제공기관의 후원·보증·제휴를 받지 않는 비공식 오픈소스 프로젝트입니다.`
 
@@ -93,13 +105,21 @@ Required notice (year and author must be taken verbatim from the Seoul dataset p
 
 | Item | License / terms | Notes |
 |---|---|---|
-| OpenFreeMap (`https://tiles.openfreemap.org`) | free, no key; their terms | map style, tiles, glyphs, sprites — map data © OpenStreetMap contributors (ODbL) / OpenMapTiles. Not stored in this repository; the phone requests it directly (IP, user agent and tile location reach the provider — disclosed in the privacy policy). |
-| MapLibre GL JS | BSD-3-Clause | phone map renderer (bundled) |
-| Even Hub SDK (`@evenrealities/even_hub_sdk` 0.0.16) | Even Realities terms | glasses bridge |
+| Even Hub SDK (`@evenrealities/even_hub_sdk` 0.0.16) | Even Realities terms | glasses bridge — the only runtime dependency of the G2 build |
+| OpenFreeMap (`https://tiles.openfreemap.org`) | free, no key; their terms | **web companion build only (source, not in the v0.2.0 G2 package)** — map style, tiles, glyphs, sprites; map data © OpenStreetMap contributors (ODbL) / OpenMapTiles |
+| MapLibre GL JS | BSD-3-Clause | **web companion build only** — phone map renderer |
 
-## 7. Open items before public release
+## 7. Record-exclusion gate (added 2026-12-27)
 
-1. Copy the Seoul datasets' publication year and author verbatim into the KOGL notice (not present in the bulk files).
-2. Re-check OpenFreeMap terms and attribution text immediately before release.
-3. Re-check OA-22586 "service ended" notice and file endpoint availability when re-fetching.
-4. This document is not legal advice.
+`src/toiletnav/coord_gate.py` quarantines records whose source prefix falls outside its allowed box or expected timezone
+(`Asia/Seoul`), counts records without a timezone, and enforces a region-bbox area cap (120 deg²; 38 legitimately large or
+overseas-territory regions allow-listed). In data `2026.12.27.2` nine ODbL-layer records with source-CSV coordinate typos were
+excluded (`pub:seoul-metro:15`, `38`, `143`; `pub:jeju:PT0056`, `PT0073`, `PT0218`, `PT0286`; `pub:busan-dongnae:40`, `84`).
+Source counts below reflect `2026.12.27.2`: ODbL layer 533,304 facilities; Korean public sources 302 (Seoul Metro, after 3 excluded)
++ 487 (Jeju, after 4 excluded) + 100 (Dongnae, after 2 excluded) + 197 (Galmaetgil).
+
+## 8. Open items
+
+1. Re-check OA-22586 “service ended” notice and file endpoint availability when re-fetching.
+2. Re-check OpenFreeMap terms and attribution text before the web companion build is published.
+3. This document is not legal advice.

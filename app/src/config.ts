@@ -12,7 +12,7 @@ import type { LayerId } from './data/types.ts'
 export const PUBLIC_OWNER = 'Cheumbu'
 export const PUBLIC_REPO = 'toilet-nav'
 /** Data tag for the jsDelivr mirror (set by scripts/configure_owner.py --data-tag). */
-export const DATA_TAG = 'data-2026.12.27.1'
+export const DATA_TAG = 'data-2026.12.27.2'
 
 /** GitHub Pages host — DNS hostnames are lowercase (https://cheumbu.github.io) */
 export const PAGES_HOST = `${PUBLIC_OWNER.toLowerCase()}.github.io`

@@ -3,112 +3,124 @@
 [한국어 README](README.ko.md) · Source: `https://github.com/Cheumbu/toilet-nav` · Site: `https://cheumbu.github.io/toilet-nav/`
 
 > **Unofficial community project.** Not affiliated with or endorsed by Even Realities, OpenStreetMap, Seoul Metropolitan Government,
-> or any data provider. Not yet published — this tree is the pre-release staging repository (v0.1.0).
+> or any data provider. **Korea-first beta build (v0.2.0, data `2026.12.27.2`) — public repository and Pages only; not yet
+> uploaded to Even Hub.**
 
 **Toilet Nav** is a free, open-source companion app for Even Realities G2 smart glasses.
-The phone does the computing; the glasses show a short list, distance and direction, and a tiny road sketch.
-No account, no ads, and **your location is never sent to or stored on a server**.
+The phone does the computing (through the Even Hub bridge); the glasses show a short list, distance and direction, and a tiny road sketch.
+No account, no ads, and **your exact location is never sent to or stored on a server**.
 
-## What it does
+## What it does (v0.2.0 G2 build)
 
-1. **Nearest public toilets first** — sorted from the phone's location, with opening status computed from each facility's own
-   timezone: *Open* / *Closed* / *Hours unknown* (`opening_hours` evaluated at the facility, never guessed).
-2. **Glasses-first UI** — 3-line list and detail: distance, free/paid, wheelchair, changing table, then a 288×144 road sketch
-   (north-up with a heading arrow, labelled “Sketch · not navigation”) and an *Arrived · look around* state within 20–30 m
-   (it never claims you are at the entrance).
-3. **Phone map companion** — MapLibre GL JS + OpenFreeMap vector map (free, no API key) with a fallback chain
-   OpenFreeMap → self-generated road sketch → point sketch.
-4. **8 declared languages** — `en, de, fr, es, it, zh, ja, ko`; `en`, `ko`, `ja` are complete, the other five fall back to English.
-   Glasses text supports `en·ko·ja` (G2 fonts have no Arabic/Thai/Devanagari glyphs).
-
-Offline after the first regional pack download. If the online map fails, the app falls back to self-generated sketches and the
-facility list — **search always works**.
+1. **Nearest public toilets first** — sorted from the phone's location in Korea. Opening status is *hours-based*:
+   derived from each facility's published schedule in its own timezone — *Hours-based open* / *Hours-based closed* /
+   *Hours unknown* — and never presented as a live check.
+2. **Glasses UI** — up to 6 list rows, detail screen (distance · direction · status · tags · hours · data credit),
+   a 288×144 road sketch (north-up, labelled “Sketch · not navigation”) and an *Arrived · look around* state
+   (20–30 m, adjusted for GPS accuracy; it never claims you are at the entrance).
+   **Double-tap exits from every screen** (`shutDownPageContainer(1)`); single tap opens detail, starts moving, or goes back.
+3. **Honest labels** — wheelchair `limited` is shown as “limited use”, not “accessible”; fee unknown is “Fee unknown”;
+   `access=customers` is shown as customer-only, `private`/`no` are excluded from search; when no toilet is within
+   1.5 km the app says “No toilets nearby” (no automatic long-distance suggestion — expand only on user action).
+4. **Korea-first beta** — the search only activates when the location is reliably in Korea. Outside Korea, or when the
+   location cannot be confirmed, the app says the region is not supported yet and does not fall back to a default city.
+5. **3 languages** — English, Korean and Japanese (glasses UI, store description). The phone language selects the language.
+6. **Web companion (source only, not in the G2 package)** — a separate Vite build (`npm run build:web`) keeps the
+   MapLibre GL JS + OpenFreeMap phone map for a later phase; it is not shipped in the v0.2.0 `.ehpk`.
 
 ## Architecture
 
 ```
-                    ┌──────────────────────────── phone (Even Hub WebView / companion) ────────────────────────────┐
-                    │                                                                                                 │
-  location ───────▶ │  src/companion/location.ts   getAppLocation / startAppLocationUpdates  (memory only, no storage)  │
-  (GNSS+heading)    │         │                                                                                       │
-                    │         ▼                                                                                       │
-                    │  src/data/loader.ts ── manifest ─▶ region index ─▶ nearby packs (bbox) ─▶ gzip JSON packs          │
-                    │         │  sources: GitHub Pages  →  jsDelivr fallback (plain GET)   cache: IndexedDB 20 MB LRU      │
-                    │         │                                                                                       │
-                    │         ├─ odbl/          533,313 facilities · 446 packs · ODbL 1.0            (all regions)     │
-                    │         ├─ public-seoul/    4,579 facilities ·   5 packs · KOGL Type 1  (loaded only in Korea)     │
-                    │         └─ roads/kr/      283,713 ways · 87 bundles (3.36 MB gz) · ODbL 1.0      (lazy, per tile)  │
-                    │         ▼                                                                                       │
-                    │  core/: pack.ts → geo.ts (Haversine, bearing, 8-way arrow) → opening-hours.ts → dedupe.ts       │
-                    │         │  (in-memory display grouping of odbl + public-seoul, never written or redistributed)  │
-                    │         ▼                                                                                       │
-                    │  glasses/view.ts  (text)   glasses/sketch.ts  (288×144 4-bit image, 2 px/byte)                    │
-                    └─────────┼──────────────────────────────────────┼──────────────────────────────────────────────┘
+                    ┌──────────────────────────── phone (Even Hub WebView, G2 build) ───────────────────────────┐
+                    │  src/companion/location.ts   getAppLocation / startAppLocationUpdates (memory only)        │
+                    │  src/data/loader.ts ── manifest ─▶ region index ─▶ nearby packs (bbox) ─▶ gzip JSON packs   │
+                    │         │  sources: GitHub Pages → jsDelivr fallback · cache: IndexedDB 20 MB LRU          │
+                    │         │  3–5 s host timeout / 15 s total · cache-first for hashed & tagged files          │
+                    │         ├─ odbl/          533,304 facilities · 446 packs · ODbL 1.0          (212 regions)  │
+                    │         ├─ public-seoul/    4,579 facilities ·   5 packs · KOGL Type 1      (Korea only)   │
+                    │         └─ roads/kr/      283,713 ways · 87 bundles (3.36 MB gz) · ODbL 1.0 (lazy per tile)│
+                    │  core/: pack.ts → geo.ts → opening-hours.ts → dedupe.ts (in-memory display grouping)        │
+                    │  glasses/view.ts (text) · glasses/sketch.ts (288×144 4-bit image, 2 px/byte)               │
+                    └─────────┼──────────────────────────────────────┼────────────────────────────────────────────┘
                               │ Even Hub bridge (text containers)    │ updateImageRawData (4-bit sketch)
                               ▼                                      ▼
                     ┌────────────────────── Even Realities G2 glasses (576×288) ──────────────────────┐
-                    │  List:  120m · Open · Free  /  400m · Hours unknown  /  600m · Closed · opens 09:00  │
-                    │  Detail → Navigate: ↗ 120m + road sketch  →  Arrived · look around                    │
-                    │  root double-tap = shutDownPageContainer(1)                                            │
-                    └────────────────────────────────────────────────────────────────────────────────────────┘
+                    │  List:  120m · Hours-based open · Free  /  400m · Hours unknown                 │
+                    │  Detail → Move: ↗ 120m + road sketch  →  Arrived · look around      (double-tap = exit) │
+                    └────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 **Phone computes, glasses display.** The G2 has no GNSS: location and heading come from the phone WebView; the glasses only draw
-the list, detail and sketch.
+the list, detail and sketch. The G2 build does not include MapLibre or request `tiles.openfreemap.org`.
 
-### Data in this repository
+### Data in this repository (`site/`, data version `2026.12.27.2`)
 
 | Layer (`site/...`) | Contents | Size | License |
 |---|---|---:|---|
-| `odbl/` (default) | OpenStreetMap `amenity=toilets` (216 countries queried → 212 region codes) + Korean public datasets with no usage restrictions (MOIS, Seoul Metro, Jeju City, Busan Dongnae-gu, Busan Galmaetgil). **533,313 facilities**, 446 packs | 13.4 MB gzip | **ODbL 1.0** (© OpenStreetMap contributors) — Share-Alike |
-| `public-seoul/` (separate) | Smart Seoul Map theme 100106 + Seoul OA-22586 (+ MOIS attribute enrichment). **4,579 facilities**, 5 packs. Never merged into the ODbL database. | 0.16 MB gzip | **KOGL Type 1 (Attribution)** |
+| `odbl/` (default) | OpenStreetMap `amenity=toilets` (216 country areas queried → 212 region codes) + Korean public datasets with no usage restrictions (MOIS, Seoul Metro, Jeju City, Busan Dongnae-gu, Busan Galmaetgil). **533,304 facilities**, 446 packs | 13.38 MB gzip | **ODbL 1.0** (© OpenStreetMap contributors) — Share-Alike |
+| `public-seoul/` (separate) | Smart Seoul Map theme 100106 + Seoul OA-22586 (+ MOIS attribute enrichment). **4,579 facilities**, 5 packs. Never merged into the ODbL database. | 0.16 MB gzip | **KOGL Type 1 (Attribution)** — 2014년 (theme 100106) / 2025년 (OA-22586) notices in `ATTRIBUTION.md` |
 | `roads/kr/` | OSM motorway–tertiary roads in Korea: **283,713 ways, 122,093 km**, Douglas-Peucker 20 m, 5,144 tiles of 0.05° in **87 bundles** | 3.36 MB gzip | **ODbL 1.0** |
 
-- Each layer has its own manifest (`site/odbl/manifest.json`, `site/public-seoul/manifest.json`, `site/roads/kr/manifest.json`),
-  content-hashed pack filenames (`<packid>.<sha256[:12]>.json.gz`) and version snapshots.
+- **Korea display set: 11,095 places** = 6,574 Korean ODbL + 4,579 Seoul − 58 grouped in memory on display.
 - Pack columns (13): `id, lat, lon, name, access, opening_hours, timezone, fee, wheelchair, changing_table, source_refs,
   source_updated_at, location_confidence`.
-- The layer split is enforced by `scripts/verify_layer_separation.py` in CI: zero Seoul KOGL references in `odbl/`, zero OSM
-  references in `public-seoul/`, zero facility ids in common, and full pack SHA-256 / JSON / coordinate integrity checks.
+- Each layer has its own manifest, content-hashed pack filenames (`<packid>.<sha256[:12]>.json.gz`) and version snapshots.
+- **Data-version rule:** a published tag (`data-2026.12.27.1`) is immutable; corrections are published as a new tag
+  (`data-2026.12.27.2`) and the app's `DATA_TAG` moves to it.
+- The layer split and coordinate gate are enforced by `scripts/verify_layer_separation.py` in CI: zero Seoul KOGL references in
+  `odbl/`, zero OSM references in `public-seoul/`, zero shared ids, full pack SHA-256 / JSON / coordinate integrity, per-prefix
+  coordinate + timezone gate (Korean public sources must sit inside their box with `Asia/Seoul`) and a region-bbox area cap.
+
+### Data corrections in `2026.12.27.2`
+
+- **9 records excluded** because the source CSV itself had impossible coordinates (not a parsing error):
+  `pub:seoul-metro:15` 청량리역, `pub:seoul-metro:38` 역삼역, `pub:jeju:PT0056` 제주 문화예술진흥원 (the 3 found in the
+  pre-release audit) plus 6 more found by the new gate: `pub:seoul-metro:143` 송정역, `pub:jeju:PT0073`, `pub:jeju:PT0218`,
+  `pub:jeju:PT0286`, `pub:busan-dongnae:40`, `pub:busan-dongnae:84`. They were **not** patched by guesswork — no official
+  coordinate was found for them, so they are left out. Report: `reports/coord_gate_odbl.json` in the build output.
+- Consequence: the `kr` region bbox is clean again (`33.11–38.59°N, 124.74–130.91°E`); it no longer extends to 66.5°N, so
+  Chinese cities such as Harbin/Changchun are no longer classified as `kr`.
+- New pipeline gates (`src/toiletnav/coord_gate.py`): per-source-prefix coordinate box + timezone check, timezone presence
+  count, and a region-bbox area cap (120 deg², 38 legitimately large/overseas-territory regions allow-listed).
 
 ## Free, zero-cost structure
 
 | Piece | How it stays at $0 |
 |---|---|
-| Toilet + road packs | Static files on **GitHub Pages** (this repository's `site/`, ~17.4 MB of a 1 GB site allowance); **jsDelivr** mirrors the same bytes as a fallback. No server, no database, no Cron. |
-| CI / deploy | **GitHub Actions** (tests + Pages artifact upload). No build server to pay for. |
-| Phone map | **OpenFreeMap** (`https://tiles.openfreemap.org`) — free, keyless, single origin. MapLibre GL JS is BSD-3-Clause. |
-| Data updates | The Python pipeline in `src/toiletnav/` rebuilds packs from official sources (Overpass API, data.go.kr, Seoul open data). |
-| Client | No accounts, no analytics, no paid map APIs (Google/Kakao/Naver are not used). |
+| Toilet + road packs | Static files on **GitHub Pages** (`site/`, ~18 MB of a 1 GB site allowance); **jsDelivr** mirrors the same bytes as a fallback. No server, no database, no Cron. |
+| CI / deploy | **GitHub Actions** (tests + Pages artifact upload). |
+| Data updates | Python pipeline in `src/toiletnav/` rebuilds packs from official sources (Overpass API, data.go.kr, Seoul open data). |
+| Client | No accounts, no analytics, no paid map APIs. The G2 build contacts only GitHub Pages and jsDelivr. |
 
 ## Honest limitations
 
-- **Opening hours are known for only ~5.4% of facilities worldwide (7.6% in Korea).** Everything else shows “Hours unknown”.
-  Status comes from published schedules — there is no real-time data.
-- **No real-time occupancy or fault data exists** anywhere; the app never claims a toilet is “open right now”.
-- The glasses sketch is **not turn-by-turn navigation**; distances are straight-line. Road sketches exist for Korea only;
-  elsewhere the app uses a point sketch.
-- Some datasets are stale or incomplete; providers disclaim accuracy and continuity. Seoul KOGL notice year/author must be
-  confirmed from the dataset pages before public release (`docs/DEPLOYMENT.md`).
-- Not yet verified on hardware: Even Hub WebView location bridge, 4-bit sketch upload, OpenFreeMap CORS/WebGL on phones,
-  G2 glyph wrapping, lock-screen behaviour and `.ehpk` install.
+- **Opening hours coverage (measured on this data):** 4.63% of the ODbL layer worldwide, 20.0% of the Korean ODbL layer,
+  94.0% of the Seoul layer, **50.2% of the Korea display set** (5,572 / 11,095). Everything else shows “Hours unknown”.
+  Status is hours-based; there is no real-time occupancy or fault data.
+- **93.6% of facilities have no name** (503,520 / 537,883; Korea display set 43.9%), so list rows rely on distance, direction and tags.
+- The glasses sketch is **not turn-by-turn navigation**; distances are straight-line; road sketches exist for Korea only.
+- Some datasets are stale or incomplete; providers disclaim accuracy and continuity.
+- **Korea-first beta:** outside Korea the app says the region is not supported yet (global search index is a later phase).
+- **Not yet verified on hardware:** Even Hub WebView location bridge, 4-bit sketch upload, G2 glyph wrapping, lock-screen
+  behaviour and `.ehpk` install. The `.ehpk` has not been uploaded to Even Hub.
 
 ## Repository layout
 
 ```
 toilet-nav/
-├── README.md · README.ko.md · LICENSE · LICENSE-DATA.md · ATTRIBUTION.md
+├── README.md · README.ko.md · LICENSE (MIT, code only) · LICENSE-DATA.md · ATTRIBUTION.md
 ├── PRIVACY.md · SECURITY.md · CONTRIBUTING.md · CHANGELOG.md
-├── app/                     Even Hub app (G2 glasses plugin + phone companion WebView), Vite + TypeScript
-│   ├── app.json             manifest: name ≤ 20 chars, 8 languages, network/location permissions, origin whitelist
+├── app/                     Even Hub app (G2 glasses plugin + source-only web companion), Vite + TypeScript
+│   ├── app.json             manifest: name ≤ 20 chars, en/ko/ja, network/location permissions (2 origins)
 │   ├── src/                 glasses/, companion/, core/, data/, i18n/
-│   └── tests/               vitest — 11 files, 86 tests (incl. integration against ../site)
-├── src/toiletnav/           data pipeline (Python): fetch → normalize → merge → packs → verify, roads, layers
-├── tests/                   Python unit tests (opening_hours, geo/merge, layer separation, roads)
+│   ├── tests/               vitest (glasses plugin, loader, coordinate gate, buildSpec contract, companion …)
+│   └── dist/                G2 build (`npm run build`) — no MapLibre chunk
+├── src/toiletnav/           data pipeline (Python): fetch → normalize → merge → packs → verify, coord_gate, roads, layers
+├── tests/                   Python unit tests (opening_hours, geo/merge, coord gate, layer separation, roads)
 ├── scripts/
-│   ├── verify_layer_separation.py   cross-layer audit of site/ (CI)
+│   ├── verify_layer_separation.py   cross-layer + coordinate-gate audit of site/ (CI)
 │   ├── audit_public_repo.py         secret / personal-data / banned-path audit (CI)
-│   ├── configure_owner.py           one-pass substitution of Cheumbu toilet-nav data-2026.12.27.1 package id
+│   ├── configure_owner.py           one-pass substitution of Cheumbu / toilet-nav / data tag / package id
 │   ├── build_ehpk.sh                local .ehpk packaging via Even Hub CLI
 │   └── gen_region_bboxes.py         regenerates app/src/data/region-bboxes.ts from site/odbl
 ├── pipeline/adapters/template/      specification + template for new country data adapters
@@ -116,23 +128,25 @@ toilet-nav/
 │                            index.html, privacy.html, attribution.html, .nojekyll
 ├── docs/                    ARCHITECTURE · PIPELINE · DATA_SOURCES · LAYER_SEPARATION · DEPLOYMENT ·
 │                            EVEN_HUB_SUBMISSION_CHECKLIST · LAUNCH_POSTS
-└── .github/workflows/       ci.yml (tests + layer check + app build) · deploy-pages.yml (site/ → Pages)
+└── .github/                 workflows/ (ci.yml, deploy-pages.yml) · ISSUE_TEMPLATE/ (data correction)
 ```
 
 ## Build & test
 
 ```bash
-# Python: pipeline unit tests, layer-separation check, public-repo audit
-python3 -m unittest discover -s tests -v        # 43 tests
+# Python: pipeline unit tests, layer-separation + coordinate gate, public-repo audit
+python3 -m unittest discover -s tests -v
 python3 scripts/verify_layer_separation.py --dist site
 python3 scripts/audit_public_repo.py
 
-# App: type-check, tests, production build
+# App: type-check, tests, G2 build (no MapLibre), optional web companion build
 cd app
 npm ci
 npm run typecheck
-npm test                                        # vitest: 11 files, 86 tests
-npm run build                                   # → app/dist/
+npm test
+npm run build          # → app/dist/  (G2 package: glasses entry, no MapLibre chunk)
+npm run build:web      # → app/dist-web/ (source-only web companion with the phone map)
+cd ..
 
 # Local Even Hub package (optional; needs the Even Hub CLI — see docs/DEPLOYMENT.md)
 bash scripts/build_ehpk.sh
@@ -141,34 +155,22 @@ bash scripts/build_ehpk.sh
 Rebuilding data from the official sources is documented in [`docs/PIPELINE.md`](docs/PIPELINE.md); sources and terms are in
 [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md).
 
-## Before going public
-
-The public owner is not decided yet, so every URL uses placeholders. One command substitutes them:
-
-```bash
-python3 scripts/configure_owner.py --owner <github-owner> --repo toilet-nav \
-    --package-id <com.your.bundle.id> --data-tag data-2026.12.27.1 --dry-run   # preview
-python3 scripts/configure_owner.py --owner <github-owner> --repo toilet-nav \
-    --package-id <com.your.bundle.id> --data-tag data-2026.12.27.1             # apply
-```
-
-See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for repository creation, Pages setup and Even Hub upload steps.
-
 ## Licenses
 
-- **Code** (pipeline, app, scripts): MIT — see [`LICENSE`](LICENSE).
+- **Code** (pipeline, app, scripts): MIT — see [`LICENSE`](LICENSE) (pure MIT text; data is not covered by it).
 - **Data**: licensed separately — see [`LICENSE-DATA.md`](LICENSE-DATA.md) and [`ATTRIBUTION.md`](ATTRIBUTION.md).
   - `odbl/` and `roads/kr/`: **ODbL 1.0**, © OpenStreetMap contributors. The adapted database is offered under ODbL 1.0 (Share-Alike).
   - `public-seoul/`: **KOGL Type 1 (Attribution)**, kept separate and never merged into the ODbL database.
-- **OpenFreeMap** (phone map, not stored here) and **MapLibre GL JS** (BSD-3-Clause) credit is in `ATTRIBUTION.md`.
 
 ## Privacy
 
 See [`PRIVACY.md`](PRIVACY.md) and the hosted [`privacy.html`](site/privacy.html).
-Short version: **location stays on the device; no account; no tracking;** requests go only to the static data host(s)
-(`https://cheumbu.github.io`, fallback `https://cdn.jsdelivr.net`) and `https://tiles.openfreemap.org`.
+Short version: **exact location stays in phone memory; no account; no tracking;** requests go only to the static data host
+(`https://cheumbu.github.io`, fallback `https://cdn.jsdelivr.net`). The data host receives your IP address and the requested
+region pack path (a region code such as `kr`, not your exact position). The v0.2.0 G2 build does not call any map tile provider.
 
 ## Contributing
 
 Issues and pull requests are welcome — especially new public-data adapters with a verified license
-(`pipeline/adapters/template/`). Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`LICENSE-DATA.md`](LICENSE-DATA.md) first.
+(`pipeline/adapters/template/`) and data corrections via the “Data correction” issue template.
+Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`LICENSE-DATA.md`](LICENSE-DATA.md) first.

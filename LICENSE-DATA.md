@@ -37,7 +37,9 @@ Ministry of the Interior and Safety dataset (no usage restrictions).
   <https://www.kogl.or.kr/info/licenseType1.do>
 - **Required attribution:** see the Seoul Metropolitan Government entry in
   `ATTRIBUTION.md` (institution, year, work title, author, homepage link,
-  free-download notice, no-endorsement notice).
+  free-download notice, no-endorsement notice). Confirmed on the original dataset pages on 2026-12-27:
+  - 공중화장실 (스마트서울맵 테마 100106) — 서울특별시 · 시민건강국 보건의료정책과 · 2014년 (theme registered 2014-07-09)
+  - 서울시 공중화장실 위치정보 (OA-22586) — 서울특별시 · 시민건강국 감염병관리과 · 2025년 (공개일자 2025-04-03)
 - Terms may change; if the terms are breached the permission ends and use must
   stop. The providing institutions disclaim responsibility for accuracy and
   continuity.
@@ -66,12 +68,14 @@ kept in `ATTRIBUTION.md` and in every pack's `source_refs`.
 
 ## 5. External services used by the app (not stored in this repository)
 
-- **OpenFreeMap** (`https://tiles.openfreemap.org`) — map style, vector tiles,
-  glyphs and sprites for the phone companion map. Map data © OpenStreetMap
-  contributors (ODbL) via OpenMapTiles. Subject to OpenFreeMap's terms; it may
-  be discontinued without notice.
-- **MapLibre GL JS** — BSD-3-Clause.
-- **Even Hub SDK** (`@evenrealities/even_hub_sdk`) — subject to Even Realities' own terms.
+- **G2 build (v0.2.0):** none beyond the Even Hub SDK (`@evenrealities/even_hub_sdk`, subject to
+  Even Realities' own terms). The G2 package does not include or request any map tile service.
+- **Web companion build (source only, not in the G2 package):**
+  - **OpenFreeMap** (`https://tiles.openfreemap.org`) — map style, vector tiles,
+    glyphs and sprites for the phone map. Map data © OpenStreetMap
+    contributors (ODbL) via OpenMapTiles. Subject to OpenFreeMap's terms; it may
+    be discontinued without notice.
+  - **MapLibre GL JS** — BSD-3-Clause.
 
 ## 6. No warranty
 

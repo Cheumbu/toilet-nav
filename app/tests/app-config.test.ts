@@ -11,7 +11,7 @@ const appJson = JSON.parse(readFileSync(`${root}/app.json`, 'utf-8'))
 // `scripts/configure_owner.py --owner <name>` it is a real GitHub name.
 const OWNER_OK = /^(Cheumbu|[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)$/
 const REPO_OK = /^(toilet-nav|[A-Za-z0-9._-]+)$/
-const TAG_OK = /^(data-2026.12.27.1|[A-Za-z0-9._-]+)$/
+const TAG_OK = /^(data-2026.12.27.2|[A-Za-z0-9._-]+)$/
 const PKG_ID_OK = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$/
 
 describe('app.json manifest (Even Hub)', () => {

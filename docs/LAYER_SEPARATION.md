@@ -11,7 +11,7 @@ displays the list.
 |---|---|---|
 | License | ODbL 1.0 + Korean public data with no usage restrictions | **KOGL Type 1 (Attribution)** + MOIS enrichment (no restrictions) |
 | Sources | OSM worldwide + MOIS enrichment + Seoul Metro + Jeju City + Busan Dongnae-gu + Busan Galmaetgil | Smart Seoul Map (theme 100106) + Seoul OA-22586 (+ MOIS enrichment) |
-| Scope | 212 regions · 533,313 facilities (overseas 526,730 + Korea 6,583) | Seoul only · 4,579 facilities |
+| Scope | 212 regions · 533,304 facilities (overseas 526,730 + Korea 6,574) | Seoul only · 4,579 facilities |
 | Manifest | `dataset=toilet-nav`, `layer=odbl`, `license=ODbL-1.0` | `dataset=toilet-nav-seoul`, `layer=public-seoul`, `license=KOGL-1.0-Attribution` |
 | Files | `site/odbl/**` | `site/public-seoul/**` |
 | Load | Always (default layer) | Korea only; optional — if missing or failing the app still works |
@@ -45,12 +45,13 @@ site/
 
 Run in CI against `site/`:
 
-| Check | Result on `2026.12.27.1` |
+| Check | Result on `2026.12.27.2` |
 |---|---|
-| `odbl/**` after gunzip: occurrences of `pub:seoul-ssm:` / `pub:seoul-oa22586:` | **0** (876 files, 447 gzip) |
-| `public-seoul/**` after gunzip: `osm:` references | **0** (13 files, 6 gzip) |
-| Facility ids present in both layers | **0** (533,313 ∩ 4,579) |
+| `odbl/**` after gunzip: occurrences of `pub:seoul-ssm:` / `pub:seoul-oa22586:` | **0** (1,093 files, 451 gzip) |
+| `public-seoul/**` after gunzip: `osm:` references | **0** (15 files, 6 gzip) |
+| Facility ids present in both layers | **0** (533,304 ∩ 4,579) |
 | Pack SHA-256, size, JSON, pack id/version, 13-column rows, valid coordinates, unique ids | **0 errors** (446 + 5 packs) |
+| Coordinate / timezone gate (Korean public source prefixes inside their box, `Asia/Seoul`) | **0 violated records**, 0 bbox-cap issues |
 | Manifest `layer` / `dataset` / `license` fields and attribution keys | match expected |
 | Manifest `.gz` equals the plain manifest; no forbidden tokens in it | yes |
 | Nearest-facility parity vs brute force (Busan, Seoul, Tokyo, Paris, New York, Sydney) * | all match |

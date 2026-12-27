@@ -60,6 +60,10 @@ Rules:
 
 - **Priority:** municipal coordinates (Seoul SM, Seoul OA-22586, Seoul Metro, Jeju, Busan Dongnae, Busan Galmaetgil)
   > OSM > MOIS attribute enrichment.
+- **Coordinate gate (`coord_gate.py`, added 2026-12-27):** before clustering, records whose Korean public source prefix falls
+  outside its allowed box or whose timezone is not `Asia/Seoul` are quarantined (reported in `reports/coord_gate_<layer>.json`).
+  In `2026.12.27.2` nine source-CSV coordinate typos were excluded (Seoul Metro 15, 38, 143 · Jeju PT0056, PT0073, PT0218,
+  PT0286 · Busan Dongnae 40, 84).
 - **Same source:** identical ids merge automatically; same-source records are never merged by name alone.
 - **Across sources:** candidates within 100 m.
   - same level/entrance both known and different → keep separate;
@@ -74,13 +78,13 @@ Rules:
 - Layer rules (`src/toiletnav/layers.py`): `odbl` includes OSM + Seoul Metro, Jeju, Dongnae, Galmaetgil;
   `public-seoul` includes only Seoul SM + OA-22586 (no OSM) and carries the KOGL notice.
 
-Result (`2026.12.27.1`):
+Result (`2026.12.27.2`):
 
 | | odbl | public-seoul |
 |---|---:|---:|
-| Records | 533,313 (overseas 526,730 + Korea 6,583) | 4,579 (Seoul) |
-| MOIS enrichment | 767 | 3,198 |
-| Packs / gzip bytes | 446 / 13,385,344 B | 5 / 164,599 B |
+| Records | 533,304 (overseas 526,730 + Korea 6,574) | 4,579 (Seoul) |
+| MOIS enrichment | 760 | 3,198 |
+| Packs / gzip bytes | 446 / 13,384,656 B | 5 / 164,599 B |
 | Regions | 212 | 1 (`kr`) |
 | Manifest | `layer=odbl`, `dataset=toilet-nav`, `license=ODbL-1.0` | `layer=public-seoul`, `dataset=toilet-nav-seoul`, `license=KOGL-1.0-Attribution` |
 
@@ -119,8 +123,8 @@ python3 src/toiletnav/roads_build.py            # → dist/roads/kr/  (then copy
 ## 6. Verification
 
 ```bash
-python3 -m unittest discover -s tests -v                     # 43 tests
-python3 scripts/verify_layer_separation.py --dist site       # CI: cross-layer audit of the published layers
+python3 -m unittest discover -s tests -v                     # 48 tests
+python3 scripts/verify_layer_separation.py --dist site       # CI: cross-layer + coordinate-gate audit of the published layers
 python3 src/toiletnav/verify.py --layer odbl --dist-dir site/odbl   # nearest/boundary parity vs the local merged layer
 python3 src/toiletnav/verify.py --layer public-seoul --dist-dir site/public-seoul
 ```
@@ -136,6 +140,6 @@ python3 src/toiletnav/verify.py --layer public-seoul --dist-dir site/public-seou
 ## 7. Notes on reproducibility
 
 - External sources change. Opening hours coverage and row counts are those observed on 2026-12-26/27
-  (`version 2026.12.27.1`).
+  (`version 2026.12.27.2`).
 - Building requires network access to Overpass API and Korean open-data portals. Be polite: sequential requests, cache
   and resume (`--max-seconds`).
