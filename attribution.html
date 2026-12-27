@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attribution — Toilet Nav</title>
+<meta name="description" content="Toilet Nav data attribution: OpenStreetMap (ODbL 1.0), Korean public datasets, and the Seoul KOGL Type 1 layer.">
+<style>
+  :root { color-scheme: light dark; --fg:#16181d; --bg:#f7f8fa; --card:#ffffff; --muted:#5b6472; --line:#dfe3e9; --accent:#1d6f42; --accent-soft:#e6f2ea; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e9edf2; --bg:#111418; --card:#191d23; --muted:#9aa5b4; --line:#2a303a; --accent:#78d39b; --accent-soft:#173323; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", "Apple SD Gothic Neo", sans-serif; color:var(--fg); background:var(--bg); line-height:1.65; }
+  main { max-width: 820px; margin: 0 auto; padding: 32px 20px 48px; }
+  h1 { font-size: 30px; margin: 0 0 6px; letter-spacing: -.02em; }
+  h2 { font-size: 21px; margin: 30px 0 8px; }
+  h3 { font-size: 17px; margin: 18px 0 6px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin: 12px 0; }
+  pre { white-space: pre-wrap; background: var(--accent-soft); border-radius: 8px; padding: 10px 12px; font-size: 13px; margin: 8px 0; }
+  code { background: var(--accent-soft); border-radius: 5px; padding: 1px 5px; font-size: 13px; }
+  table { width:100%; border-collapse: collapse; font-size: 14px; margin: 8px 0; }
+  th, td { text-align:left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  a { color: var(--accent); }
+  ul { padding-left: 20px; }
+  li { margin: 4px 0; }
+  .muted { color: var(--muted); font-size: 14px; }
+  nav a { margin-right: 14px; font-size: 14px; text-decoration: none; }
+  footer { margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <nav><a href="index.html">← Toilet Nav</a><a href="privacy.html">Privacy Policy</a></nav>
+  <h1>Attribution and credits</h1>
+  <p class="muted">Toilet Nav is an unofficial, non-commercial open-source project. It is <strong>not
+  affiliated with, sponsored by, or endorsed by</strong> Even Realities, OpenStreetMap, Seoul Metropolitan Government,
+  or any data provider listed below. Data version: <code>2026.12.27.3</code> (global spatial index added; packs unchanged from <code>2026.12.27.2</code>).</p>
+
+  <h2>1. Where attribution appears in the app</h2>
+  <div class="card">
+    <ul>
+      <li><strong>Glasses — detail screen:</strong> every facility detail ends with the data credit lines
+      <code>© OpenStreetMap contributors (ODbL)</code> and, for Seoul-layer facilities,
+      <code>서울: 공공누리 제1유형</code> (KOGL Type 1). The source badge on the same screen shows
+      <code>서울시 상세</code> (Seoul layer) or <code>OSM</code> (ODbL layer).</li>
+      <li><strong>Glasses — list screen:</strong> the source of each row is the layer badge on the detail screen;
+      the list itself shows distance, opening-hours status and one tag.</li>
+      <li><strong>Web companion build</strong> (not part of the G2 package in v0.2.0): footer with the full ODbL and
+      Seoul KOGL credit lines, and the map corner <code>© OpenStreetMap contributors</code> plus OpenFreeMap /
+      OpenMapTiles credit.</li>
+      <li><strong>This page</strong> and the repository <code>ATTRIBUTION.md</code>: the full notices below, with links.</li>
+    </ul>
+  </div>
+
+  <h2 id="odbl">2. OpenStreetMap — ODbL layer (default)</h2>
+  <div class="card">
+    <pre>© OpenStreetMap contributors — Open Database License (ODbL) 1.0
+https://www.openstreetmap.org/copyright</pre>
+    <p>The ODbL database (packs, indexes, manifests under <a href="odbl/"><code>odbl/</code></a>) is available at
+    <code>https://cheumbu.github.io/toilet-nav/odbl/</code> (<a href="odbl/manifest.json">manifest.json</a>) and released under the
+    <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License 1.0</a> (Share-Alike).
+    If you publicly use an adapted version of this database, you must also offer that adapted database under ODbL 1.0.</p>
+    <p>The road-sketch packs under <a href="roads/kr/"><code>roads/kr/</code></a> come from OpenStreetMap and carry the same ODbL 1.0 terms
+    (<a href="roads/kr/manifest.json">manifest.json</a>).</p>
+    <p class="muted">Coverage: 533,304 facilities in 446 packs across 212 region codes (OpenStreetMap <code>amenity=toilets</code>
+    queried for 216 country areas, plus Korean public datasets with no usage restrictions below). The global spatial index
+    (<code>odbl/geoindex.&lt;sha12&gt;.json.gz</code>, 40,530 cells of 0.25°, generated from the same packs' tiles) is ODbL 1.0 as well.</p>
+  </div>
+
+  <h3>Public datasets with no usage restrictions (included in the ODbL layer)</h3>
+  <div class="card">
+    <pre>행정안전부 공중화장실정보 · 서울교통공사 역사공중화장실정보 · 제주특별자치도 제주시 공중화장실 ·
+부산광역시 동래구 개방화장실 현황 · 부산광역시 갈맷길 화장실정보
+(data.go.kr, 이용허락범위 제한 없음)</pre>
+    <p>Attribution is not a legal condition for these datasets; source credit is kept here and in every pack's <code>source_refs</code>.</p>
+  </div>
+
+  <h2 id="seoul">3. Seoul Metropolitan Government — KOGL Type 1 layer (separate layer)</h2>
+  <div class="card">
+    <p>Kept separate from the ODbL database and never merged into it. Required KOGL Type 1 notices
+    (작성연도·작성자·명칭·원문 URL confirmed on the original dataset pages on 2026-12-27):</p>
+    <pre>본 저작물은 '서울특별시'에서 '2014년' 작성하여 공공누리 제1유형(출처표시)으로 개방한
+'공중화장실(스마트서울맵 테마 100106)'을 이용하였으며, 해당 저작물은
+'서울특별시, https://map.seoul.go.kr'에서 무료로 내려받으실 수 있습니다.
+
+본 저작물은 '서울특별시'에서 '2025년' 작성하여 공공누리 제1유형(출처표시)으로 개방한
+'서울시 공중화장실 위치정보(OA-22586)'를 이용하였으며, 해당 저작물은
+'서울특별시, https://data.seoul.go.kr'에서 무료로 내려받으실 수 있습니다.</pre>
+    <table>
+      <tr><th>Dataset</th><th>Provider / department</th><th>Year &amp; dates (original page)</th><th>Source page</th></tr>
+      <tr>
+        <td>공중화장실 (스마트서울맵 테마 100106)</td>
+        <td>서울특별시 · 시민건강국 보건의료정책과</td>
+        <td>작성연도 2014 (theme registered 2014-07-09, updated 2026-12-14)</td>
+        <td><a href="https://map.seoul.go.kr/smgis2/short/6Nxda">map.seoul.go.kr/smgis2/short/6Nxda</a> ·
+            <a href="https://map.seoul.go.kr/smgis/webs/jsp/themeGallery/detail.jsp?theme_id=100106">theme detail (100106)</a></td>
+      </tr>
+      <tr>
+        <td>서울시 공중화장실 위치정보 (OA-22586)</td>
+        <td>서울특별시 · 시민건강국 감염병관리과</td>
+        <td>작성연도 2025 (공개일자 2025-04-03, updated 2026-12-27)</td>
+        <td><a href="https://data.seoul.go.kr/dataList/OA-22586/S/1/datasetView.do">data.seoul.go.kr OA-22586</a></td>
+      </tr>
+    </table>
+    <ul>
+      <li>License: Korea Open Government License (KOGL) Type 1 — Attribution
+      (<a href="https://www.kogl.or.kr/info/licenseType1.do">kogl.or.kr</a>). Not ODbL. The Seoul Open Data page for OA-22586
+      currently prints “이용허락범위 제한 없음” (checked 2026-12-27) while the data.go.kr copy (registered 2025-08-14) lists
+      공공저작물 출처표시(제1유형); this project applies the more conservative KOGL Type 1 notice to both Seoul datasets.</li>
+      <li>YEAR NOTE: the original dataset pages show a registration/publication date (2014-07-09 for theme 100106, 2025-04-03
+      for OA-22586) and a department but do not print a field labelled “작성연도”; the notice uses those registration/publication
+      years, and both dates are quoted above so the basis stays visible.</li>
+      <li>Layer files: <a href="public-seoul/manifest.json">public-seoul/manifest.json</a> (attribution +
+      <code>seoul_kogl_sources</code>), <a href="public-seoul/LICENSE-NOTICE.md">LICENSE-NOTICE.md</a>,
+      <a href="public-seoul/ATTRIBUTION.md">ATTRIBUTION.md</a>. 4,579 facilities, 5 packs, 0.16 MB gzip.</li>
+      <li>No endorsement: Seoul Metropolitan Government does not sponsor or endorse this app.
+      이 앱은 서울특별시 및 각 공공데이터 제공기관의 후원·보증·제휴를 받지 않는 비공식 오픈소스 프로젝트입니다.</li>
+    </ul>
+  </div>
+
+  <h2>4. Third-party services and libraries</h2>
+  <ul>
+    <li><strong>Even Hub SDK</strong> — subject to Even Realities' own terms (the G2 app ships only this dependency).</li>
+    <li><strong>Optional walking directions (BYOK, v0.4.0 — only if you save your own API key and start a route)</strong>:
+      <strong>ORS / HeiGIT</strong> — <a href="https://openrouteservice.org/">openrouteservice.org</a> / <a href="https://heigit.org/">HeiGIT gGmbH</a>
+      (foot-walking routes via <code>https://api.heigit.org</code>; route data © OpenStreetMap contributors, ODbL) and
+      <strong>TMAP</strong> — SK open API (<a href="https://openapi.sk.com/">openapi.sk.com</a>, pedestrian routes via
+      <code>https://apis.openapi.sk.com</code>). Route responses are shown only in the session — not stored, not merged into the static data packs.
+      The app bundles no developer key and creates no keys on the user's behalf.</li>
+    <li><strong>Web companion build only</strong> (kept in the source tree, <em>not included in the v0.2.0 G2 package</em>):
+      <strong>OpenFreeMap</strong> — <a href="https://openfreemap.org">openfreemap.org</a> (map style, tiles, glyphs, sprites;
+      data © OpenStreetMap contributors, ODbL; OpenMapTiles schema) and <strong>MapLibre GL JS</strong> — BSD-3-Clause
+      (<a href="https://github.com/maplibre/maplibre-gl-js">github.com/maplibre/maplibre-gl-js</a>).</li>
+  </ul>
+
+  <h2>5. Full data license details</h2>
+  <p>See the repository <code>LICENSE-DATA.md</code> (<a href="https://github.com/Cheumbu/toilet-nav/blob/main/LICENSE-DATA.md">LICENSE-DATA.md</a>)
+  and <code>ATTRIBUTION.md</code>. Code is MIT licensed (<code>LICENSE</code>, pure MIT text); the MIT license does not apply to data.</p>
+
+  <footer>
+    Data is provided “as is” without warranty of any kind. Opening hours coverage is incomplete, real-time occupancy is unknown,
+    and the glasses sketch map is not navigation (optional third-party walking routes are provided by your chosen provider under its terms).
+    See <a href="index.html">the home page</a> and the <a href="privacy.html">Privacy Policy</a>.
+  </footer>
+</main>
+</body>
+</html>
