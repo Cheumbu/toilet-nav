@@ -16,7 +16,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { RoutingManager } from '../src/core/routing/manager.ts'
-import { RoutingSettingsStore, createMemoryRoutingStorage, type RoutingStorageLike } from '../src/core/routing/settings.ts'
+import { RoutingSettingsStore, createMemoryRoutingStorage, localDateKey, type RoutingStorageLike } from '../src/core/routing/settings.ts'
 import { mountPhoneDiag } from '../src/phone-diag.ts'
 import { mountPhoneRoutingSettings } from '../src/phone-routing-settings.ts'
 
@@ -117,7 +117,8 @@ class FakeEl {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-const FIXED_NOW = () => new Date('2026-12-28T01:30:00+09:00')
+// 로컬 시간대 기준 고정 시각(CI 는 UTC, 로컬은 KST) — 날짜 키는 같은 시계의 localDateKey 로 만든다
+const FIXED_NOW = () => new Date(2026, 11, 28, 1, 30, 0)
 
 async function seededStorage(values: Record<string, string>): Promise<ReturnType<typeof createMemoryRoutingStorage>> {
   const storage = createMemoryRoutingStorage()
@@ -201,7 +202,7 @@ describe('v0.6.4 도보 경로 모드 복원 — load() 전 마운트 → load()
   })
 
   it('load + refresh 후 provider · consent · key · dailyCount 도 저장값 최신으로 갱신된다', async () => {
-    const today = '2026-12-28'
+    const today = localDateKey(FIXED_NOW())
     const storage = await seededStorage({
       'tn.routing.v1.provider': 'tmap',
       'tn.routing.v1.key.tmap': 'tmap-saved-key-9999',
