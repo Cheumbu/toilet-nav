@@ -94,6 +94,13 @@ export const SKETCH_HEIGHT = 144
 export const DIAL_WIDTH = 132
 export const DIAL_HEIGHT = 144
 
+/** v0.5.3 — 로딩 화면 1안(위치 핀 + 화장실 픽토그램 + 리플) 아트 이미지 컨테이너 (가운데 정렬 · SDK 한도 288×144 이내) */
+export const LOADING_ART_WIDTH = 96
+export const LOADING_ART_HEIGHT = 110
+export const LOADING_ART_Y = 12
+/** v0.5.3 — 로딩 점 3개(`● ○ ○` → `○ ● ○` → `○ ○ ●`) 순환 간격(ms) */
+export const LOADING_DOTS_INTERVAL_MS = 600
+
 /** v0.3.0 방향 스무딩·지터 방지 기본값 */
 /** 원형 EMA 계수(sin/cos 평활 → atan2) */
 export const HEADING_EMA_ALPHA = 0.3
@@ -135,7 +142,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.5.2'
+export const APP_VERSION = '0.5.3'
 
 /**
  * Move-screen follow (v0.2.1): redraw after about this much walking (~8 m), or when the

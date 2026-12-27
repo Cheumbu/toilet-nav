@@ -39,6 +39,7 @@ app/src/
     view.ts             list / detail / navigate strings (pure functions)
     sketch.ts           288×144 4-bit grayscale sketch (2 pixels per byte = 20,736 B), segment clipping, markers, north arrow
     dial.ts             132×144 4-bit move dial — 16-direction pixel arrow mask cache + pixel distance text (9,504 B)
+    loading-art.ts      96×110 4-bit loading 1안 art (v0.5.3) — pin ring + teardrop tail, restroom pictogram, divider, floor ripples (5,280 B)
     metrics.ts          measured-width text engine (G2 font advance table from @evenrealities/pretext 0.1.4)
     font-metrics.generated.ts  generated advance-width tables (scripts/gen_font_metrics.py)
     plugin.ts           Even Hub plugin state machine: list → detail → navigate → arrived; root double-tap exits (1)
@@ -129,6 +130,10 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
    `@mapbox/vector-tile`, 20 MiB LRU layer `ofm`, generation + AbortSignal) when the automatic road layer is on (`tn.roads.v1.autoLive`)
    → dot sketch. The phone `[오프라인 도로 팩]` section manages the toggle, usage, city packs and attribution.
 9b. **Phone map (web companion build only)** — MapLibre GL JS with OpenFreeMap styles. Not part of the G2 package.
+9c. **Loading screen 1안 (v0.5.3)** — 1 image container `loadingArt` (96×110 4-bit pin + restroom pictogram + ripples, x=240, y=12;
+    `loading-art.ts`, 5,280 B) + 5 centred text containers: app name (y=122 tc4) · loading dots (y=154 tc3, capture — `● ○ ○` →
+    `○ ● ○` → `○ ○ ●` every 600 ms via `textContainerUpgrade`) · v0.5.2 notice 2 lines (y=186/213 tc3) · hint (y=252 tc1). Every text
+    container uses `x = floor((576 − textW) / 2)`, width = textW + 8 (measured width).
 10. **Hand gestures (gesture contract v1, v0.5.1; tap label `경로 탐색` / `Find route` / `ルート検索` since v0.5.2)** — tap = the screen's single primary forward action (open detail · start
     moving · direct: key notice / follow route · route: reroute · message: retry / expand); double-tap = one step back
     (detail → list, move → detail, cancelling a pending route request); **only root screens (list · loading · message) call
@@ -148,7 +153,7 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
   characters ≈ 40 % of the real width) is only the rollback path (`measuredTextLayout: false`).
 - 999 UTF-8 bytes cap for text containers; emoji are stripped by `text-guard.ts`. Unsupported symbols (`⏱ ⌖ ░ ▓ —`) are
   banned in all three dictionaries (tested).
-- Sketch: 288×144, 4-bit grayscale, 2 pixels per byte (20,736 bytes); dial 132×144 → 9,504 bytes. Image sends are
+- Sketch: 288×144, 4-bit grayscale, 2 pixels per byte (20,736 bytes); dial 132×144 → 9,504 bytes; loading art 96×110 → 5,280 bytes (v0.5.3). Image sends are
   serialised (one in flight), latest 1 pending per container, minimum 1 s between updates of the same container.
 - Heading: circular EMA (α 0.3), 16-direction arrow hysteresis 5°, minimum sketch rotation 15°, recovery after 2 valid
   fixes; stale (> 30 s) or missing heading → north-up + absolute 8-point bearing (never frozen).

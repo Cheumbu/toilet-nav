@@ -1,6 +1,6 @@
 # Even Hub submission checklist — Toilet Nav (공공 화장실 내비)
 
-Status: **v0.5.2 G2 build (worldwide 212 regions — global spatial index; overseas road sketch — OpenFreeMap live z13 + 15 offline travel-city packs with the phone `[오프라인 도로 팩]` screen; centred 2-line loading notice; gesture contract v1 — tap = primary action, double-tap = back / root exit, tap-then-hold = OS context menu; opt-in BYOK walking directions; `경로 탐색` wording) — private Even Hub builds 0.2.0, 0.2.1, 0.3.0, 0.4.0, 0.4.1, 0.4.2, 0.5.0, 0.5.1 and 0.5.2 uploaded to project
+Status: **v0.5.3 G2 build (loading screen 1안 — location pin + restroom pictogram art, centred typography, 3-dot cycle; worldwide 212 regions — global spatial index; overseas road sketch — OpenFreeMap live z13 + 15 offline travel-city packs with the phone `[오프라인 도로 팩]` screen; centred 2-line loading notice; gesture contract v1 — tap = primary action, double-tap = back / root exit, tap-then-hold = OS context menu; opt-in BYOK walking directions; `경로 탐색` wording) — private Even Hub builds 0.2.0, 0.2.1, 0.3.0, 0.4.0, 0.4.1, 0.4.2, 0.5.0, 0.5.1, 0.5.2 and 0.5.3 uploaded to project
 `com.cheumbu.toiletnav` (Private only; no Beta promotion, no Public submission).** `[x]` = verified on the local build / config;
 `[ ]` = must be done or verified on a real device or by a person before submitting.
 
@@ -84,7 +84,7 @@ Status: **v0.5.2 G2 build (worldwide 212 regions — global spatial index; overs
 
 ## E. Packaging and Beta slot
 
-- [x] Local package builds: `bash scripts/build_ehpk.sh` → `build/toilet-nav-v0.5.2.ehpk`
+- [x] Local package builds: `bash scripts/build_ehpk.sh` → `build/toilet-nav-v0.5.3.ehpk`
       (`evenhub pack app.json dist --sdk-ver 0.0.16`; no network call, manifest `min_app_version 2.2.10`).
 - [x] **Even Hub project created** — `https://hub.evenrealities.com/hub/com.cheumbu.toiletnav` (2026-12-27). Private builds
       `0.2.0` (glasses verified on device; phone WebView intentionally blank), `0.2.1` (phone diagnostic status page +
@@ -98,7 +98,11 @@ Status: **v0.5.2 G2 build (worldwide 212 regions — global spatial index; overs
       forward action, double-tap = back with root-only exit confirmation (`shutDownPageContainer(1)` + `exitPending`), tap-then-hold = OS
       context menu (`menuObject` on every create/rebuild payload), standalone long-press recorded only, unified bottom hint line y=252 tc1),
       and `0.5.2` (OpenFreeMap live z13 overseas road sketch, 15 offline travel-city road packs `roads/regions/`, phone `[오프라인 도로 팩]`
-      screen, centred 2-line loading notice, `길 따라` → `경로 탐색`). Nothing promoted to Beta or submitted publicly.
+      screen, centred 2-line loading notice, `길 따라` → `경로 탐색`), and `0.5.3` (loading screen 1안: location pin + restroom pictogram
+      96×110 4-bit art `loadingArt`, centred title/dots/notice/hint, 3-dot cycle `● ○ ○` → `○ ● ○` → `○ ○ ●`). Nothing promoted to Beta or submitted publicly.
+- [ ] **Real-device check of v0.5.3 (loading screen 1안)** — the loading screen shows the pin + restroom pictogram art (96×110 image
+      container at x=240, y=12; crisp 4-bit pixels, nibble order), the app name, the 3-dot cycle (`● ○ ○` → `○ ● ○` → `○ ○ ●`, 600 ms) and
+      the 2-line notice + hint all centred in the G2 font; the art is pushed once at start-up and double-tap still asks for exit.
 - [ ] **Real-device check of v0.5.2 (overseas roads · loading notice · offline packs)** — loading screen shows the centred 2-line notice
       in ko/en/ja and the `더블탭: 종료` hint; overseas, `https://tiles.openfreemap.org` is reachable from the WebView (whitelist + CORS,
       Referer/UA), the dot sketch is replaced by the road sketch (z13 arterial, 1–4 tiles per sketch) and 15° rotation does not re-fetch

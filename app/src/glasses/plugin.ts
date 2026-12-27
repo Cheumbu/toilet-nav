@@ -46,6 +46,10 @@ import {
   HEADING_RECOVER_FIXES,
   HEADING_REDRAW_DEG,
   IMAGE_MIN_INTERVAL_MS,
+  LOADING_ART_HEIGHT,
+  LOADING_ART_WIDTH,
+  LOADING_ART_Y,
+  LOADING_DOTS_INTERVAL_MS,
   MOVE_REDRAW_DISTANCE_M,
   NEARBY_SEARCH_RADIUS_M,
   SKETCH_HEIGHT,
@@ -80,6 +84,7 @@ import {
   type ToiletMenuItem,
   type ToiletMenuState,
 } from './gesture-menu.ts'
+import { loadingArtRawBytes, renderLoadingArtGray4 } from './loading-art.ts'
 import { fitLinePx, wrapTextPx } from './metrics.ts'
 import {
   attributionKey,
@@ -91,10 +96,17 @@ import {
 import { renderSketchGray4, sketchRawBytes } from './sketch.ts'
 import { guardText } from './text-guard.ts'
 import {
+  LOADING_DOTS_FRAMES,
+  LOADING_DOTS_Y,
+  LOADING_HINT_Y,
+  LOADING_LINE_H,
+  LOADING_NOTICE1_Y,
+  LOADING_NOTICE2_Y,
+  LOADING_TITLE_Y,
+  SCREEN_WIDTH,
   buildDetailView,
   buildListRows,
   buildListView,
-  buildLoadingNotice,
   buildLoadingView,
   buildMessageView,
   buildMoveBody,
@@ -179,6 +191,8 @@ export interface ToiletPluginDeps {
   routingSettings?: RoutingSettingsStore
   /** v0.4.0 BYOK 도보 경로 — 라우팅 관리자(없으면 설정 저장소로 기본 관리자 생성) */
   routingManager?: RoutingManager
+  /** v0.5.3 — 로딩 점 3개 순환 간격(ms). 0 이하면 순환하지 않고 첫 프레임만 보인다 */
+  loadingDotsIntervalMs?: number
 }
 
 export type PluginView = 'loading' | 'list' | 'detail' | 'move' | 'message'
@@ -259,8 +273,8 @@ export interface PageSpec {
 export const CID = {
   // 목록
   listHeader: 1, listSep: 2, list: 3, listHint: 4,
-  // 로딩
-  loadingTitle: 1, loadingState: 2, loadingBar: 3, loadingHint: 4, loadingNotice1: 5, loadingNotice2: 6,
+  // 로딩 (v0.5.3 1안) — 가운데 정렬 텍스트 5개 + 핀 아트 이미지 1개. loadingHint=4 는 제스처 계약(힌트 id) 유지
+  loadingTitle: 1, loadingDots: 2, loadingHint: 4, loadingNotice1: 5, loadingNotice2: 6, loadingArt: 7,
   // 메시지
   msgCard: 1, msgHint: 2,
   // 상세
@@ -441,6 +455,7 @@ export class ToiletGlassesPlugin {
   private createRetryCount: number
   private createRetryDelayMs: number
   private imageMinIntervalMs: number
+  private loadingDotsIntervalMs: number
   private flags: FeatureFlags
 
   private diag: PluginDiag = createPluginDiag()
@@ -492,6 +507,10 @@ export class ToiletGlassesPlugin {
   /** v0.5.1 — 화면 이동 세대 번호. 화면을 옮기면 이전 화면의 비동기 결과를 버린다 */
   private navEpoch = 0
 
+  // v0.5.3 — 로딩 점 3개 순환(● ○ ○ → ○ ● ○ → ○ ○ ●): 로딩 화면이 떠 있는 동안만 돈다
+  private loadingDotFrame = 0
+  private loadingDotsTimer: ReturnType<typeof setInterval> | null = null
+
   // 이동 화면 상태(v0.3.0)
   private sketch: SketchModel | null = null
   private sketchKey = ''
@@ -535,6 +554,7 @@ export class ToiletGlassesPlugin {
     this.createRetryCount = Math.max(1, deps.createRetryCount ?? 3)
     this.createRetryDelayMs = deps.createRetryDelayMs ?? 400
     this.imageMinIntervalMs = Math.max(0, deps.imageMinIntervalMs ?? IMAGE_MIN_INTERVAL_MS)
+    this.loadingDotsIntervalMs = deps.loadingDotsIntervalMs ?? LOADING_DOTS_INTERVAL_MS
     this.flags = { ...DEFAULT_FEATURE_FLAGS, ...(deps.flags ?? {}) }
     this.searchRadiusM = this.radiusM
     this.routingSettings = deps.routingSettings ?? new RoutingSettingsStore(null, { now: () => this.now() })
@@ -580,6 +600,9 @@ export class ToiletGlassesPlugin {
    */
   previewImages(): Array<{ id: number; name: string; w: number; h: number; pixels: Uint8Array }> {
     const out: Array<{ id: number; name: string; w: number; h: number; pixels: Uint8Array }> = []
+    if (this.view === 'loading') {
+      out.push({ id: CID.loadingArt, name: 'loadingArt', w: LOADING_ART_WIDTH, h: LOADING_ART_HEIGHT, pixels: renderLoadingArtGray4(LOADING_ART_WIDTH, LOADING_ART_HEIGHT) })
+    }
     if (this.view === 'move' && this.dialModel) {
       out.push({ id: CID.dial, name: 'dial', w: DIAL_WIDTH, h: DIAL_HEIGHT, pixels: renderDialGray4(this.dialModel) })
     }
@@ -800,6 +823,7 @@ export class ToiletGlassesPlugin {
     this.unlockTimer = null
     if (this.imageTimer) clearTimeout(this.imageTimer)
     this.imageTimer = null
+    this.stopLoadingDots()
     this.exitPending = false
     this.pendingImages.clear()
     this.cancelRoadFetch()
@@ -1653,28 +1677,64 @@ export class ToiletGlassesPlugin {
     }
   }
 
+  /**
+   * v0.5.3 로딩 화면 1안(`위치 핀 + 화장실 픽토그램 + 리플`) — 핀 아트 이미지 1개 + 가운데 정렬 텍스트 5개.
+   *  - 아트: 96×110, x=(576−96)/2=240, y=12 — SDK 이미지 컨테이너 한도(20~288 × 20~144) 안.
+   *  - 텍스트: 앱 이름(tc4) → 로딩 점(tc3, 캡처) → 안내 2줄(tc3) → 하단 B+ 힌트(y=252, tc1).
+   *  - 각 텍스트 컨테이너 x = floor((576 − 실측 글자폭) / 2) — 실측 폭으로 정중앙에 놓는다.
+   */
   private loadingSpec(): PageSpec {
-    const v = buildLoadingView(this.lang)
-    const notice = buildLoadingNotice(this.lang)
+    const v = buildLoadingView(this.lang, this.loadingDotFrame)
+    const line = (id: number, name: string, ln: { x: number; w: number; text: string }, y: number, textColor: number, z: number, capture = false): TextSpec => ({
+      id, name, x: ln.x, y, w: ln.w, h: LOADING_LINE_H, content: ln.text, textColor, ...(capture ? { capture: true } : {}), zOrderIndex: z,
+    })
     return {
       kind: 'loading',
       texts: [
-        // v0.5.2 — 로딩 안내 2줄이 들어가도록 위 묶음을 54px 올렸다(위 54px · 아래 55px 균형)
-        { id: CID.loadingTitle, name: 'loadingTitle', x: 24, y: 54, w: 528, h: 27, content: v.title, textColor: 4 },
-        { id: CID.loadingState, name: 'loadingState', x: 24, y: 81, w: 528, h: 27, content: v.state, textColor: 3 },
-        { id: CID.loadingBar, name: 'loadingBar', x: 24, y: 108, w: 528, h: 27, content: v.bar, textColor: 3, capture: true },
-        // v0.5.2 — 가운데 정렬 2줄 안내(어절 단위 줄바꿈 확정 문구, 실측 폭으로 컨테이너 x 를 잡는다 · tc3)
-        {
-          id: CID.loadingNotice1, name: 'loadingNotice1',
-          x: notice.lines[0].x, y: 143, w: notice.lines[0].w, h: 27, content: notice.lines[0].text, textColor: 3,
-        },
-        {
-          id: CID.loadingNotice2, name: 'loadingNotice2',
-          x: notice.lines[1].x, y: 170, w: notice.lines[1].w, h: 27, content: notice.lines[1].text, textColor: 3,
-        },
-        // v0.5.1 — 최하단 힌트 1줄(y=252, tc1)
-        { id: CID.loadingHint, name: 'loadingHint', x: 0, y: 252, w: 576, h: 27, content: fitLinePx(t(this.langOf(), 'hintLoading'), 572), textColor: 1 },
+        line(CID.loadingTitle, 'loadingTitle', v.title, LOADING_TITLE_Y, 4, 1),
+        // v0.5.3 — 로딩 점 3개(● ○ ○ → ○ ● ○ → ○ ○ ●): 이 컨테이너 하나만 이벤트 캡처(탭 무시 · 더블탭 종료)
+        line(CID.loadingDots, 'loadingDots', v.dots, LOADING_DOTS_Y, 3, 2, true),
+        line(CID.loadingNotice1, 'loadingNotice1', v.notice[0], LOADING_NOTICE1_Y, 3, 3),
+        line(CID.loadingNotice2, 'loadingNotice2', v.notice[1], LOADING_NOTICE2_Y, 3, 4),
+        line(CID.loadingHint, 'loadingHint', v.hint, LOADING_HINT_Y, 1, 5),
       ],
+      images: [
+        { id: CID.loadingArt, name: 'loadingArt', x: (SCREEN_WIDTH - LOADING_ART_WIDTH) / 2, y: LOADING_ART_Y, w: LOADING_ART_WIDTH, h: LOADING_ART_HEIGHT, zOrderIndex: 0 },
+      ],
+    }
+  }
+
+  // ------------------------------------------------------------------------- v0.5.3 로딩 점 순환
+  /** 로딩 화면이 떠 있는 동안 로딩 점 3개를 순환시킨다(간격 기본 600ms · 0 이하면 정지) */
+  private startLoadingDots(): void {
+    if (this.loadingDotsTimer) return
+    if (!(this.loadingDotsIntervalMs > 0)) return
+    this.loadingDotsTimer = setInterval(() => {
+      void this.advanceLoadingDots()
+    }, this.loadingDotsIntervalMs)
+    // Node 테스트 환경에서 타이머가 프로세스를 붙잡지 않게 한다(브라우저에서는 숫자라 무시된다)
+    ;(this.loadingDotsTimer as unknown as { unref?: () => void }).unref?.()
+  }
+
+  private stopLoadingDots(): void {
+    if (this.loadingDotsTimer) clearInterval(this.loadingDotsTimer)
+    this.loadingDotsTimer = null
+  }
+
+  /** 다음 프레임(`● ○ ○` → `○ ● ○` → `○ ○ ●`)을 textContainerUpgrade 로 보낸다 — 종료 대화상자·다른 화면에서는 쉰다 */
+  private async advanceLoadingDots(): Promise<void> {
+    if (this.view !== 'loading' || !this.created || this.exitPending) return
+    if (!this.lastSpec || this.lastSpec.kind !== 'loading') return
+    const next = (this.loadingDotFrame + 1) % LOADING_DOTS_FRAMES.length
+    this.loadingDotFrame = next
+    const content = LOADING_DOTS_FRAMES[next]
+    try {
+      const ok = await this.bridge.textContainerUpgrade(
+        new TextContainerUpgrade({ containerID: CID.loadingDots, containerName: 'loadingDots', content }),
+      )
+      if (ok === false) this.recordError('textContainerUpgrade(loadingDots)', 'false 반환')
+    } catch (e) {
+      this.recordError('textContainerUpgrade(loadingDots)', e)
     }
   }
 
@@ -1924,6 +1984,9 @@ export class ToiletGlassesPlugin {
         }
         this.lastSpec = spec
       }
+      // v0.5.3 — 로딩 화면이면 로딩 점 순환 시작, 다른 화면이면 정지
+      if (spec.kind === 'loading' && this.created) this.startLoadingDots()
+      else this.stopLoadingDots()
       if (spec.images && spec.images.length > 0) this.queuePageImages(spec)
     } catch (e) {
       this.recordError('renderPage', e)
@@ -1949,6 +2012,10 @@ export class ToiletGlassesPlugin {
         const model = this.sketch
         const key = `${this.sketchKey}|${im.x},${im.y},${im.w},${im.h}`
         this.queueImage({ id: im.id, name: im.name, key, raw: () => sketchRawBytes(model, im.w, im.h) })
+      } else if (im.name === 'loadingArt') {
+        // v0.5.3 — 로딩 1안 핀 아트(96×110 4-bit, 5,280B) — 한 번만 보내면 되므로 크기 키로 중복 전송을 건넌다
+        const key = `loadingArt|${im.w}x${im.h}`
+        this.queueImage({ id: im.id, name: im.name, key, raw: () => loadingArtRawBytes(im.w, im.h) })
       }
     }
   }

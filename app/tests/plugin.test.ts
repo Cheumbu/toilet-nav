@@ -214,7 +214,10 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(dial.imageData).toHaveLength((132 * 144) / 2)
     expect(sketch.imageData).toHaveLength(20736)
     expect(sketches).toHaveLength(2)
-    expect(fb.calls.image).toHaveLength(3)
+    // v0.5.3 — 첫 로딩 화면의 핀 아트(loadingArt) 1장이 더해져 총 4장
+    expect(fb.calls.image).toHaveLength(4)
+    expect(fb.calls.image.filter((x) => x.containerID === CID.loadingArt)).toHaveLength(1)
+    expect(fb.calls.image.filter((x) => x.containerID !== CID.loadingArt)).toHaveLength(3)
     const lastPage = fb.calls.rebuild.at(-1) ?? fb.calls.create.at(-1)
     expect(lastPage.imageObject).toHaveLength(2)
     expect(lastPage.imageObject.map((x: any) => x.width)).toEqual([132, 288])
@@ -336,7 +339,7 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(fb.calls.shutdown).toEqual([1])
   })
 
-  it('로딩 화면에서도 더블탭 → 종료 (앱 이름 + 불러오는 중… + 블록 막대)', async () => {
+  it('로딩 화면에서도 더블탭 → 종료 (v0.5.3 1안: 핀 아트 + 앱 이름 + 로딩 점 3개 + 안내 2줄 + 힌트)', async () => {
     const fb = fakeBridge()
     let resolveLoad: (v: { facilities: DisplayFacility[]; region: string | null }) => void = () => {}
     const plugin = new ToiletGlassesPlugin({
@@ -350,15 +353,86 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     await sleep(5)
     expect(plugin.snapshot().view).toBe('loading')
     const spec = plugin.buildSpec()
+    expect(spec.kind).toBe('loading')
     expect(textOf(spec, 'loadingTitle')).toBe('공공 화장실 내비')
-    expect(textOf(spec, 'loadingState')).toBe('불러오는 중…')
-    expect(textOf(spec, 'loadingBar')).toBe('▁▂▃▄▅▆▇█▇▆▅▄▃▂▁')
+    expect(textOf(spec, 'loadingDots')).toBe('● ○ ○')
+    expect(textOf(spec, 'loadingNotice1')).toBe('더 자세한 안내를 위해 휴대폰에서')
+    expect(textOf(spec, 'loadingNotice2')).toBe('지역 팩을 받아 두시는 걸 권장합니다.')
     expect(textOf(spec, 'loadingHint')).toBe('더블탭: 종료')
     expect(spec.texts.find((x) => x.name === 'loadingHint')).toMatchObject({ y: 252, h: 27, textColor: 1 })
+    // v0.5.3 1안 — 텍스트 5개(앱 이름·로딩 점·안내 2줄·힌트) + 핀 아트 이미지 1개(96×110 · 가운데 x=240 · y=12)
+    expect(spec.texts).toHaveLength(5)
+    expect(spec.images).toEqual([
+      expect.objectContaining({ id: CID.loadingArt, name: 'loadingArt', x: 240, y: 12, w: 96, h: 110 }),
+    ])
+    // 시작 화면 생성에 이미지 컨테이너가 들어가고(96×110), 핀 아트 픽셀 5,280B 가 전송된다
+    const created = fb.calls.create[0]
+    expect(created.imageObject).toHaveLength(1)
+    expect(created.imageObject[0]).toMatchObject({ containerID: CID.loadingArt, containerName: 'loadingArt', width: 96, height: 110, xPosition: 240, yPosition: 12 })
+    await sleep(10)
+    const art = fb.calls.image.find((x) => x.containerID === CID.loadingArt)
+    expect(art).toBeTruthy()
+    expect(art.containerName).toBe('loadingArt')
+    expect(art.imageData).toHaveLength(5280) // 96×110 4-bit · 2픽셀/바이트
     expect(await plugin.handleEvent({ sysEvent: { eventType: DOUBLE } })).toBe('exited')
     expect(fb.calls.shutdown).toEqual([1])
     resolveLoad({ facilities: [F1], region: 'kr' })
     await p
+    // 목록으로 넘어가면 로딩 점 순환 정지 — 로딩 점 컨테이너 업그레이드가 더 일어나지 않는다
+    const upgrades = fb.calls.upgrade.filter((x) => x.containerName === 'loadingDots').length
+    await sleep(20)
+    expect(fb.calls.upgrade.filter((x) => x.containerName === 'loadingDots').length).toBe(upgrades)
+  })
+
+  it('v0.5.3 로딩 점 3개 순환 — ● ○ ○ → ○ ● ○ → ○ ○ ● (textContainerUpgrade · 로딩 화면에 떠 있는 동안만)', async () => {
+    const fb = fakeBridge()
+    let resolveLoad: (v: { facilities: DisplayFacility[]; region: string | null }) => void = () => {}
+    const plugin = new ToiletGlassesPlugin({
+      bridge: fb.bridge,
+      loadFacilities: () => new Promise((resolve) => { resolveLoad = resolve }),
+      lang: 'ko', now: () => NOW, unlockDelayMs: 1, imageMinIntervalMs: 0,
+      loadingDotsIntervalMs: 15,
+      initialLocation: { latitude: 35.1152, longitude: 129.0422 },
+    })
+    const dotsCalls = () => fb.calls.upgrade.filter((x) => x.containerName === 'loadingDots')
+    const p = plugin.start()
+    // CPU 부하와 무관하게 3프레임이 다 돌 때까지 기다린다
+    for (let i = 0; i < 400 && dotsCalls().length < 3; i++) await sleep(5)
+    expect(plugin.snapshot().view).toBe('loading')
+    const dots = dotsCalls()
+    expect(dots.length).toBeGreaterThanOrEqual(3)
+    expect(dots[0]).toMatchObject({ containerID: CID.loadingDots, containerName: 'loadingDots', content: '○ ● ○' })
+    expect(dots[1].content).toBe('○ ○ ●')
+    expect(dots[2].content).toBe('● ○ ○') // 3프레임을 돌고 처음으로
+    // 모든 업그레이드는 3프레임 중 하나이고 같은 글자폭 → 가운데 정렬이 흔들리지 않는다
+    for (const d of dots) expect(['● ○ ○', '○ ● ○', '○ ○ ●']).toContain(d.content)
+    resolveLoad({ facilities: [F1], region: 'kr' })
+    await p
+    expect(plugin.snapshot().view).toBe('list')
+    await sleep(20) // 진행 중이던 업그레이드가 끝날 여유
+    const countAfterList = dotsCalls().length
+    await sleep(60)
+    expect(dotsCalls().length).toBe(countAfterList)
+    plugin.stop()
+  })
+
+  it('v0.5.3 로딩 점 순환 끄기(loadingDotsIntervalMs: 0) — 업그레이드 0회 · 첫 프레임 고정', async () => {
+    const fb = fakeBridge()
+    let resolveLoad: (v: { facilities: DisplayFacility[]; region: string | null }) => void = () => {}
+    const plugin = new ToiletGlassesPlugin({
+      bridge: fb.bridge,
+      loadFacilities: () => new Promise((resolve) => { resolveLoad = resolve }),
+      lang: 'ko', now: () => NOW, unlockDelayMs: 1, imageMinIntervalMs: 0,
+      loadingDotsIntervalMs: 0,
+      initialLocation: { latitude: 35.1152, longitude: 129.0422 },
+    })
+    const p = plugin.start()
+    await sleep(30)
+    expect(fb.calls.upgrade.filter((x) => x.containerName === 'loadingDots')).toHaveLength(0)
+    expect(textOf(plugin.buildSpec(), 'loadingDots')).toBe('● ○ ○')
+    resolveLoad({ facilities: [F1], region: 'kr' })
+    await p
+    plugin.stop()
   })
 
   it('위치 없음 → 테두리 카드 "위치를 찾을 수 없음" 안내(부산역 기본값 없음), 단일 탭 재시도', async () => {
@@ -542,7 +616,8 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(plugin.snapshot().view).toBe('move')
     expect(plugin.snapshot().sketchMode).toBe('dots')
     await sleep(10)
-    expect(fb.calls.image).toHaveLength(2) // dial + dots sketch
+    expect(fb.calls.image.filter((x) => x.containerID !== CID.loadingArt)).toHaveLength(2) // dial + dots sketch (+ 로딩 핀 아트 1장)
+    expect(fb.calls.image.filter((x) => x.containerID === CID.loadingArt)).toHaveLength(1)
   })
 
   it('상세 상태 문구는 실측 폭으로 줄바꿈되어 잘리지 않는다 (English)', async () => {
@@ -631,8 +706,9 @@ describe('buildSpec 계약 — G2 한도(★)', () => {
     expect(textOf(spec, 'moveTop').split('\n')[0]).toBe('→ 100m · 진행 방향')
     expect(textOf(spec, 'moveBottom')).toContain('약도 · 안내 아님')
     await sleep(10)
-    // v0.5.2 — 점 약도 먼저 → 도로 약도로 교체(같은 스케치 컨테이너에 2장)
-    expect(fb.calls.image).toHaveLength(2)
+    // v0.5.2 — 점 약도 먼저 → 도로 약도로 교체(같은 스케치 컨테이너에 2장) · v0.5.3 로딩 핀 아트 1장 포함 총 3장
+    expect(fb.calls.image).toHaveLength(3)
+    expect(fb.calls.image.filter((x) => x.containerID !== CID.loadingArt)).toHaveLength(2)
   })
 
   it('롤백 플래그: headingUp=false → heading 이 있어도 항상 north-up·절대 방위', async () => {

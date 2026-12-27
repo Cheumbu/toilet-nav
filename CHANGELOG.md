@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.5.3] — 2026-12-27 (data `2026.12.27.4`, unchanged) — loading screen 1안: location pin + restroom pictogram art, centred typography, 3-dot cycle
+
+Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0 – v0.5.2 stay in the project). The data tag `data-2026.12.27.4`, the
+site data (`odbl/`, `public-seoul/`, `roads/`) and every existing screen and feature — OFM live z13, the 15 offline road packs and
+phone `[오프라인 도로 팩]` screen, `경로 탐색`, gesture contract v1, worldwide 212 regions, BYOK ORS/TMAP, dark phone UI — are unchanged.
+
+### Loading screen 1안 (`app/src/glasses/loading-art.ts`, `view.ts` `buildLoadingView`, `plugin.ts` `loadingSpec`)
+- New pure pixel renderer `loading-art.ts` — **96×110 4-bit grayscale (5,280 B via `updateImageRawData`)**, crisp pixel art (3×3
+  supersampling majority, no anti-aliasing), traced from the confirmed design `01-pin-wc-centered.png`:
+  · map-pin ring (centre (48,48) · outer r 36.5 · inner hole r 28.5) + teardrop tail to y 99.3 — brightness 14
+  · restroom pictogram inside the hole — man (head · rounded torso · two 4 px legs) · woman (head · trapezoid dress · two 3 px legs) — 15
+  · centre divider 2 px (x 48..49, y 34..63) — 8
+  · floor ripples, two concentric ellipse rings at (48,102) — inner 21.0×2.8 — 9 · outer 37.0×5.4 — 5
+- Loading page is now 1 image container + 5 centred text containers (6 total, zOrderIndex 0..5):
+  `loadingArt` 96×110 at x=240, y=12 (inside the SDK 0.0.16 image limit 20–288 × 20–144) · `loadingTitle` (y=122, tc 4) ·
+  `loadingDots` (y=154, tc 3, the single event-capture container) · `loadingNotice1` (y=186) · `loadingNotice2` (y=213, tc 3) ·
+  `loadingHint` (y=252, tc 1, `더블탭: 종료`). The v0.5.2 `loadingState` (`불러오는 중…`) and the block bar were removed.
+- All typography is centred by measured width `x = floor((576 − textW) / 2)` (width = textW + 8): app name (ko 136 / en 204 / ja 140 px),
+  dots (70 px), notice lines (272/300 · 361/399 · 360/420 px) and the bottom hint (99 / 146 / 169 px). The v0.5.2 confirmed two-line
+  notice copy and the hint copy are unchanged.
+- Loading dots cycle `● ○ ○` → `○ ● ○` → `○ ○ ●` every 600 ms (`LOADING_DOTS_INTERVAL_MS`) through `textContainerUpgrade` on
+  `loadingDots`, only while the loading screen is shown — paused while the exit dialog is open (`exitPending`), stopped when the list
+  appears or on `stop()`; `loadingDotsIntervalMs: 0` disables the cycle (first frame stays).
+- New i18n: none (the dots are language-independent symbols; `●` and `○` are supported G2 glyphs).
+- Tests: `loading-notice.test.ts` (v0.5.3 layout · dot frames · art levels, symmetry, raw size, cache), `plugin.test.ts` (loading
+  art image push · dot cycle · cycle disabled), `follow.test.ts` (`loadingArt` in the start-up page body · image queue waits for the
+  start-up image send), `layout.test.ts`, `gesture-contract.test.ts`, `app-config.test.ts`, `diag.test.ts` updated — **vitest 41
+  files / 485 tests**.
+- Version `0.5.3` (`app.json`, `package.json`, `APP_VERSION`), `.ehpk` rebuilt, Even Hub Private v0.5.3 uploaded, GitHub Pages
+  status line updated to v0.5.3.
+- Preview PNGs: `toilet-nav/reports/preview-v053/` — `loading-ko.png`, `loading-en.png`, `loading-ja.png`, `00-v053-loading-sheet.png`.
+- Real-device items not verified: the `loadingArt` image container (96×110 at x=240, y=12 — placement, crispness over BLE, 4-bit
+  nibble order), dot cycle timing and text centring in the G2 font.
+
 ## [0.5.2] — 2026-12-27 (data `2026.12.27.4`) — OpenFreeMap live z13 overseas road sketch, 15 offline travel-city road packs + phone `[오프라인 도로 팩]` screen, centred loading notice, `길 따라` → `경로 탐색`
 
 Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0 – v0.5.1 stay in the project). The Korea path (`roads/kr`, Seoul layer, TMAP),

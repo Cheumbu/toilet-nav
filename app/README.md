@@ -1,5 +1,20 @@
 # toilet-nav app — Even Hub app (G2 glasses UI + source-only web companion)
 
+> **v0.5.3** replaces the loading screen with the confirmed **1안 design** (`위치 핀 + 화장실 픽토그램`):
+> - **Pin art** (`src/glasses/loading-art.ts`, new): pure pixel renderer → **96×110 4-bit grayscale (5,280 B, `updateImageRawData`)**,
+>   crisp pixel art (3×3 supersampling majority, no anti-aliasing) traced from `01-pin-wc-centered.png`: map-pin ring (centre (48,48),
+>   outer r 36.5 · hole r 28.5) + teardrop tail to y 99.3 (brightness 14) · man/woman restroom pictogram (15) · 2 px centre divider (8)
+>   · two floor-ripple ellipses at (48,102) — inner 21.0×2.8 (9) · outer 37.0×5.4 (5).
+> - **Loading page** = 1 image container + 5 centred text containers: `loadingArt` (96×110, x=240, y=12) · `loadingTitle` (y=122, tc 4) ·
+>   `loadingDots` (y=154, tc 3, the single event-capture container) · `loadingNotice1/2` (y=186/213, tc 3) · `loadingHint` (y=252, tc 1).
+>   Every text container is centred by measured width `x = floor((576 − textW) / 2)` (width = textW + 8). The v0.5.2 `loadingState`
+>   (`불러오는 중…`) and block bar are removed; the v0.5.2 notice copy and `더블탭: 종료` are unchanged.
+> - **3 loading dots** cycle `● ○ ○` → `○ ● ○` → `○ ○ ●` every 600 ms (`LOADING_DOTS_INTERVAL_MS`) via `textContainerUpgrade` on
+>   `loadingDots` only while the loading screen is shown (paused during the exit dialog; stops when the list appears / `stop()`;
+>   `loadingDotsIntervalMs: 0` disables). All three frames share one measured width, so the centre does not move.
+> - Everything else — OFM live z13, 15 offline road packs + phone `[오프라인 도로 팩]`, `경로 탐색`, gesture contract v1, BYOK routes,
+>   data tag `data-2026.12.27.4` — is unchanged.
+
 > **v0.5.2** adds the overseas road sketch and the phone offline road packs:
 > - **OpenFreeMap live z13** (`src/data/ofm.ts` + `loader.ts`): overseas, only the 1–4 z13 tiles intersecting the sketch bbox are
 >   fetched (concurrency ≤ 2, no 3×3, no z14), `transportation` arterial classes 1–5 (+ `*_link`) are parsed with the minimal
@@ -97,13 +112,14 @@ app/
 │   │   ├── dial.ts             132×144 move dial — 16-direction pixel arrow mask cache (AA) + pixel distance text (9,504 B)
 │   │   ├── view.ts             list (5 rows) / detail (≤ 8 lines) / move (relative 8-sector words, progress bar) models
 │   │   ├── sketch.ts           288×144 4-bit sketch renderer: heading-up rotation, segment clipping, ◎/◆ 13 px markers, dotted line, north arrow, packer
+│   │   ├── loading-art.ts      v0.5.3 loading 1안 96×110 4-bit renderer: pin ring + teardrop tail, restroom pictogram, divider, floor ripples (5,280 B)
 │   │   └── plugin.ts           Even Hub plugin (v0.3.0 B plan + v0.4.0 BYOK walking route): heading EMA/hysteresis, container split, image queue; double-tap exits (1) on every screen
 │   └── companion/              (build:web only)
 │       ├── location.ts         getAppLocation / startAppLocationUpdates + navigator.geolocation fallback (memory only)
 │       ├── map.ts              MapLibre GL JS + OpenFreeMap → road sketch → point sketch fallback chain
 │       ├── sketch-canvas.ts    draws the sketch model on the phone canvas
 │       └── companion.ts        phone UI (list, detail, map, language, credits, privacy text); no default city; debounced updates (100 m / 15 s); request generation guard
-└── tests/                      vitest — 41 files, 481 tests (incl. ofm, roads-regions, phone-road-packs, loading-notice, road-settings, roads-async)
+└── tests/                      vitest — 41 files, 485 tests (incl. ofm, roads-regions, phone-road-packs, loading-notice, road-settings, roads-async)
 ```
 
 ## Glasses screen flow (src/glasses/plugin.ts) — gesture contract v1 (v0.5.1)
@@ -142,8 +158,11 @@ app/
   both countries). Overseas: ODbL layer only (0 Seoul-layer and 0 `roads/kr` requests); v0.5.2 supplies the road sketch from a saved
   offline road pack or OpenFreeMap live z13, else dot sketch with `No road sketch · straight guide` (`sketchDisclaimerNoRoads`);
   ORS walking routes worldwide, TMAP Korea only (`TMAP Korea only` + `Choose ORS or straight guide`).
-- **Loading (v0.5.2)** — 6 containers: title (y=54) · state (81) · bar (108) · centred notice line 1 (143) / line 2 (170), tc 3 ·
-  hint `더블탭: 종료` (252, tc1).
+- **Loading (v0.5.3, 1안 `위치 핀 + 화장실 픽토그램`)** — 6 containers (zOrderIndex 0..5): `loadingArt` image **96×110** at x=240, y=12
+  (pin + restroom pictogram + floor ripples, 4-bit, 5,280 B) · `loadingTitle` (y=122, tc 4, centred) · `loadingDots` (y=154, tc 3,
+  centred, the single event-capture container — `● ○ ○` → `○ ● ○` → `○ ○ ●` every 600 ms) · `loadingNotice1` (y=186) / `loadingNotice2`
+  (y=213), tc 3, the v0.5.2 two-line notice, centred per line · `loadingHint` `더블탭: 종료` (y=252, tc 1, centred). Every text
+  container uses `x = floor((576 − textW) / 2)`, width = textW + 8. Double-tap on loading still asks for exit confirmation.
 - **No nearby facility within 1.5 km** → `No toilets within 1.5 km` with `Tap: search within 5 km`;
   expansion only happens on that tap.
 - The selected facility is pinned by its **id**, not by list index, so re-sorting while walking never
@@ -179,5 +198,7 @@ app/
 - Actual G2 glyph count per line, line wrapping, and the 999-byte simulator
 - Long-press back from detail and double-tap exit on a real G2 device; `.ehpk` install and the lock-screen test
 - OpenFreeMap tiles/glyphs/sprites CORS and MapLibre WebGL performance on a phone (web companion only)
+- v0.5.3 on device: the loading pin art (`loadingArt` image container 96×110 at x=240, y=12 — placement, crispness over BLE,
+  4-bit nibble order), the 3-dot cycle timing and text centring in the G2 font.
 - v0.5.2 on device: OpenFreeMap z13 GET from the Even Hub WebView (whitelist/CORS/Referer), overseas road sketch legibility,
   IndexedDB `toilet-nav-offline-roads` (50 MiB) persistence/eviction, phone `[오프라인 도로 팩]` rendering, centred loading notice

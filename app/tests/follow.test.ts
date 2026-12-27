@@ -339,6 +339,10 @@ describe('이미지 전송 큐 (v0.3.0) — 동시 1건 직렬화 · 컨테이�
     const fb = fakeBridge({ imageDelayMs: 15 })
     const { plugin } = makePlugin(fb, [F1])
     await plugin.start()
+    // v0.5.3 — 첫 로딩 화면의 핀 아트 이미지(loadingArt) 전송(가짜 브리지 15ms)이 끝난 뒤에 이동 화면으로 — 큐 타이밍 간섭 제거
+    for (let i = 0; i < 40 && !fb.calls.image.some((x) => x.containerID === CID.loadingArt); i++) await sleep(5)
+    expect(fb.calls.image.some((x) => x.containerID === CID.loadingArt)).toBe(true)
+    await sleep(2)
     await openMove(plugin)
     // 연달아 위치를 바꿔 이미지 큐에 여러 갱신이 들어오게 한다
     for (let i = 1; i <= 4; i++) {
@@ -383,11 +387,17 @@ describe('이미지 전송 큐 (v0.3.0) — 동시 1건 직렬화 · 컨테이�
 })
 
 describe('SDK 페이지 본문 — 이미지 컨테이너는 있을 때만', () => {
-  it('텍스트·목록 페이지는 imageObject 키를 보내지 않고, 이동 화면은 다이얼+약도 2개를 보낸다', async () => {
+  it('v0.5.3 로딩 화면은 핀 아트 이미지 1개(loadingArt) · 텍스트·목록 페이지는 imageObject 키를 보내지 않고, 이동 화면은 다이얼+약도 2개를 보낸다', async () => {
     const fb = fakeBridge()
     const { plugin } = makePlugin(fb, [F1])
     await plugin.start()
-    expect('imageObject' in (fb.calls.create[0] as any)).toBe(false)
+    // v0.5.3 — 첫 시작 화면(로딩 1안)은 핀 아트 이미지 컨테이너 1개를 싣는다(96×110 · 가운데 x=240 · y=12)
+    const loadingPage = fb.calls.create[0] as any
+    expect(loadingPage.imageObject).toHaveLength(1)
+    expect(loadingPage.imageObject[0]).toMatchObject({ containerName: 'loadingArt', width: 96, height: 110, xPosition: 240, yPosition: 12 })
+    // 목록 rebuild — 이미지 없음(imageObject 키 생략)
+    const listPage = fb.calls.rebuild.at(-1) as any
+    expect('imageObject' in listPage).toBe(false)
     await openMove(plugin)
     const movePage = fb.calls.rebuild.at(-1) as any
     expect(movePage.imageObject).toHaveLength(2)
@@ -423,7 +433,7 @@ describe('시작 화면 생성 실패 처리 · 진단 (v0.2.1 유지)', () => {
     expect(d.startup).toBe('ok')
     expect(d.startupResultCode).toBe(0)
     expect(d.startupAttempts).toBe(2)
-    expect(d.startupContainerTotalNum).toBe(6) // 로딩 화면 컨테이너 6개(제목·상태·막대·안내 2줄·힌트, v0.5.2)
+    expect(d.startupContainerTotalNum).toBe(6) // 로딩 화면 컨테이너 6개(핀 아트 1 + 텍스트 5 — 앱 이름·로딩 점·안내 2줄·힌트, v0.5.3)
     expect(d.startupError).toBeNull()
   })
 

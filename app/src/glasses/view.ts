@@ -416,36 +416,51 @@ export function buildMessageView(lang: string, main: MessageKey, sub: MessageKey
   }
 }
 
-/** 로딩 화면: 앱 이름 + `불러오는 중…` + 블록 막대 */
-export function buildLoadingView(lang: string): { title: string; state: string; bar: string } {
-  const l = glassesLanguage(lang)
-  return {
-    title: fitLinePx(t(l, 'companionTitle'), 520),
-    state: fitLinePx(t(l, 'loading'), 520),
-    bar: '▁▂▃▄▅▆▇█▇▆▅▄▃▂▁',
-  }
-}
-
-// ------------------------------------------------------------------ v0.5.2 로딩 화면 안내 2줄(가운데 정렬)
+// ------------------------------------------------------------------ v0.5.3 로딩 화면 (1안 — 위치 핀 + 화장실 픽토그램 · 가운데 정렬)
+//
+// v0.5.3 — 로딩 화면을 확정 1안 디자인(`01-pin-wc-centered.png`)으로 교체한다:
+//   [핀 아트 이미지] → 앱 이름 → 로딩 점 3개(● ○ ○ → ○ ● ○ → ○ ○ ●) → 권장 안내 2줄 → 하단 B+ 힌트.
+//   모든 텍스트는 G2 실측 폭으로 x = floor((576 − textW) / 2) 를 잡아 **가운데 정렬**한다.
+//   v0.5.2 확정 문구(안내 2줄 · 힌트)는 한 글자도 바꾸지 않는다.
 
 /** 로딩 안내 한 줄의 글자 폭 예산(px) — 자동 줄바꿈으로 어절이 잘리지 않아야 한다 */
 export const LOADING_NOTICE_MAX_PX = 560
 /** 한 줄 텍스트 컨테이너에 주는 좌우 여유(px) — 실측 폭보다 넉넉하게 주어 자동 줄바꿈을 막는다 */
 export const LOADING_NOTICE_PAD_PX = 8
 
+/** v0.5.3 — 로딩 점 3개 순환 프레임(왼쪽 → 가운데 → 오른쪽). 세 프레임 모두 실측 폭이 같아 가운데 정렬이 흔들리지 않는다 */
+export const LOADING_DOTS_FRAMES = ['● ○ ○', '○ ● ○', '○ ○ ●'] as const
+
+/** v0.5.3 로딩 화면 세로 배치(px · 줄높이 27) — 목업 순서 그대로(핀 아트 → 앱 이름 → 점 → 안내 2줄 → 힌트) */
+export const LOADING_TITLE_Y = 122
+export const LOADING_DOTS_Y = 154
+export const LOADING_NOTICE1_Y = 186
+export const LOADING_NOTICE2_Y = 213
+export const LOADING_HINT_Y = 252
+export const LOADING_LINE_H = LINE_HEIGHT
+
 export interface LoadingNoticeLine {
   /** 한 줄 텍스트(확정 문구, 앞뒤 공백 없음) */
   text: string
   /** 실측 글자 폭(px, G2 폰트 실측표) */
   textW: number
-  /** 가운데 정렬용 컨테이너 x — (576 - textW) / 2 */
+  /** 가운데 정렬용 컨테이너 x — floor((576 - textW) / 2) */
   x: number
   /** 컨테이너 폭(px) — textW + 여유 */
   w: number
 }
 
+/** 한 줄 문구를 실측 폭으로 잰 뒤 가운데 정렬용 컨테이너 x·w 를 잡는다 */
+function loadingLine(raw: string): LoadingNoticeLine {
+  const text = String(raw ?? '').replace(/\s+/g, ' ').trim()
+  const textW = textWidthPx(text)
+  const w = Math.min(SCREEN_WIDTH, textW + LOADING_NOTICE_PAD_PX)
+  const x = Math.max(0, Math.floor((SCREEN_WIDTH - textW) / 2))
+  return { text, textW, x, w }
+}
+
 /**
- * v0.5.2 로딩 화면 안내 — 확정 2줄 문구를 **어절(단어) 단위 줄바꿈**으로 미리 나눈 그대로 쓰고,
+ * v0.5.2 확정 로딩 안내 — 2줄 문구를 **어절(단어) 단위 줄바꿈**으로 미리 나눈 그대로 쓰고,
  * 줄마다 실측 글자 폭으로 컨테이너 x 를 잡아 **가운데 정렬**한다(줄별 텍스트 컨테이너 2개).
  * 반환값의 `fits` 는 두 줄 모두 글자 폭 예산(560px) 안에 들어가고, 한 줄 자동 줄바꿈이 일어나지 않으며,
  * 어절 중간에서 끊기지 않았음을 뜻한다.
@@ -455,17 +470,51 @@ export function buildLoadingNotice(lang: string): { lines: LoadingNoticeLine[]; 
   const raw = [t(l, 'loadingNotice1'), t(l, 'loadingNotice2')]
   let fits = true
   const lines = raw.map((s) => {
-    const text = String(s ?? '').replace(/\s+/g, ' ').trim()
-    const textW = textWidthPx(text)
-    const w = Math.min(SCREEN_WIDTH, textW + LOADING_NOTICE_PAD_PX)
-    const x = Math.max(0, Math.floor((SCREEN_WIDTH - textW) / 2))
-    if (textW > LOADING_NOTICE_MAX_PX || wrapTextPx(text, LOADING_NOTICE_MAX_PX).length !== 1) fits = false
+    const line = loadingLine(String(s))
+    if (line.textW > LOADING_NOTICE_MAX_PX || wrapTextPx(line.text, LOADING_NOTICE_MAX_PX).length !== 1) fits = false
     // 어절 중간에서 끊기지 않았는지 — 줄 끝·줄 시작에 공백이 없고, 공백 언어(en)는 두 줄을 이으면 한 문장이 된다
-    if (text !== String(s ?? '').trim()) fits = false
-    return { text, textW, x, w }
+    if (line.text !== String(s ?? '').trim()) fits = false
+    if (line.w > SCREEN_WIDTH || line.x < 0) fits = false
+    return line
   })
-  if (lines.some((ln) => ln.w > SCREEN_WIDTH || ln.x < 0)) fits = false
   return { lines, fits }
+}
+
+export interface LoadingView {
+  /** 앱 이름(가운데 정렬 · tc4) */
+  title: LoadingNoticeLine
+  /** 로딩 점 3개 — 이번 프레임(가운데 정렬 · tc3) */
+  dots: LoadingNoticeLine
+  /** v0.5.2 확정 2줄 권장 안내(가운데 정렬 · tc3) */
+  notice: LoadingNoticeLine[]
+  /** 하단 B+ 힌트(가운데 정렬 · y=252 · tc1) */
+  hint: LoadingNoticeLine
+  /** 모든 줄이 폭 예산 안에 들어가고 문구가 잘리지 않았는가 */
+  fits: boolean
+}
+
+/**
+ * v0.5.3 로딩 화면 모델(1안) — 앱 이름 · 로딩 점(프레임) · 안내 2줄 · 힌트를 모두 가운데 정렬로 잰다.
+ * `dotFrame` 은 `LOADING_DOTS_FRAMES` 인덱스(범위 밖이면 나머지 연산으로 감싼다).
+ */
+export function buildLoadingView(lang: string, dotFrame = 0): LoadingView {
+  const l = glassesLanguage(lang)
+  const notice = buildLoadingNotice(lang)
+  const titleRaw = t(l, 'companionTitle')
+  const hintRaw = t(l, 'hintLoading')
+  const title = loadingLine(fitLinePx(titleRaw, LOADING_NOTICE_MAX_PX))
+  const hint = loadingLine(fitLinePx(hintRaw, LOADING_NOTICE_MAX_PX))
+  const n = LOADING_DOTS_FRAMES.length
+  const frame = LOADING_DOTS_FRAMES[((Math.trunc(dotFrame) % n) + n) % n]
+  const dots = loadingLine(frame)
+  const fits =
+    notice.fits &&
+    title.text === titleRaw &&
+    hint.text === hintRaw &&
+    title.textW <= LOADING_NOTICE_MAX_PX &&
+    hint.textW <= LOADING_NOTICE_MAX_PX &&
+    dots.textW <= LOADING_NOTICE_MAX_PX
+  return { title, dots, notice: notice.lines, hint, fits }
 }
 
 /** 상세 텍스트 줄 수(테스트·검증용) */

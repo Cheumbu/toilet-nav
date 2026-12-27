@@ -10,6 +10,7 @@ import {
   LIST_MAX_ROWS,
   LIST_ROW_TEXT_PX,
   MOVE_DIR_WIDTH_PX,
+  LOADING_DOTS_FRAMES,
   buildDetailView,
   buildListView,
   buildLoadingView,
@@ -141,9 +142,11 @@ describe('ko/en/ja 3개 언어 글리프·금지 문자 검증', () => {
         buildMoveBody(e, opts).progress ?? '',
         buildMoveBody(e, opts).disclaimer,
         buildMoveBody(e, opts).hint,
-        buildLoadingView(lang).title,
-        buildLoadingView(lang).state,
-        buildLoadingView(lang).bar,
+        // v0.5.3 로딩 화면 1안 — 앱 이름 · 로딩 점(3프레임 모두) · 안내 2줄 · 힌트
+        buildLoadingView(lang).title.text,
+        ...LOADING_DOTS_FRAMES,
+        ...buildLoadingView(lang).notice.map((n) => n.text),
+        buildLoadingView(lang).hint.text,
       ]
       for (const k of Object.keys(en) as MessageKey[]) {
         const m = buildMessageView(lang, k, 'hintMove')
@@ -286,9 +289,11 @@ describe('목록 · 상세 · 이동 레이아웃 — 실측 폭 예산', () => 
   it('메시지·로딩 — 카드·로딩 문구 폭이 컨테이너 안에 들어간다 (3개 언어)', () => {
     for (const lang of LANGS) {
       const l = buildLoadingView(lang)
-      expect(textWidthPx(l.title)).toBeLessThanOrEqual(520)
-      expect(textWidthPx(l.state)).toBeLessThanOrEqual(520)
-      expect(textWidthPx(l.bar)).toBeLessThanOrEqual(528)
+      expect(l.fits).toBe(true)
+      expect(textWidthPx(l.title.text)).toBeLessThanOrEqual(560)
+      expect(textWidthPx(l.dots.text)).toBeLessThanOrEqual(560)
+      expect(textWidthPx(l.hint.text)).toBeLessThanOrEqual(560)
+      for (const n of l.notice) expect(textWidthPx(n.text)).toBeLessThanOrEqual(560)
       for (const k of ['locationUnavailable', 'noNearby', 'noNearbyAll', 'loadError', 'loading'] as MessageKey[]) {
         const m = buildMessageView(lang, k, 'locationUnavailableSub')
         expect(textWidthPx(m.title)).toBeLessThanOrEqual(500)
