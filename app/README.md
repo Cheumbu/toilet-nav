@@ -1,5 +1,9 @@
 # toilet-nav app — Even Hub app (G2 glasses UI + source-only web companion)
 
+> **v0.4.1** fixes dark-mode legibility on the phone WebView: the diagnostic page and the routing settings now use an explicit
+> high-contrast dark palette (`index.html` CSS variables, `color-scheme: dark`; text pairs >= 4.5:1) instead of relying on the
+> WebView's `prefers-color-scheme`.
+>
 > **v0.4.0** adds opt-in BYOK walking directions (`src/core/routing/`, `src/phone-routing-settings.ts`): ORS/HeiGIT + TMAP adapters,
 > route tracker, Routing Manager (cache / cooldown / daily cap / fallback), redacted diagnostics, 3-step phone settings
 > (provider → key + consent → test / save / delete). Default mode with no key is unchanged (0 route API calls).

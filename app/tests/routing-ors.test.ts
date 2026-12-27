@@ -143,6 +143,10 @@ describe('ORS 어댑터 — 엔드포인트·매핑·정규화 (v0.4.0)', () => 
     const headers = seen[0].init.headers as Record<string, string>
     expect(headers.Authorization).toBe('super-secret-key')
     expect(headers.Authorization.toLowerCase()).not.toContain('bearer')
+    // v0.4.1 — 실기기 406(Not Acceptable) 회귀: /geojson 엔드포인트는 application/geo+json 을 요구한다.
+    expect(headers.Accept).toContain('application/geo+json')
+    expect(headers.Accept).toContain('application/json')
+    expect(headers['Content-Type']).toBe('application/json')
     const bodyText = String(seen[0].init.body)
     expect(bodyText).not.toContain('super-secret-key')
     const body = JSON.parse(bodyText)

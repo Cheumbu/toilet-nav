@@ -3,21 +3,49 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#141618" />
     <title>Toilet Nav — web companion (source-only build)</title>
     <style>
-      :root { color-scheme: light dark; }
-      body { margin: 0; font-family: system-ui, -apple-system, 'Noto Sans KR', sans-serif; }
+      /* v0.4.1 — same fixed high-contrast dark palette as index.html (see the note there). */
+      :root {
+        color-scheme: dark;
+        --tn-bg: #141618;
+        --tn-fg: #f2f4f7;
+        --tn-muted: #b8c0cc;
+        --tn-card: #202428;
+        --tn-card-alt: #1a1e22;
+        --tn-border: #343b44;
+        --tn-border-strong: #64707f;
+        --tn-border-input: #697686;
+        --tn-ok: #4ade80;
+        --tn-ok-bg: #16321f;
+        --tn-accent: #60a5fa;
+        --tn-accent-strong: #93c5fd;
+        --tn-focus: #93c5fd;
+        --tn-btn-bg: #2b3138;
+        --tn-btn-fg: #f2f4f7;
+        --tn-input-bg: #1a1e22;
+      }
+      *, *::before, *::after { box-sizing: border-box; }
+      html { background-color: var(--tn-bg); color: var(--tn-fg); -webkit-text-size-adjust: 100%; }
+      body { margin: 0; min-height: 100vh; background-color: var(--tn-bg); color: var(--tn-fg); font-family: system-ui, -apple-system, 'Noto Sans KR', sans-serif; }
+      a { color: var(--tn-accent); }
+      :focus-visible { outline: 2px solid var(--tn-focus); outline-offset: 2px; }
+      input, select, textarea, button { font: inherit; color: var(--tn-fg); }
+      select { background-color: var(--tn-input-bg); color: var(--tn-fg); border: 1px solid var(--tn-border-input); border-radius: 6px; padding: 2px 6px; }
+      select option { background-color: var(--tn-input-bg); color: var(--tn-fg); }
       #app { max-width: 520px; margin: 0 auto; padding: 12px; }
       .tn-header { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
-      .tn-header h1 { font-size: 18px; margin: 0; }
+      .tn-header h1 { font-size: 18px; margin: 0; color: var(--tn-fg); }
       .tn-list { list-style: none; padding: 0; margin: 12px 0; }
-      .tn-row { padding: 10px 12px; border: 1px solid #8884; border-radius: 10px; margin-bottom: 8px; cursor: pointer; }
-      .tn-row .tn-sub { font-size: 12px; opacity: .75; }
-      .tn-badge { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #2a7a3a22; }
-      .tn-map { width: 100%; height: 320px; border-radius: 10px; overflow: hidden; }
-      .tn-hint { font-size: 12px; opacity: .7; }
-      .tn-footer { font-size: 11px; opacity: .65; margin-top: 16px; }
-      button { padding: 6px 10px; border-radius: 8px; }
+      .tn-row { padding: 10px 12px; border: 1px solid var(--tn-border-strong); border-radius: 10px; margin-bottom: 8px; cursor: pointer; background-color: var(--tn-card); color: var(--tn-fg); }
+      .tn-row .tn-sub { font-size: 12px; color: var(--tn-muted); }
+      .tn-badge { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 999px; background-color: var(--tn-ok-bg); color: var(--tn-ok); }
+      .tn-map { width: 100%; height: 320px; border-radius: 10px; overflow: hidden; background-color: var(--tn-card); }
+      .tn-hint { font-size: 12px; color: var(--tn-muted); }
+      .tn-footer { font-size: 11px; color: var(--tn-muted); margin-top: 16px; }
+      button { padding: 6px 10px; border-radius: 8px; border: 1px solid var(--tn-border-strong); background-color: var(--tn-btn-bg); color: var(--tn-btn-fg); }
     </style>
   </head>
   <body>

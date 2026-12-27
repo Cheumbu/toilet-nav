@@ -1,0 +1,258 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+
+/**
+ * v0.4.1 — 다크모드 시인성 회귀 테스트.
+ *
+ * 실기기 스크린샷(2026-12-27): Even App WebView 가 어두운 배경을 깔았는데(앱 상단 바가 다크 그레이)
+ * 페이지가 `prefers-color-scheme: light` 로 판단해 검은 글씨를 그대로 그리면서 글씨가 배경에 묻혔다.
+ * 그래서 index.html 은 UA 색 결정에 기대지 않고 **배경·글자색·테두리·버튼·입력·라디오·배지·오류·링크**
+ * 전부를 CSS 변수로 명시한 고정 고대비 다크 테마여야 한다. 이 파일은 그 규칙을 지킨다.
+ */
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const indexHtml = readFileSync(`${root}/index.html`, 'utf-8')
+const webHtml = readFileSync(`${root}/web.html`, 'utf-8')
+
+function styleOf(html: string): string {
+  const m = html.match(/<style>([\s\S]*?)<\/style>/)
+  if (!m) throw new Error('<style> block not found')
+  return m[1].replace(/\/\*[\s\S]*?\*\//g, '')
+}
+
+function tokensOf(css: string): Record<string, string> {
+  const rootBlock = css.match(/:root\s*\{([\s\S]*?)\}/)
+  if (!rootBlock) throw new Error(':root block not found')
+  const out: Record<string, string> = {}
+  for (const m of rootBlock[1].matchAll(/(--tn-[a-z0-9-]+)\s*:\s*([^;]+);/g)) out[m[1]] = m[2].trim()
+  return out
+}
+
+/** selector { declarations } — 주석을 뺀 CSS 에서 첫 번째로 맞는 규칙 블록 반환 */
+function ruleBody(css: string, selector: string): string {
+  const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const m = css.match(new RegExp(`(?:^|\\})\\s*${esc}\\s*\\{([^}]*)\\}`))
+  if (!m) throw new Error(`rule not found: ${selector}`)
+  return m[1]
+}
+
+/** :root 블록을 뺀 나머지 선언부(색상 사용처 검사용) */
+function cssOutsideRoot(css: string): string {
+  const rootBlock = css.match(/:root\s*\{[\s\S]*?\}/)
+  if (!rootBlock) throw new Error(':root block not found')
+  return css.replace(rootBlock[0], '')
+}
+
+function srgbToLinear(c: number): number {
+  return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+}
+
+function luminance(hex: string): number {
+  const h = hex.replace('#', '')
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
+  return 0.2126 * srgbToLinear(r) + 0.7152 * srgbToLinear(g) + 0.0722 * srgbToLinear(b)
+}
+
+function contrast(a: string, b: string): number {
+  const la = luminance(a)
+  const lb = luminance(b)
+  const hi = Math.max(la, lb)
+  const lo = Math.min(la, lb)
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+const indexCss = styleOf(indexHtml)
+const webCss = styleOf(webHtml)
+const T = tokensOf(indexCss)
+const W = tokensOf(webCss)
+
+describe('v0.4.1 다크 테마 — 색 결정을 UA(prefers-color-scheme)에 맡기지 않는다', () => {
+  it('index.html: color-scheme dark 메타 + :root color-scheme: dark (light dark 혼합 없음)', () => {
+    expect(indexHtml).toMatch(/<meta\s+name="color-scheme"\s+content="dark"\s*\/?>/)
+    expect(ruleBody(indexCss, ':root')).toMatch(/color-scheme\s*:\s*dark\s*;/)
+    expect(indexCss).not.toMatch(/color-scheme\s*:\s*light\s+dark/)
+    expect(indexCss).not.toMatch(/prefers-color-scheme\s*:/) // @media 로 갈아타지 않는다 — 어느 신호에서도 같은 다크 테마
+  })
+
+  it('html · body 에 배경색과 글자색을 명시한다 (WebView 배경이 어두워도 • 밝아도 같은 색)', () => {
+    const htmlBody = ruleBody(indexCss, 'html')
+    expect(htmlBody).toMatch(/background-color\s*:\s*var\(--tn-bg\)/)
+    expect(htmlBody).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-fg\)/)
+    const body = ruleBody(indexCss, 'body')
+    expect(body).toMatch(/background-color\s*:\s*var\(--tn-bg\)/)
+    expect(body).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-fg\)/)
+  })
+
+  it('고대비 다크 팔레트 변수(브리프 지정값)가 그대로 있다', () => {
+    expect(T['--tn-bg']).toBe('#141618')
+    expect(T['--tn-fg']).toBe('#f2f4f7')
+    expect(T['--tn-muted']).toBe('#b8c0cc')
+    expect(T['--tn-card']).toBe('#202428')
+    expect(T['--tn-ok']).toBe('#4ade80')
+    expect(T['--tn-accent']).toBe('#60a5fa')
+    expect(T['--tn-warn']).toBe('#fbbf24')
+    expect(T['--tn-err']).toBe('#f87171')
+    expect(T['--tn-btn-bg']).toBe('#2b3138')
+    expect(T['--tn-btn-fg']).toBe('#f2f4f7')
+    expect(T['--tn-border']).toBe('#343b44')
+  })
+
+  it(':root 밖에서는 색·배경·테두리·accent-color 를 토큰(var())으로만 쓴다 — 반투명(#888…)·하드코딩 색 없음', () => {
+    const rest = cssOutsideRoot(indexCss)
+    expect(rest).not.toMatch(/#888/)
+    expect(rest).not.toMatch(/rgba?\(/)
+    const decls = rest.matchAll(/(?:^|[;{\s])((?:background|background-color|color|accent-color|caret-color|outline|outline-color|border|border-color|border-(?:top|right|bottom|left)(?:-color)?)\s*:\s*[^;{}]+);/g)
+    let checked = 0
+    for (const m of decls) {
+      const decl = m[1].trim()
+      // 활성(눌림) 배경·선택 영역 글자색도 토큰을 쓴다
+      expect(decl, decl).toMatch(/var\(--tn-[a-z0-9-]+\)/)
+      checked++
+    }
+    expect(checked).toBeGreaterThan(60)
+  })
+
+  it('쓰인 var(--tn-*) 는 모두 :root 에 정의되어 있다', () => {
+    for (const css of [indexCss, webCss]) {
+      const T_ = tokensOf(css)
+      for (const m of css.matchAll(/var\((--tn-[a-z0-9-]+)\)/g)) {
+        expect(T_[m[1]], `${m[1]} undefined`).toBeTruthy()
+      }
+    }
+  })
+
+  it('글자 가독성을 opacity 로 낮추지 않는다 (placeholder·disabled 포함 opacity 는 1 뿐)', () => {
+    for (const css of [indexCss, webCss]) {
+      for (const m of css.matchAll(/opacity\s*:\s*([^;]+);/g)) {
+        expect(m[1].trim(), m[0]).toBe('1')
+      }
+    }
+  })
+})
+
+describe('v0.4.1 다크 테마 — WCAG AA 대비(글자 4.5:1+ · 경계 3:1+)', () => {
+  const textPairs: Array<[string, string, string]> = [
+    ['--tn-fg', '--tn-bg', '주 글씨 / 페이지'],
+    ['--tn-fg', '--tn-card', '주 글씨 / 카드'],
+    ['--tn-fg', '--tn-card-alt', '주 글씨 / 입력·오류함'],
+    ['--tn-fg', '--tn-btn-bg', '버튼 글씨 / 버튼'],
+    ['--tn-fg', '--tn-btn-bg-primary', '기본 버튼 글씨 / 기본 버튼'],
+    ['--tn-fg', '--tn-btn-bg-active', '눌린 버튼 글씨 / 버튼'],
+    ['--tn-fg', '--tn-btn-bg-primary-active', '눌린 기본 버튼 글씨 / 버튼'],
+    ['--tn-fg', '--tn-err-bg', '오류 원문 / 오류함'],
+    ['--tn-fg', '--tn-ok-bg', '글씨 / 성공 배지'],
+    ['--tn-muted', '--tn-bg', '보조 글씨 / 페이지'],
+    ['--tn-muted', '--tn-card', '보조 글씨 / 카드'],
+    ['--tn-muted', '--tn-card-alt', '보조·placeholder / 입력'],
+    ['--tn-muted', '--tn-border', '보류·건너뜀 아이콘 / 아이콘 바탕'],
+    ['--tn-ok', '--tn-bg', '성공 글씨 / 페이지'],
+    ['--tn-ok', '--tn-card', '성공 글씨 / 카드'],
+    ['--tn-ok', '--tn-ok-bg', '체크·성공 배지 / 성공 바탕'],
+    ['--tn-warn', '--tn-bg', '주의 글씨 / 페이지'],
+    ['--tn-warn', '--tn-card', '주의 글씨 / 카드'],
+    ['--tn-warn', '--tn-warn-bg', '주의 배지 / 주의 바탕'],
+    ['--tn-err', '--tn-bg', '오류 글씨 / 페이지'],
+    ['--tn-err', '--tn-card', '오류 글씨 / 카드'],
+    ['--tn-err', '--tn-err-bg', '오류 제목 / 오류함'],
+    ['--tn-accent', '--tn-bg', '링크·라디오 / 페이지'],
+    ['--tn-accent', '--tn-card', '링크·라디오 / 카드'],
+    ['--tn-accent-strong', '--tn-bg', '링크 hover·포커스 링 / 페이지'],
+    ['--tn-accent-strong', '--tn-card', '링크 hover·포커스 링 / 카드'],
+    ['--tn-disabled-fg', '--tn-disabled-bg', '비활성 버튼 글씨 / 바탕'],
+  ]
+
+  for (const [fg, bg, label] of textPairs) {
+    it(`${label}: ${fg} on ${bg} >= 4.5:1`, () => {
+      const a = T[fg]
+      const b = T[bg]
+      expect(a, fg).toBeTruthy()
+      expect(b, bg).toBeTruthy()
+      expect(contrast(a, b)).toBeGreaterThanOrEqual(4.5)
+    })
+  }
+
+  const borderPairs: Array<[string, string, string]> = [
+    ['--tn-border-strong', '--tn-bg', '카드·버튼 바깥 경계 / 페이지'],
+    ['--tn-border-strong', '--tn-card', '카드 경계 / 카드'],
+    ['--tn-border-input', '--tn-card-alt', '입력·체크박스 경계 / 입력 바탕'],
+    ['--tn-border-input', '--tn-bg', '입력 경계 / 페이지'],
+    ['--tn-border-primary', '--tn-bg', '기본 버튼 경계 / 페이지'],
+    ['--tn-border-primary', '--tn-btn-bg-primary', '기본 버튼 경계 / 기본 버튼'],
+    ['--tn-ok-border', '--tn-bg', '성공 배지 경계 / 페이지'],
+    ['--tn-warn-border', '--tn-bg', '주의 배지 경계 / 페이지'],
+    ['--tn-err-border', '--tn-bg', '오류함 경계 / 페이지'],
+    ['--tn-err-border', '--tn-err-bg', '오류함 경계 / 오류함'],
+  ]
+
+  for (const [a, b, label] of borderPairs) {
+    it(`${label}: ${a} on ${b} >= 3:1`, () => {
+      expect(contrast(T[a], T[b])).toBeGreaterThanOrEqual(3)
+    })
+  }
+})
+
+describe('v0.4.1 다크 테마 — 진단·설정 화면의 모든 요소가 테마를 쓴다', () => {
+  // phone-diag.ts · phone-routing-settings.ts 가 만드는 클래스 전부
+  const requiredClasses = [
+    'tn-diag', 'tn-diag-head', 'tn-diag-title-row', 'tn-diag-title', 'tn-diag-ver', 'tn-diag-lead', 'tn-diag-overall',
+    'tn-diag-steps', 'tn-diag-step', 'tn-diag-step-icon', 'tn-diag-step-body', 'tn-diag-step-label', 'tn-diag-step-text',
+    'tn-diag-actions', 'tn-diag-btn', 'tn-diag-btn-primary', 'tn-diag-errors', 'tn-diag-errors-title', 'tn-diag-errors-pre', 'tn-diag-foot',
+    'tn-routing', 'tn-routing-title', 'tn-routing-lead', 'tn-routing-step', 'tn-routing-step-title', 'tn-routing-provider-option',
+    'tn-routing-radio', 'tn-routing-link', 'tn-routing-key', 'tn-routing-note', 'tn-routing-consent', 'tn-routing-consent-box',
+    'tn-routing-actions', 'tn-routing-btn', 'tn-routing-status', 'tn-routing-saved', 'tn-routing-usage',
+  ]
+
+  it('진단·설정 클래스가 전부 CSS 에 정의되어 있다', () => {
+    for (const cls of requiredClasses) expect(indexCss, cls).toContain(`.${cls}`)
+  })
+
+  it('진단 상태 5종(ok · warn · fail · pending · skip) 아이콘과 전체 상태 배지 색이 지정되어 있다', () => {
+    for (const s of ['ok', 'warn', 'fail']) {
+      expect(indexCss).toContain(`.tn-diag-step.is-${s} .tn-diag-step-icon`)
+      expect(ruleBody(indexCss, `.tn-diag-overall[data-status="${s}"]`)).toMatch(/color\s*:\s*var\(--tn-(ok|warn|err)\)/)
+    }
+    expect(indexCss).toContain('.tn-diag-step.is-pending .tn-diag-step-icon')
+    expect(indexCss).toContain('.tn-diag-step.is-skip .tn-diag-step-icon')
+    expect(indexCss).toContain('.tn-diag-overall[data-status="pending"]')
+  })
+
+  it('단계 카드·라우팅 카드·버튼·입력·링크가 각각 배경과 글자색을 명시한다', () => {
+    expect(ruleBody(indexCss, '.tn-diag-step')).toMatch(/background-color\s*:\s*var\(--tn-card\)/)
+    expect(ruleBody(indexCss, '.tn-diag-step')).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-fg\)/)
+    expect(ruleBody(indexCss, '.tn-routing')).toMatch(/background-color\s*:\s*var\(--tn-card\)/)
+    expect(ruleBody(indexCss, '.tn-routing-key')).toMatch(/background-color\s*:\s*var\(--tn-input-bg\)/)
+    expect(ruleBody(indexCss, '.tn-routing-key')).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-fg\)/)
+    expect(ruleBody(indexCss, '.tn-routing-key::placeholder')).toMatch(/color\s*:\s*var\(--tn-muted\)/)
+    expect(ruleBody(indexCss, '.tn-routing-link')).toMatch(/color\s*:\s*var\(--tn-accent\)/)
+    expect(ruleBody(indexCss, '.tn-routing-btn')).toMatch(/background-color\s*:\s*var\(--tn-btn-bg\)/)
+    expect(ruleBody(indexCss, '.tn-routing-btn')).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-btn-fg\)/)
+    expect(ruleBody(indexCss, '.tn-diag-btn')).toMatch(/background-color\s*:\s*var\(--tn-btn-bg\)/)
+    expect(ruleBody(indexCss, '.tn-diag-btn')).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-btn-fg\)/)
+    expect(ruleBody(indexCss, '.tn-routing-radio')).toMatch(/accent-color\s*:\s*var\(--tn-accent\)/)
+    expect(ruleBody(indexCss, '.tn-routing-consent-box')).toMatch(/accent-color\s*:\s*var\(--tn-accent\)/)
+    expect(indexCss).toMatch(/input\[type="radio"\],\s*input\[type="checkbox"\]\s*\{\s*accent-color\s*:\s*var\(--tn-accent\)/)
+  })
+
+  it('비활성 버튼도 opacity 대신 명시 색으로 읽을 수 있다', () => {
+    const dis = ruleBody(indexCss, '.tn-routing-btn:disabled')
+    expect(dis).toMatch(/background-color\s*:\s*var\(--tn-disabled-bg\)/)
+    expect(dis).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-disabled-fg\)/)
+  })
+
+  it('상태 문구(data-kind) 색이 지정되어 있다(중립 · ok · error)', () => {
+    expect(ruleBody(indexCss, '.tn-routing-status')).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-fg\)/)
+    expect(ruleBody(indexCss, '.tn-routing-status[data-kind="ok"]')).toMatch(/color\s*:\s*var\(--tn-ok\)/)
+    expect(ruleBody(indexCss, '.tn-routing-status[data-kind="error"]')).toMatch(/color\s*:\s*var\(--tn-err\)/)
+  })
+
+  it('웹 동반 빌드(web.html)도 같은 고정 다크 바탕·글자색을 명시한다', () => {
+    expect(webHtml).toMatch(/<meta\s+name="color-scheme"\s+content="dark"\s*\/?>/)
+    expect(W['--tn-bg']).toBe('#141618')
+    expect(W['--tn-fg']).toBe('#f2f4f7')
+    expect(ruleBody(webCss, 'html')).toMatch(/background-color\s*:\s*var\(--tn-bg\)/)
+    expect(ruleBody(webCss, 'body')).toMatch(/background-color\s*:\s*var\(--tn-bg\)/)
+    expect(ruleBody(webCss, 'body')).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-fg\)/)
+    expect(webCss).not.toMatch(/color-scheme\s*:\s*light\s+dark/)
+  })
+})

@@ -3,70 +3,138 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#141618" />
     <title>Toilet Nav — public toilet finder for Even Realities G2</title>
     <style>
-      :root { color-scheme: light dark; }
-      body { margin: 0; font-family: system-ui, -apple-system, 'Noto Sans KR', sans-serif; }
+      /* v0.4.1 — high-contrast dark theme (fixed palette, no reliance on the UA colour scheme).
+         The Even App WebView sits under a dark app header and can paint a dark backdrop while
+         `prefers-color-scheme` stays light, which used to leave black text on a dark background.
+         So every surface and every text colour is set explicitly here (no `opacity` for text),
+         `color-scheme: dark` is declared so native radio/checkbox/scrollbars render dark too,
+         and every text pair meets WCAG AA (>= 4.5:1; borders >= 3:1). */
+      :root {
+        color-scheme: dark;
+        --tn-bg: #141618;             /* page background */
+        --tn-fg: #f2f4f7;             /* primary text */
+        --tn-muted: #b8c0cc;          /* secondary text: labels, notes, leads */
+        --tn-card: #202428;           /* card / step / panel surface */
+        --tn-card-alt: #1a1e22;       /* inset surface: inputs, error box */
+        --tn-border: #343b44;         /* subtle dividers (decorative) */
+        --tn-border-strong: #64707f;  /* card · step · button outlines (>= 3:1 vs bg) */
+        --tn-border-input: #697686;   /* input · checkbox outlines (>= 3:1 vs input bg) */
+        --tn-border-primary: #8a97a8; /* primary button outline */
+        --tn-ok: #4ade80;             /* success text, checks, ok badge */
+        --tn-ok-bg: #16321f;
+        --tn-ok-border: #2f7a4a;
+        --tn-warn: #fbbf24;           /* warning text, checks */
+        --tn-warn-bg: #3a2d0c;
+        --tn-warn-border: #8a6a1a;
+        --tn-err: #f87171;            /* error text, checks */
+        --tn-err-bg: #361b1b;
+        --tn-err-border: #b45353;
+        --tn-accent: #60a5fa;         /* radio / checkbox accent, links */
+        --tn-accent-strong: #93c5fd;  /* link hover, focus ring */
+        --tn-focus: #93c5fd;
+        --tn-btn-bg: #2b3138;
+        --tn-btn-bg-primary: #37424f;
+        --tn-btn-bg-active: #1f2429;
+        --tn-btn-bg-primary-active: #2b3541;
+        --tn-btn-fg: #f2f4f7;
+        --tn-disabled-bg: #1c2025;
+        --tn-disabled-fg: #98a2b0;
+        --tn-disabled-border: #3a424c;
+        --tn-input-bg: #1a1e22;
+      }
+
+      *, *::before, *::after { box-sizing: border-box; }
+      html { background-color: var(--tn-bg); color: var(--tn-fg); -webkit-text-size-adjust: 100%; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background-color: var(--tn-bg);
+        color: var(--tn-fg);
+        font-family: system-ui, -apple-system, 'Noto Sans KR', sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      ::selection { background-color: var(--tn-accent); color: var(--tn-bg); }
+      a { color: var(--tn-accent); text-underline-offset: 2px; }
+      a:visited { color: var(--tn-accent); }
+      a:hover { color: var(--tn-accent-strong); }
+      :focus-visible { outline: 2px solid var(--tn-focus); outline-offset: 2px; }
+      input, select, textarea, button { font: inherit; color: var(--tn-fg); }
+      input[type="radio"], input[type="checkbox"] { accent-color: var(--tn-accent); }
+      select { background-color: var(--tn-input-bg); color: var(--tn-fg); border: 1px solid var(--tn-border-input); border-radius: 6px; padding: 2px 6px; }
+      select option { background-color: var(--tn-input-bg); color: var(--tn-fg); }
+      h1, h2, h3 { color: var(--tn-fg); }
+
       #app { max-width: 520px; margin: 0 auto; padding: 12px; }
       .tn-header { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
-      .tn-header h1 { font-size: 18px; margin: 0; }
+      .tn-header h1 { font-size: 18px; margin: 0; color: var(--tn-fg); }
       .tn-list { list-style: none; padding: 0; margin: 12px 0; }
-      .tn-row { padding: 10px 12px; border: 1px solid #8884; border-radius: 10px; margin-bottom: 8px; cursor: pointer; }
-      .tn-row .tn-sub { font-size: 12px; opacity: .75; }
-      .tn-badge { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #2a7a3a22; }
-      .tn-map { width: 100%; height: 320px; border-radius: 10px; overflow: hidden; }
-      .tn-hint { font-size: 12px; opacity: .7; }
-      .tn-footer { font-size: 11px; opacity: .65; margin-top: 16px; }
-      button { padding: 6px 10px; border-radius: 8px; }
+      .tn-row { padding: 10px 12px; border: 1px solid var(--tn-border-strong); border-radius: 10px; margin-bottom: 8px; cursor: pointer; background-color: var(--tn-card); color: var(--tn-fg); }
+      .tn-row .tn-sub { font-size: 12px; color: var(--tn-muted); }
+      .tn-badge { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 999px; background-color: var(--tn-ok-bg); color: var(--tn-ok); }
+      .tn-map { width: 100%; height: 320px; border-radius: 10px; overflow: hidden; background-color: var(--tn-card); }
+      .tn-hint { font-size: 12px; color: var(--tn-muted); }
+      .tn-footer { font-size: 11px; color: var(--tn-muted); margin-top: 16px; }
+      button { padding: 6px 10px; border-radius: 8px; border: 1px solid var(--tn-border-strong); background-color: var(--tn-btn-bg); color: var(--tn-btn-fg); }
 
-      /* v0.2.1 폰 진단 화면 */
-      .tn-diag { max-width: 520px; margin: 0 auto; padding: 12px 14px 24px; font-size: 14px; line-height: 1.45; }
+      /* v0.2.1 폰 진단 화면 — v0.4.1 고대비 다크 */
+      .tn-diag { max-width: 520px; margin: 0 auto; padding: 12px 14px 24px; font-size: 14px; line-height: 1.45; color: var(--tn-fg); }
       .tn-diag-head { margin-bottom: 10px; }
       .tn-diag-title-row { display: flex; align-items: baseline; gap: 8px; }
-      .tn-diag-title { font-size: 18px; margin: 0; }
-      .tn-diag-ver { font-size: 12px; opacity: .65; }
-      .tn-diag-lead { font-size: 12.5px; opacity: .72; margin: 6px 0 8px; }
-      .tn-diag-overall { display: inline-block; font-size: 12.5px; font-weight: 600; padding: 3px 10px; border-radius: 999px; border: 1px solid #8886; }
-      .tn-diag-overall[data-status="ok"] { color: #8fd6a3; border-color: #8fd6a366; }
-      .tn-diag-overall[data-status="warn"] { color: #f0c36b; border-color: #f0c36b66; }
-      .tn-diag-overall[data-status="fail"] { color: #f08b7b; border-color: #f08b7b66; }
-      .tn-diag-overall[data-status="pending"] { color: #9a9a9a; }
+      .tn-diag-title { font-size: 18px; margin: 0; color: var(--tn-fg); }
+      .tn-diag-ver { font-size: 12px; color: var(--tn-muted); }
+      .tn-diag-lead { font-size: 12.5px; color: var(--tn-muted); margin: 6px 0 8px; }
+      .tn-diag-overall { display: inline-block; font-size: 12.5px; font-weight: 600; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--tn-border-strong); background-color: var(--tn-card); color: var(--tn-fg); }
+      .tn-diag-overall[data-status="ok"] { color: var(--tn-ok); border-color: var(--tn-ok-border); background-color: var(--tn-ok-bg); }
+      .tn-diag-overall[data-status="warn"] { color: var(--tn-warn); border-color: var(--tn-warn-border); background-color: var(--tn-warn-bg); }
+      .tn-diag-overall[data-status="fail"] { color: var(--tn-err); border-color: var(--tn-err-border); background-color: var(--tn-err-bg); }
+      .tn-diag-overall[data-status="pending"] { color: var(--tn-muted); border-color: var(--tn-border-strong); background-color: var(--tn-card); }
       .tn-diag-steps { list-style: none; padding: 0; margin: 12px 0; display: flex; flex-direction: column; gap: 8px; }
-      .tn-diag-step { display: flex; gap: 10px; align-items: flex-start; padding: 9px 11px; border: 1px solid #8883; border-radius: 10px; }
-      .tn-diag-step-icon { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: #8883; }
-      .tn-diag-step.is-ok .tn-diag-step-icon { background: #2a7a3a55; color: #8fd6a3; }
-      .tn-diag-step.is-warn .tn-diag-step-icon { background: #8a6a1a55; color: #f0c36b; }
-      .tn-diag-step.is-fail .tn-diag-step-icon { background: #8a2a2a55; color: #f08b7b; }
-      .tn-diag-step.is-pending .tn-diag-step-icon { color: #9a9a9a; }
+      .tn-diag-step { display: flex; gap: 10px; align-items: flex-start; padding: 9px 11px; border: 1px solid var(--tn-border-strong); border-radius: 10px; background-color: var(--tn-card); color: var(--tn-fg); }
+      .tn-diag-step-icon { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; background-color: var(--tn-border); color: var(--tn-muted); }
+      .tn-diag-step.is-ok .tn-diag-step-icon { background-color: var(--tn-ok-bg); color: var(--tn-ok); }
+      .tn-diag-step.is-warn .tn-diag-step-icon { background-color: var(--tn-warn-bg); color: var(--tn-warn); }
+      .tn-diag-step.is-fail .tn-diag-step-icon { background-color: var(--tn-err-bg); color: var(--tn-err); }
+      .tn-diag-step.is-skip .tn-diag-step-icon { background-color: var(--tn-border); color: var(--tn-muted); }
+      .tn-diag-step.is-pending .tn-diag-step-icon { background-color: var(--tn-border); color: var(--tn-muted); }
       .tn-diag-step-body { min-width: 0; flex: 1; }
-      .tn-diag-step-label { font-size: 12px; opacity: .7; }
-      .tn-diag-step-text { font-size: 13.5px; word-break: break-word; }
+      .tn-diag-step-label { font-size: 12px; color: var(--tn-muted); }
+      .tn-diag-step-text { font-size: 13.5px; color: var(--tn-fg); word-break: break-word; }
       .tn-diag-actions { display: flex; gap: 8px; margin: 12px 0; }
-      .tn-diag-btn { flex: 1; padding: 11px 12px; border-radius: 10px; border: 1px solid #8886; background: #8882; color: inherit; font-size: 14px; }
-      .tn-diag-btn-primary { font-weight: 700; background: #f4f4f422; border-color: #f4f4f466; }
-      .tn-diag-errors { margin-top: 10px; padding: 10px 11px; border: 1px solid #8a2a2a66; border-radius: 10px; background: #8a2a2a1a; }
-      .tn-diag-errors-title { font-size: 12.5px; margin: 0 0 6px; color: #f08b7b; }
-      .tn-diag-errors-pre { margin: 0; font-size: 11.5px; white-space: pre-wrap; word-break: break-all; }
-      .tn-diag-foot { font-size: 11.5px; opacity: .6; margin-top: 14px; text-align: center; }
+      .tn-diag-btn { flex: 1; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--tn-border-strong); background-color: var(--tn-btn-bg); color: var(--tn-btn-fg); font-size: 14px; }
+      .tn-diag-btn-primary { font-weight: 700; background-color: var(--tn-btn-bg-primary); border-color: var(--tn-border-primary); }
+      .tn-diag-btn:active { background-color: var(--tn-btn-bg-active); }
+      .tn-diag-btn-primary:active { background-color: var(--tn-btn-bg-primary-active); }
+      .tn-diag-errors { margin-top: 10px; padding: 10px 11px; border: 1px solid var(--tn-err-border); border-radius: 10px; background-color: var(--tn-err-bg); color: var(--tn-fg); }
+      .tn-diag-errors-title { font-size: 12.5px; margin: 0 0 6px; color: var(--tn-err); }
+      .tn-diag-errors-pre { margin: 0; font-size: 11.5px; white-space: pre-wrap; word-break: break-all; color: var(--tn-fg); }
+      .tn-diag-foot { font-size: 11.5px; color: var(--tn-muted); margin-top: 14px; text-align: center; }
 
-      /* v0.4.0 폰 도보 경로 설정 (BYOK) */
-      .tn-routing { margin: 18px 0 6px; padding: 12px 12px 4px; border: 1px solid #8884; border-radius: 12px; font-size: 14px; }
-      .tn-routing-title { font-size: 16px; margin: 0 0 6px; }
-      .tn-routing-lead { font-size: 12.5px; opacity: .75; margin: 0 0 10px; }
-      .tn-routing-step { padding: 10px 0; border-top: 1px solid #8883; }
-      .tn-routing-step-title { font-weight: 700; margin-bottom: 6px; }
-      .tn-routing-provider-option { display: flex; gap: 8px; align-items: center; padding: 6px 0; }
-      .tn-routing-link { display: inline-block; margin-top: 6px; font-size: 13px; color: #7fb7ff; }
-      .tn-routing-key { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px; border: 1px solid #8886; background: #8881; color: inherit; font-size: 14px; }
-      .tn-routing-note { font-size: 12px; opacity: .72; margin: 6px 0; }
-      .tn-routing-consent { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; line-height: 1.45; padding: 6px 0; }
+      /* v0.4.0 폰 도보 경로 설정 (BYOK) — v0.4.1 고대비 다크 */
+      .tn-routing { margin: 18px 0 6px; padding: 12px 12px 4px; border: 1px solid var(--tn-border-strong); border-radius: 12px; background-color: var(--tn-card); color: var(--tn-fg); font-size: 14px; }
+      .tn-routing-title { font-size: 16px; margin: 0 0 6px; color: var(--tn-fg); }
+      .tn-routing-lead { font-size: 12.5px; color: var(--tn-muted); margin: 0 0 10px; }
+      .tn-routing-step { padding: 10px 0; border-top: 1px solid var(--tn-border); }
+      .tn-routing-step-title { font-weight: 700; margin-bottom: 6px; color: var(--tn-fg); }
+      .tn-routing-provider-option { display: flex; gap: 8px; align-items: center; padding: 6px 0; color: var(--tn-fg); }
+      .tn-routing-radio { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--tn-accent); }
+      .tn-routing-link { display: inline-block; margin-top: 6px; font-size: 13px; color: var(--tn-accent); text-decoration: underline; }
+      .tn-routing-key { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--tn-border-input); background-color: var(--tn-input-bg); color: var(--tn-fg); font-size: 14px; caret-color: var(--tn-accent); }
+      .tn-routing-key::placeholder { color: var(--tn-muted); opacity: 1; }
+      .tn-routing-note { font-size: 12px; color: var(--tn-muted); margin: 6px 0; }
+      .tn-routing-consent { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; line-height: 1.45; padding: 6px 0; color: var(--tn-fg); }
+      .tn-routing-consent-box { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--tn-accent); }
       .tn-routing-actions { display: flex; gap: 8px; margin: 4px 0 8px; }
-      .tn-routing-btn { flex: 1; padding: 10px 8px; border-radius: 10px; border: 1px solid #8886; background: #8882; color: inherit; font-size: 13.5px; }
-      .tn-routing-btn:disabled { opacity: .5; }
-      .tn-routing-status { font-size: 13px; min-height: 1.3em; margin: 4px 0; }
-      .tn-routing-status[data-kind="ok"] { color: #8fd6a3; }
-      .tn-routing-status[data-kind="error"] { color: #f08b7b; }
-      .tn-routing-saved, .tn-routing-usage { font-size: 12.5px; opacity: .8; margin: 2px 0; }
+      .tn-routing-btn { flex: 1; padding: 10px 8px; border-radius: 10px; border: 1px solid var(--tn-border-strong); background-color: var(--tn-btn-bg); color: var(--tn-btn-fg); font-size: 13.5px; }
+      .tn-routing-btn:active:not(:disabled) { background-color: var(--tn-btn-bg-active); }
+      .tn-routing-btn:disabled { opacity: 1; background-color: var(--tn-disabled-bg); color: var(--tn-disabled-fg); border-color: var(--tn-disabled-border); }
+      .tn-routing-status { font-size: 13px; min-height: 1.3em; margin: 4px 0; color: var(--tn-fg); }
+      .tn-routing-status[data-kind="ok"] { color: var(--tn-ok); }
+      .tn-routing-status[data-kind="error"] { color: var(--tn-err); }
+      .tn-routing-saved, .tn-routing-usage { font-size: 12.5px; color: var(--tn-muted); margin: 2px 0; }
     </style>
   </head>
   <body>

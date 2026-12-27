@@ -1,6 +1,6 @@
 # Even Hub submission checklist — Toilet Nav (공공 화장실 내비)
 
-Status: **v0.4.0 G2 build (Korea-first beta, B UI/UX + opt-in BYOK walking directions) — private Even Hub builds 0.2.0, 0.2.1, 0.3.0 and 0.4.0 uploaded to project
+Status: **v0.4.1 G2 build (Korea-first beta, B UI/UX + opt-in BYOK walking directions + high-contrast dark phone screen + ORS `/geojson` Accept fix) — private Even Hub builds 0.2.0, 0.2.1, 0.3.0, 0.4.0 and 0.4.1 uploaded to project
 `com.cheumbu.toiletnav` (Private only; no Beta promotion, no Public submission).** `[x]` = verified on the local build / config;
 `[ ]` = must be done or verified on a real device or by a person before submitting.
 
@@ -12,7 +12,7 @@ Status: **v0.4.0 G2 build (Korea-first beta, B UI/UX + opt-in BYOK walking direc
 - [x] **Package id format** — `com.cheumbu.toiletnav` (real owner id, configured; matches `^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$`).
 - [x] **`edition` 202601, `entrypoint` index.html, `min_sdk_version` 0.0.16, `min_app_version` 2.2.10** — lowered to the CLI's
       floor for SDK 0.0.16 (was 2.5.0, which blocked app 2.2.10–2.4.x).
-- [x] **Version 0.4.0** (`app.json` · `package.json` · `src/config.ts` `APP_VERSION`).
+- [x] **Version 0.4.1** (`app.json` · `package.json` · `src/config.ts` `APP_VERSION`).
 - [x] **`supported_languages`** lists the three complete languages only: `en, ko, ja` (English, Korean, Japanese).
 - [x] **Every permission is declared with a clear description (1–300 characters)** — network (247) + location (262); wording states
       conditionally that coordinates go to the chosen routing provider only when the user enables BYOK with their own key and starts a route.
@@ -79,13 +79,18 @@ Status: **v0.4.0 G2 build (Korea-first beta, B UI/UX + opt-in BYOK walking direc
 
 ## E. Packaging and Beta slot
 
-- [x] Local package builds: `bash scripts/build_ehpk.sh` → `build/toilet-nav-v0.4.0.ehpk`
+- [x] Local package builds: `bash scripts/build_ehpk.sh` → `build/toilet-nav-v0.4.1.ehpk`
       (`evenhub pack app.json dist --sdk-ver 0.0.16`; no network call, manifest `min_app_version 2.2.10`).
 - [x] **Even Hub project created** — `https://hub.evenrealities.com/hub/com.cheumbu.toiletnav` (2026-12-27). Private builds
       `0.2.0` (glasses verified on device; phone WebView intentionally blank), `0.2.1` (phone diagnostic status page +
       move-screen follow), `0.3.0` (B plan: large arrow dial, heading-up sketch, measured-width layout) and `0.4.0`
-      (BYOK walking directions: ORS/HeiGIT + TMAP adapters, route tracking, phone 3-step settings, redaction).
+      (BYOK walking directions: ORS/HeiGIT + TMAP adapters, route tracking, phone 3-step settings, redaction) and `0.4.1`
+      (fixed high-contrast dark phone WebView for the diagnostic + routing settings screens; ORS `/geojson` request now sends
+      `Accept: application/geo+json, application/json; charset=utf-8` after the real-device 406).
       Nothing promoted to Beta or submitted publicly.
+- [ ] **Real-device check of v0.4.1 (dark mode + ORS 406 fix)** — phone WebView under the dark Even App header reads clearly
+      (diagnostic cards, buttons, routing settings radio/input/link/status); with a real ORS key, long-press → route requested
+      (no more `route: ORS 요청 거부 406`).
 - [ ] **Real-device check of v0.4.0 (BYOK)** — with a real ORS key and a real TMAP key: save key + consent in the phone settings,
       long-press the move screen → `길 따라` screen (next-turn dial, `50m 후 우회전`, route sketch), 1 s location updates make 0 API calls,
       lock the phone during a route request and after 2 min idle, fallback paths (no key, offline, 401, 403, 429, timeout), arrival by

@@ -194,7 +194,9 @@ export async function fetchOrsRoute(req: RouteRequest, key: string, opts: FetchO
       headers: {
         Authorization: key,
         'Content-Type': 'application/json',
-        Accept: 'application/json',
+        // v0.4.1 — /geojson 엔드포인트에 `Accept: application/json` 만 보내면 실기기에서 406 Not Acceptable
+        // 이 떨어졌다(ORS 는 이 경로에서 GeoJSON 미디어 타입을 요구한다). geo+json 을 먼저, json 을 대체 형으로.
+        Accept: 'application/geo+json, application/json; charset=utf-8',
       },
       body: JSON.stringify(body),
       signal: opts.signal,

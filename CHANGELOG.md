@@ -1,5 +1,50 @@
 # Changelog
 
+## [0.4.1] — 2026-12-27 (data `2026.12.27.2`, unchanged) — dark-mode legibility on the phone WebView + ORS `/geojson` 406 fix
+
+Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0 – v0.4.0 stay in the project). No data, routing-policy or glasses-UI changes.
+
+### Phone WebView dark-mode legibility (`app/index.html`, `app/web.html`)
+
+- Problem (device screenshot, 2026-12-27): under the Even App's dark header the WebView painted a dark backdrop while the page's
+  `prefers-color-scheme` stayed light — the diagnostic page and the 3-step routing settings were **black text on dark grey**.
+- Fix: `index.html` now uses a **fixed high-contrast dark theme declared with CSS variables** (`:root` + `color-scheme: dark`
+  + `<meta name="color-scheme" content="dark">`), so the page no longer relies on the UA colour scheme at all. `html, body`
+  get explicit `background-color` (`#141618`) and `color` (`#f2f4f7`); every surface, border, button, input, radio/checkbox,
+  link, badge and error colour is set explicitly — `opacity` is no longer used to dim text.
+- Palette (brief values): bg `#141618` · fg `#f2f4f7` · muted `#b8c0cc` · card `#202428` · subtle border `#343b44` · ok `#4ade80`
+  · accent (radio/link) `#60a5fa` · warn `#fbbf24` · err `#f87171` · button `#2b3138` with `#f2f4f7` text. Borders were raised
+  (`--tn-border-strong #64707f`, `--tn-border-input #697686`) so card/button/input outlines are >= 3:1 against their surfaces.
+- Contrast: all text pairs >= 4.5:1 (measured, e.g. fg/bg 16.5:1, muted/card 8.5:1, ok/ok-bg 8.0:1, err/err-bg 5.7:1,
+  accent/card 6.1:1, disabled text 6.3:1); placeholder `opacity: 1`; `accent-color: var(--tn-accent)` for native radio/checkbox;
+  `:focus-visible` ring; disabled buttons use explicit colours instead of `opacity: .5`.
+- `phone-diag.ts` / `phone-routing-settings.ts`: no markup change was needed — their classes (`tn-diag-*`, `tn-routing-*`
+  incl. `is-ok/warn/fail/pending/skip`, `data-status`, `data-kind`) are all themed in `index.html`.
+- `web.html` (source-only companion build) carries the same fixed dark base.
+
+### Routing — ORS `/geojson` 406 Not Acceptable (`src/core/routing/ors.ts`)
+
+- Device test with a real ORS key failed with `route: ORS 요청 거부 406`: the `POST …/v2/directions/foot-walking/geojson` request
+  sent only `Accept: application/json`. ORS requires the GeoJSON media type on that endpoint.
+- Fix: `Accept: 'application/geo+json, application/json; charset=utf-8'` (`Authorization` / `Content-Type` unchanged; key still
+  only in the header). `tests/routing-ors.test.ts` now asserts `Accept` contains `application/geo+json` (and `application/json`).
+- TMAP (`tmap.ts`) checked: its pedestrian endpoint returns JSON, so `Accept: application/json` stays; `tests/routing-tmap.test.ts`
+  now locks the `Accept` / `Content-Type` headers.
+
+### Version, docs, tests
+
+- `app/app.json` · `app/package.json` · `APP_VERSION` → `0.4.1`; `README.md` / `README.ko.md` / `app/README.md` version notes.
+- New `tests/dark-theme.test.ts` (49 tests): `color-scheme: dark` meta + `:root`, explicit `html/body` colours, exact palette tokens,
+  no hard-coded/rgba colours or `opacity` dimming outside `:root`, undefined-token check, WCAG AA contrast for 27 text pairs and
+  3:1 for 10 border pairs, every `tn-diag-*` / `tn-routing-*` class themed (ok/warn/fail/pending/skip, data-kind), disabled
+  colours, and the same base in `web.html`. **32 files / 361 tests** (was 31 files / 312 tests).
+- Preview PNGs (outside the repository, `reports/preview-v041/`): `phone-dark-preview.png` (390×844 @2x, real `phone-diag.ts` +
+  real `index.html` `<style>`, all-green state like the device screenshot), `phone-dark-preview-full.png`,
+  `phone-dark-preview-forced-light.png` (same pixels under `prefers-color-scheme: light`), `phone-dark-preview-mixed-full.png`,
+  `phone-dark-preview-saved-full.png`, `phone-dark-preview-real-dist-{dark,light}-{top,full}.png` (actual built `dist/index.html`
+  in headless Chromium), `00-v041-before-after.png`.
+
+
 ## [0.4.0] — 2026-12-27 (data `2026.12.27.2`) — BYOK walking directions (ORS/HeiGIT + TMAP), opt-in
 
 Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0, v0.2.1 and v0.3.0 stay in the project). Approved B plan

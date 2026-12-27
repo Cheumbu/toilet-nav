@@ -180,6 +180,9 @@ describe('TMAP 보행자 어댑터 — 엔드포인트·turnType·정규화 (v0.
     expect(seen[0].init.method).toBe('POST')
     const headers = seen[0].init.headers as Record<string, string>
     expect(headers.appKey).toBe('tmap-secret-key')
+    // v0.4.1 — TMAP 보행자 경로는 JSON 응답이라 Accept: application/json 이 맞다(ORS /geojson 406 과 다른 케이스).
+    expect(headers.Accept).toBe('application/json')
+    expect(headers['Content-Type']).toBe('application/json')
     const bodyText = String(seen[0].init.body)
     expect(bodyText).not.toContain('tmap-secret-key')
     const body = JSON.parse(bodyText)

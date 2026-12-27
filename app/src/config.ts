@@ -102,7 +102,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.4.0'
+export const APP_VERSION = '0.4.1'
 
 /**
  * Move-screen follow (v0.2.1): redraw after about this much walking (~8 m), or when the
