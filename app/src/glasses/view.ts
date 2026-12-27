@@ -1,19 +1,37 @@
 /**
- * 안경 화면 문구 포맷(순수 함수) — 목록·상세·이동 화면.
+ * 안경 화면 문구·레이아웃 모델(순수 함수) — 목록·상세·이동·메시지·로딩. v0.3.0 B안.
  *
- * 표기 규칙(공개 전 감사 반영):
+ * 표기 규칙(공개 전 감사 반영 유지):
  *  - 운영 상태는 "운영시간상 열림/닫힘/미확인" — 공개 일정 계산값이며 실시간 개방 확인이 아니다.
  *  - 휠체어 limited 는 yes 와 구분해 "휠체어 제한 이용".
  *  - 요금 null → "요금 미확인", access=customers → "고객 전용", access 미확인 → "이용 조건 미확인".
  *  - 상세 화면에 데이터 출처(© OpenStreetMap contributors (ODbL), 서울이면 KOGL 제1유형)를 표시한다.
- *  - 방위 화살표 기준(진행 방향 vs 북쪽 고정)을 이동 화면에 명시한다.
+ *  - 방향 기준(진행 방향 vs 북쪽 기준)을 이동 화면에 명시한다. 약도 고지(`약도 · 안내 아님`) 유지 — C안(도로선 꺾기 추정) 금지.
+ *
+ * v0.3.0 B안:
+ *  - 실측 폭(한글 18px · 줄높이 27px) 줄바꿈 — 26단위 강제 절단 가드 제거(measured=false 로 롤백 가능).
+ *  - 이동 화면: 1줄 상대 8구간 어휘 / 2줄 상태 / 3줄 기준 라벨 + 거리 숫자 + 진행 막대.
+ *  - 상세: 카드(이름 + 방향/거리/상태) + 본문 ≤3줄 + 구분선 + 출처 ≤2줄 + 힌트 = 텍스트 8줄 이내(스크롤 없음).
+ *  - 목록: 헤더 + 구분선 + 5줄.
  */
 import type { DisplayFacility } from '../core/dedupe.ts'
 import type { NearbyFacility } from '../core/pack.ts'
-import { arrivalState, cardinalKey, directionArrow, formatDistance } from '../core/geo.ts'
+import {
+  arrivalState,
+  arrow16Index,
+  cardinalKey,
+  directionArrow,
+  formatDistance,
+  normalizeDeg,
+  relativeKey,
+  type ArrivalState,
+  type RelativeKey,
+} from '../core/geo.ts'
 import { evaluateOpeningHours, formatClockInZone, type OpeningEvaluation } from '../core/opening-hours.ts'
-import { glassesLanguage, t } from '../i18n/index.ts'
-import { displayWidthUnits, fitText } from './text-guard.ts'
+import { glassesLanguage, t, type MessageKey } from '../i18n/index.ts'
+import { MOVE_START_PROGRESS_MIN_M, PROGRESS_BAR_CELLS } from '../config.ts'
+import { fitLinePx, fitTextPx, LINE_HEIGHT, textWidthPx, wrapTextPx } from './metrics.ts'
+import { displayWidthUnits, fitText, wrapText } from './text-guard.ts'
 
 export type DisplayEntry = NearbyFacility<DisplayFacility>
 
@@ -25,10 +43,41 @@ export interface ViewOpts {
   headingFresh?: boolean
   headingDeg?: number | null
   accuracyM?: number
+  /** 이동 화면 진행 막대 기준 — 이동을 시작한 시점의 남은 거리(m) */
+  startDistanceM?: number | null
+  /** 직전 화살표 16방향 인덱스(히스테리시스 5°) */
+  prevArrowIndex?: number | null
+  /** 실측 폭 레이아웃(기본 true). false → v0.2.1 26단위 가드 롤백 */
+  measured?: boolean
 }
+
+// ------------------------------------------------------------------ 공통 상수 (576×288 · 줄높이 27px)
+
+export const SCREEN_WIDTH = 576
+export const SCREEN_HEIGHT = 288
+/** 목록 5줄 */
+export const LIST_MAX_ROWS = 5
+/** 목록 한 줄 글자 폭 예산(px) — 리스트 컨테이너 padding 4·테두리 안쪽 */
+export const LIST_ROW_TEXT_PX = 560
+/** 상세 카드 안쪽 글자 폭(px) — 카드 테두리·padding 6 */
+export const DETAIL_CARD_TEXT_PX = 552
+/** 상세 본문·출처·힌트 글자 폭(px) */
+export const DETAIL_TEXT_PX = 560
+/** 상세 본문 최대 줄 수 — 카드 2 + 본문 3 + 출처 2 + 힌트 1 = 텍스트 8줄 */
+export const DETAIL_BODY_LINES = 3
+/** 상세 텍스트 줄 예산(구분선 제외) */
+export const DETAIL_TEXT_LINE_BUDGET = 8
+/** 이동 화면 방향 열 폭(px) — x=132..288 */
+export const MOVE_DIR_WIDTH_PX = 156
+/** 이동 화면 하단·상태 글자 폭(px) */
+export const MOVE_TEXT_PX = 572
 
 export function viewLang(opts: ViewOpts) {
   return glassesLanguage(opts.lang)
+}
+
+function isMeasured(opts: ViewOpts): boolean {
+  return opts.measured !== false
 }
 
 export function evaluationOf(f: DisplayFacility, now: Date = new Date()): OpeningEvaluation {
@@ -74,12 +123,11 @@ export function facilityTags(f: DisplayFacility, lang: string): string[] {
   const access = (f.access ?? '').toLowerCase()
   if (!access) out.push(t(l, 'tagAccessUnknown'))
   else if (['yes', 'public', 'permissive', 'destination'].includes(access)) out.push(t(l, 'tagPublicAccess'))
-  else if (access === 'customers') out.push(t(l, 'tagCustomers'))
   else out.push(t(l, 'tagCustomers'))
   return out
 }
 
-/** 목록 행 태그 후보 — 유료/무료 → 휠체어 → 기저귀 순. 미확인 태그는 붙이지 않는다. */
+/** 목록 행 태그 후보 — 무료/유료 → 휠체어 → 기저귀 순. 미확인 태그는 붙이지 않는다. */
 export function listTagCandidates(f: DisplayFacility, lang: string): string[] {
   const l = glassesLanguage(lang)
   const out: string[] = []
@@ -101,29 +149,33 @@ function distanceText(entry: NearbyFacility, opts: ViewOpts): string {
   return formatDistance(entry.distanceM, { imperial: opts.imperial, accuracyM: opts.accuracyM ?? 0 })
 }
 
-/** 목록 한 줄: `120m · 열림 · 무료` — 행 예산(26단위)에 들어가는 첫 태그만 붙이고, 안 들어가면 태그를 생략 */
+/** 목록 한 줄: `25m · 열림 · 휠체어 가능` — 실측 폭 560px 안에 들어가는 첫 태그만 붙이고, 안 들어가면 태그를 생략 */
 export function listRow(entry: DisplayEntry, opts: ViewOpts): string {
   const lang = viewLang(opts)
   const now = opts.now ?? new Date()
   const ev = evaluationOf(entry.facility, now)
   const dist = distanceText(entry, opts)
+  const measured = isMeasured(opts)
+  const fits = (s: string) => (measured ? textWidthPx(s) <= LIST_ROW_TEXT_PX : displayWidthUnits(s) <= 26)
+  const fit = (s: string) => (measured ? fitTextPx(s, LIST_ROW_TEXT_PX) : fitText(s, 26))
   if (ev.status === 'closed' && ev.nextChange?.status === 'open') {
     const time = formatClockInZone(ev.nextChange.at, entry.facility.timezone)
-    return fitText(`${dist} · ${shortStatus(lang, ev)} ${t(lang, 'opensAt', { time })}`, 26)
+    return fit(`${dist} · ${shortStatus(lang, ev)} ${t(lang, 'opensAt', { time })}`)
   }
   const base = `${dist} · ${shortStatus(lang, ev)}`
   for (const tag of listTagCandidates(entry.facility, lang)) {
     const full = `${base} · ${tag}`
-    if (displayWidthUnits(full) <= 26) return full
+    if (fits(full)) return full
   }
-  return displayWidthUnits(base) <= 26 ? base : fitText(base, 26)
+  return fits(base) ? base : fit(base)
 }
 
-export function buildListRows(entries: DisplayEntry[], opts: ViewOpts, maxRows = 6): string[] {
+/** 목록 행(기본 5줄) */
+export function buildListRows(entries: DisplayEntry[], opts: ViewOpts, maxRows = LIST_MAX_ROWS): string[] {
   return entries.slice(0, maxRows).map((e) => listRow(e, opts))
 }
 
-/** 화살표 기준 짧은 라벨 — '진행 방향 기준' / '북쪽 기준' */
+/** 화살표 기준 짧은 라벨 — '진행 방향' / '북쪽 기준' */
 export function basisShort(opts: ViewOpts): string {
   return opts.headingFresh ? t(viewLang(opts), 'basisHeading') : t(viewLang(opts), 'basisNorth')
 }
@@ -133,50 +185,148 @@ export function facilityName(f: DisplayFacility, lang: string): string {
   return f.name?.trim() ? f.name : t(glassesLanguage(lang), 'unnamedFacility')
 }
 
-/** 상세 화면 줄들(가드가 26단위로 줄바꿈 — fitText 로 잘라 내지 않는다; 999B 이내).
- * 순서: 이름 · 방향/거리/상태 · 운영시간상 상태 · 태그 · 운영시간 원문 · 출처(ODbL + 서울 KOGL) · 조작 안내
+// ------------------------------------------------------------------ 목록
+
+export interface ListView {
+  header: string
+  separator: string
+  rows: string[]
+  listHeight: number
+  hint: string
+}
+
+export const LIST_HEADER_H = LINE_HEIGHT // 27
+export const LIST_SEP_Y = LINE_HEIGHT // 27
+export const LIST_Y = 56
+export const LIST_ROW_H = 40
+export const LIST_HINT_Y = 260
+
+/** 목록 화면: 헤더(`가까운 화장실`) · 구분선 `─`×28 · 5줄 · 하단 힌트 */
+export function buildListView(entries: DisplayEntry[], opts: ViewOpts): ListView {
+  const lang = viewLang(opts)
+  const rows = buildListRows(entries, opts, LIST_MAX_ROWS)
+  return {
+    header: fitLinePx(t(lang, 'listTitle'), 560),
+    separator: '─'.repeat(28),
+    rows,
+    listHeight: Math.max(1, rows.length) * LIST_ROW_H,
+    hint: fitLinePx(t(lang, 'hintList'), 560),
+  }
+}
+
+// ------------------------------------------------------------------ 상세
+
+export interface DetailView {
+  cardTitle: string
+  cardDir: string
+  body: string[]
+  credit: string[]
+  hint: string
+  /** 구분선 제외 텍스트 줄 수(≤ 8) */
+  textLines: number
+}
+
+/**
+ * 상세 화면 모델 — 실측 폭(한글 18px·줄높이 27px) 줄바꿈.
+ * 카드 2줄(이름 / 방향·거리·상태) + 본문 ≤3줄(상태·태그·운영시간) + 출처 ≤2줄 + 힌트 1줄 = 텍스트 8줄 이내.
  */
-export function buildDetailLines(entry: DisplayEntry, opts: ViewOpts): string[] {
+export function buildDetailView(entry: DisplayEntry, opts: ViewOpts): DetailView {
   const lang = viewLang(opts)
   const f = entry.facility
   const now = opts.now ?? new Date()
   const ev = evaluationOf(f, now)
-  const arrow = directionArrow(entry.bearingDeg, opts.headingFresh ? opts.headingDeg ?? null : null)
+  const measured = isMeasured(opts)
+  const wrap = (s: string, maxPx: number) => (measured ? wrapTextPx(s, maxPx) : wrapText(s, 26))
+  const fitL = (s: string, maxPx: number) => (measured ? fitLinePx(s, maxPx) : fitText(s, 26))
+
+  const arrow = directionArrow(entry.bearingDeg, null) // 상세는 절대 방위(북쪽 기준) 화살표 + 절대 8방위
   const cardinal = t(lang, `direction${cardinalKey(entry.bearingDeg)}`)
-  const lines: string[] = []
-  lines.push(fitText(facilityName(f, lang), 26))
-  lines.push(fitText(`${arrow} ${distanceText(entry, opts)} · ${cardinal} · ${shortStatus(lang, ev)}`, 26))
-  lines.push(detailStatusText(lang, ev, f.timezone))
-  lines.push(facilityTags(f, lang).join(' · '))
-  lines.push(`${t(lang, 'detailHours')}: ${f.opening_hours ?? t(lang, 'noData')}`)
-  lines.push(t(lang, 'attributionOsm'))
-  if (f.sourceBadge === 'seoul-detail') lines.push(t(lang, 'creditSeoul'))
-  lines.push(t(lang, 'hintDetail'))
-  return lines
+  const cardTitle = fitL(facilityName(f, lang), DETAIL_CARD_TEXT_PX)
+  const cardDir = fitL(`${arrow} ${distanceText(entry, opts)} · ${cardinal} · ${shortStatus(lang, ev)}`, DETAIL_CARD_TEXT_PX)
+
+  const rawBody: string[] = []
+  for (const part of [detailStatusText(lang, ev, f.timezone), facilityTags(f, lang).join(' · '), `${t(lang, 'detailHours')}: ${f.opening_hours ?? t(lang, 'noData')}`]) {
+    for (const line of wrap(part, DETAIL_TEXT_PX)) rawBody.push(line)
+  }
+  let body = rawBody
+  if (body.length > DETAIL_BODY_LINES) {
+    body = body.slice(0, DETAIL_BODY_LINES)
+    const last = body[DETAIL_BODY_LINES - 1] ?? ''
+    body[DETAIL_BODY_LINES - 1] = measured ? fitTextPx(`${last}…`, DETAIL_TEXT_PX) : fitText(`${last}…`, 26)
+  }
+
+  const credit: string[] = [fitL(t(lang, 'attributionOsm'), DETAIL_TEXT_PX)]
+  if (f.sourceBadge === 'seoul-detail') credit.push(fitL(t(lang, 'creditSeoul'), DETAIL_TEXT_PX))
+  const hint = fitL(t(lang, 'hintDetail'), DETAIL_TEXT_PX)
+
+  return {
+    cardTitle,
+    cardDir,
+    body,
+    credit: credit.slice(0, 2),
+    hint,
+    textLines: 2 + body.length + Math.min(2, credit.length) + 1,
+  }
 }
+
+// ------------------------------------------------------------------ 이동
 
 export interface MoveHeader {
-  arrow: string
-  top: string
-  sub: string
-  arrival: ReturnType<typeof arrivalState>
+  /** 1줄: 상대 8구간 어휘(진행 방향 기준) 또는 절대 8방위 / 도착 시 `도착` */
+  word: string
+  /** 2줄: 상태(`이동 중` · `곧 도착 · 주변 확인` · `주변 확인`) */
+  state: string
+  /** 3줄: 기준 라벨(`진행 방향` / `북쪽 기준`) */
+  basis: string
+  basisKind: 'heading' | 'north'
+  /** 화살표 16방향 인덱스(0=위, 22.5° 간격) — 다이얼 이미지 방향 */
+  arrowIndex16: number
+  /** 화살표가 가리키는 상대 방향(도) = arrowIndex16 × 22.5 */
+  arrowDeg: number
+  /** 다이얼 하단 거리 숫자(`25m`, `~45m`, `1.2 km`). 도착이면 빈 문자열 */
+  distanceText: string
+  /** 방향 어휘 키(`relAhead` … 또는 `directionSW`) */
+  wordKey: MessageKey
+  arrival: ArrivalState
   arrived: boolean
-  basis: 'heading' | 'north'
 }
 
-/** 이동 화면 헤더: `↗ 120m · 진행 방향`(또는 `북쪽 기준`) + `동 · 열림`(또는 도착 안내) */
+/** 상대 8구간 키 → 메시지 키 (ahead → relAhead) */
+export function relativeMessageKey(key: RelativeKey): MessageKey {
+  const k = `rel${key.charAt(0).toUpperCase()}${key.slice(1)}`
+  return k as MessageKey
+}
+
+/**
+ * 이동 화면 헤더(방향 열) — 화살표·약도·방향 문구는 **같은 heading 스냅샷**(opts.headingDeg, 신선할 때만)을 쓴다.
+ * heading 이 없거나 만료되면 절대 8방위 + `북쪽 기준`(north-up).
+ */
 export function buildMoveHeader(entry: DisplayEntry, opts: ViewOpts): MoveHeader {
   const lang = viewLang(opts)
-  const now = opts.now ?? new Date()
-  const ev = evaluationOf(entry.facility, now)
-  const basis: 'heading' | 'north' = opts.headingFresh ? 'heading' : 'north'
-  const arrow = directionArrow(entry.bearingDeg, basis === 'heading' ? opts.headingDeg ?? null : null)
+  const basisKind: 'heading' | 'north' = opts.headingFresh && opts.headingDeg != null && Number.isFinite(opts.headingDeg) ? 'heading' : 'north'
+  const heading = basisKind === 'heading' ? (opts.headingDeg as number) : null
+  const rel = heading != null ? normalizeDeg(entry.bearingDeg - heading) : normalizeDeg(entry.bearingDeg)
   const st = arrivalState(entry.distanceM, opts.accuracyM ?? 0)
-  const top = `${arrow} ${distanceText(entry, opts)} · ${basisShort(opts)}`
-  const sub = st === 'approach'
-    ? `${t(lang, `direction${cardinalKey(entry.bearingDeg)}`)} · ${shortStatus(lang, ev)}`
-    : arrivalLabel(st, lang)
-  return { arrow, top, sub, arrival: st, arrived: st !== 'approach', basis }
+  const arrived = st === 'arrived'
+  const idx = arrow16Index(rel, opts.prevArrowIndex ?? null)
+  const wordKey: MessageKey = arrived
+    ? 'arrivedWord'
+    : basisKind === 'heading'
+      ? relativeMessageKey(relativeKey(entry.bearingDeg, heading))
+      : (`direction${cardinalKey(entry.bearingDeg)}` as MessageKey)
+  const state = arrived ? t(lang, 'lookAround') : arrivalLabel(st, lang)
+  return {
+    word: t(lang, wordKey),
+    state,
+    basis: basisKind === 'heading' ? t(lang, 'basisHeading') : t(lang, 'basisNorth'),
+    basisKind,
+    arrowIndex16: idx,
+    arrowDeg: idx * 22.5,
+    distanceText: arrived ? '' : distanceText(entry, opts),
+    wordKey,
+    arrival: st,
+    arrived,
+  }
 }
 
 export function arrivalLabel(state: ReturnType<typeof arrivalState>, lang: string): string {
@@ -186,12 +336,93 @@ export function arrivalLabel(state: ReturnType<typeof arrivalState>, lang: strin
   return t(l, 'approaching')
 }
 
-/** 이동 화면 하단 문구 묶음(안경 약도 아래 텍스트): 이름 · 약도 고지 · 조작 안내 */
+/** 진행 막대 — 이동 시작 거리 대비 남은 비율(█ 채움 / ▁ 빈칸, SDK 미지원 ░▓ 금지). 없으면 null */
+export function progressLine(entry: DisplayEntry, opts: ViewOpts): string | null {
+  const lang = viewLang(opts)
+  const start = opts.startDistanceM
+  if (start == null || !Number.isFinite(start) || start < MOVE_START_PROGRESS_MIN_M) return null
+  if (arrivalState(entry.distanceM, opts.accuracyM ?? 0) === 'arrived') return null
+  if (!Number.isFinite(entry.distanceM)) return null
+  const frac = Math.max(0, Math.min(1, entry.distanceM / start))
+  const cells = PROGRESS_BAR_CELLS
+  const filled = Math.max(1, Math.min(cells, Math.round(frac * cells)))
+  return `${t(lang, 'progressTo')} ${'█'.repeat(filled)}${'▁'.repeat(cells - filled)}`
+}
+
+export interface MoveBody {
+  name: string
+  status: string
+  /** 진행 막대 줄(선택) — 없으면 null */
+  progress: string | null
+  disclaimer: string
+  hint: string
+}
+
+/** 이동 화면 하단: 시설 이름 · 운영시간 상태 · 진행 막대 · 약도 고지 · 조작 힌트 */
+export function buildMoveBody(entry: DisplayEntry, opts: ViewOpts): MoveBody {
+  const lang = viewLang(opts)
+  const now = opts.now ?? new Date()
+  const ev = evaluationOf(entry.facility, now)
+  return {
+    name: fitLinePx(facilityName(entry.facility, lang), MOVE_TEXT_PX),
+    status: fitLinePx(detailStatusText(lang, ev, entry.facility.timezone), MOVE_TEXT_PX),
+    progress: progressLine(entry, opts),
+    disclaimer: fitLinePx(t(lang, 'sketchDisclaimer'), MOVE_TEXT_PX),
+    hint: fitLinePx(t(lang, 'hintMove'), MOVE_TEXT_PX),
+  }
+}
+
+/** v0.2.1 호환(플래그 largeArrow=false) — 이동 화면 하단 문구 묶음: 이름 · 약도 고지 · 조작 안내 */
 export function buildMoveFooter(entry: DisplayEntry, opts: ViewOpts): string[] {
   const lang = viewLang(opts)
   return [
-    fitText(facilityName(entry.facility, lang), 26),
+    fitLinePx(facilityName(entry.facility, lang), MOVE_TEXT_PX),
     t(lang, 'sketchDisclaimer'),
     t(lang, 'hintMove'),
   ]
+}
+
+/** v0.2.1 호환(플래그 largeArrow=false) — 이동 화면 헤더 두 줄 */
+export function buildMoveHeaderLegacy(entry: DisplayEntry, opts: ViewOpts): { arrow: string; top: string; sub: string; arrival: ArrivalState; arrived: boolean } {
+  const lang = viewLang(opts)
+  const now = opts.now ?? new Date()
+  const ev = evaluationOf(entry.facility, now)
+  const arrow = directionArrow(entry.bearingDeg, opts.headingFresh ? opts.headingDeg ?? null : null)
+  const st = arrivalState(entry.distanceM, opts.accuracyM ?? 0)
+  const top = `${arrow} ${distanceText(entry, opts)} · ${basisShort(opts)}`
+  const sub = st === 'approach' ? `${t(lang, `direction${cardinalKey(entry.bearingDeg)}`)} · ${shortStatus(lang, ev)}` : arrivalLabel(st, lang)
+  return { arrow, top, sub, arrival: st, arrived: st !== 'approach' }
+}
+
+// ------------------------------------------------------------------ 메시지 · 로딩
+
+export interface MessageView {
+  title: string
+  sub: string
+}
+
+export const MESSAGE_CARD_TEXT_PX = 500
+
+/** 메시지 카드: 제목(한 줄) + 안내(한 줄) */
+export function buildMessageView(lang: string, main: MessageKey, sub: MessageKey | null): MessageView {
+  const l = glassesLanguage(lang)
+  return {
+    title: fitLinePx(t(l, main), MESSAGE_CARD_TEXT_PX),
+    sub: sub ? fitLinePx(t(l, sub), MESSAGE_CARD_TEXT_PX) : '',
+  }
+}
+
+/** 로딩 화면: 앱 이름 + `불러오는 중…` + 블록 막대 */
+export function buildLoadingView(lang: string): { title: string; state: string; bar: string } {
+  const l = glassesLanguage(lang)
+  return {
+    title: fitLinePx(t(l, 'companionTitle'), 520),
+    state: fitLinePx(t(l, 'loading'), 520),
+    bar: '▁▂▃▄▅▆▇█▇▆▅▄▃▂▁',
+  }
+}
+
+/** 상세 텍스트 줄 수(테스트·검증용) */
+export function detailLineCount(view: DetailView): number {
+  return 2 + view.body.length + view.credit.length + 1
 }

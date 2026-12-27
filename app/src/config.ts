@@ -57,6 +57,42 @@ export const G2_SCREEN_HEIGHT = 288
 export const SKETCH_WIDTH = 288
 export const SKETCH_HEIGHT = 144
 
+/** v0.3.0 B안 — 이동 화면 다이얼 이미지(큰 픽셀 화살표 + 큰 거리 숫자) 크기 (x=0, y=0) */
+export const DIAL_WIDTH = 132
+export const DIAL_HEIGHT = 144
+
+/** v0.3.0 방향 스무딩·지터 방지 기본값 */
+/** 원형 EMA 계수(sin/cos 평활 → atan2) */
+export const HEADING_EMA_ALPHA = 0.3
+/** 화살표 16방향 전환 히스테리시스(도) */
+export const ARROW_HYSTERESIS_DEG = 5
+/** 약도 최소 회전 각(도) — 이보다 작은 heading 변화로는 약도를 다시 그리지 않는다 */
+export const SKETCH_MIN_ROTATE_DEG = 15
+/** 같은 이미지 컨테이너(다이얼·약도) 최소 갱신 간격(ms) */
+export const IMAGE_MIN_INTERVAL_MS = 1000
+/** heading 복구: 끊겼다가 다시 들어올 때 연속 유효 수신 횟수 */
+export const HEADING_RECOVER_FIXES = 2
+
+/** 이동 화면 진행 막대 칸 수 (█ 채움 / ▁ 빈칸) */
+export const PROGRESS_BAR_CELLS = 20
+/** 이동 시작 거리가 이보다 짧으면 진행 막대를 그리지 않는다 (도착 판정 20m 보다 약간 위) */
+export const MOVE_START_PROGRESS_MIN_M = 15
+
+/** 약도 표시 폭 자동 축척 범위(m) — 시설 거리 × 4, 300~1000m */
+export const SKETCH_SPAN_MIN_M = 300
+export const SKETCH_SPAN_MAX_M = 1000
+
+/** 롤백용 기능 플래그(v0.3.0 B안) — 기본 모두 true */
+export interface FeatureFlags {
+  /** 이동 화면 큰 화살표 다이얼 + 분할 텍스트 레이아웃. false → v0.2.1 이동 화면(글리프 화살표 + 약도 중앙) */
+  largeArrow: boolean
+  /** heading-up 약도 회전·상대 방위. false → 항상 north-up + 절대 방위 */
+  headingUp: boolean
+  /** 실측 폭 줄바꿈·위계(textColor) 레이아웃. false → v0.2.1 26단위 가드 */
+  measuredTextLayout: boolean
+}
+export const DEFAULT_FEATURE_FLAGS: FeatureFlags = { largeArrow: true, headingUp: true, measuredTextLayout: true }
+
 /** Arrival thresholds — never claims "at the entrance"; shows "Arrived · look around" */
 export const ARRIVE_CONFIRM_M = 20
 export const ARRIVE_NEAR_M = 30
@@ -66,7 +102,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.2.1'
+export const APP_VERSION = '0.3.0'
 
 /**
  * Move-screen follow (v0.2.1): redraw after about this much walking (~8 m), or when the

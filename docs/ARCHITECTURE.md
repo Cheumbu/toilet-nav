@@ -37,7 +37,10 @@ app/src/
   glasses/
     text-guard.ts       G2 text budget: ~26 latin units / ~13 CJK full-width per line, 999 UTF-8 bytes, no emoji
     view.ts             list / detail / navigate strings (pure functions)
-    sketch.ts           288×144 4-bit grayscale sketch (2 pixels per byte = 20,736 B) and its pixel packing
+    sketch.ts           288×144 4-bit grayscale sketch (2 pixels per byte = 20,736 B), segment clipping, markers, north arrow
+    dial.ts             132×144 4-bit move dial — 16-direction pixel arrow mask cache + pixel distance text (9,504 B)
+    metrics.ts          measured-width text engine (G2 font advance table from @evenrealities/pretext 0.1.4)
+    font-metrics.generated.ts  generated advance-width tables (scripts/gen_font_metrics.py)
     plugin.ts           Even Hub plugin state machine: list → detail → navigate → arrived; root double-tap exits (1)
   companion/
     location.ts         bridge location + navigator.geolocation fallback; memory only
@@ -107,11 +110,17 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
 6. **Display grouping (memory only)** — `dedupe.ts` groups an `odbl` and a `public-seoul` entry when they are within
    30 m with a matching normalised name and no conflicting level/entrance. The Seoul entry is shown with a `서울시 상세`
    badge and marked as also present in the other layer. The grouped view is never saved or redistributed.
-7. **Glasses screens** — list (up to 6 rows) → detail → navigate (distance, bearing arrow, status, road sketch).
-   Arrival within 20–30 m shows `Arrived · look around`.
+7. **Glasses screens (v0.3.0 B plan)** — list (5 rows) → detail (card + ≤ 3 body lines + credit + hint = ≤ 8 text lines)
+   → navigate: 8 containers — `dial` image (16-direction pixel arrow + distance number), direction column (`dirWord` tc 4 ·
+   `dirState` tc 3 · `dirBasis` tc 2), `sketch` image (heading-up when a heading < 30 s exists, else north-up) and bottom
+   text (`bodyName` tc 3 · `bodyInfo` tc 2 with progress bar · `hintMove` tc 1). Arrival within 20–30 m shows
+   `Almost there · look around`, within 20 m `Arrived · look around` (dial shows the ◆ target icon).
 8. **Road sketch** — lazy fetch: position → tile `t{a}_{b}` → bundle `b{a//10}_{b//10}` → download that one bundle from
-   `roads/kr/manifest.json` and decode only the tile(s) needed. If anything fails (no road data, network error), the
-   screen falls back to a point sketch on the same canvas.
+   `roads/kr/manifest.json` and decode only the tile(s) needed. Coordinates are rotated around the centre by the heading
+   (heading-up) and every road segment is clipped to the screen rectangle (Liang–Barsky), so lines whose end points are far
+   off-screen still cross the view. Span auto-scales with distance (× 4, 300–1000 m). Self ◎ and facility ◆ are 13×13 px
+   markers joined by a 2 px dotted line; an off-screen facility is pinned to the screen edge. If anything fails (no road data,
+   network error), the screen falls back to a point sketch on the same canvas.
 9. **Phone map (web companion build only)** — MapLibre GL JS with OpenFreeMap styles. Not part of the G2 package in v0.2.0.
 10. **Exit** — a double-tap on any screen (list, detail, move, loading, message) calls `shutDownPageContainer(1)`.
 11. **Korea-first beta** — search runs only when the location is reliably in Korea; otherwise the app shows that the region
@@ -119,12 +128,21 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
 
 ## 5. Glasses text and sketch budget
 
-- Line width: ~26 latin character units, ~13 CJK full-width characters (a full-width glyph counts as 2 units).
-- 999 UTF-8 bytes cap for detail strings; emoji are stripped by `text-guard.ts`.
-- Sketch: 288×144, 4-bit grayscale, 2 pixels per byte (20,736 bytes), north-up, drawn at 2 px/m scale within a radius
-  of about 70 m. Heading is drawn as an arrow, not by rotating the map.
+- **Measured width (v0.3.0)** — G2 advance widths from the `@evenrealities/pretext` 0.1.4 table: Korean 18/20 px, Latin
+  uppercase 14 px, lowercase/digits 12 px, block/box glyphs 20 px, line height 27 px, with 8–16 px safety margins
+  (`metrics.ts`: `textWidthPx`, `wrapTextPx`, `fitLinePx`, `fitTextPx`). The v0.2.x 26-unit forced wrap (~13 Korean
+  characters ≈ 40 % of the real width) is only the rollback path (`measuredTextLayout: false`).
+- 999 UTF-8 bytes cap for text containers; emoji are stripped by `text-guard.ts`. Unsupported symbols (`⏱ ⌖ ░ ▓ —`) are
+  banned in all three dictionaries (tested).
+- Sketch: 288×144, 4-bit grayscale, 2 pixels per byte (20,736 bytes); dial 132×144 → 9,504 bytes. Image sends are
+  serialised (one in flight), latest 1 pending per container, minimum 1 s between updates of the same container.
+- Heading: circular EMA (α 0.3), 16-direction arrow hysteresis 5°, minimum sketch rotation 15°, recovery after 2 valid
+  fixes; stale (> 30 s) or missing heading → north-up + absolute 8-point bearing (never frozen).
+- Brightness hierarchy: `textColor` 4 / 3 / 2 / 1 on separate text containers (direction word, state, basis, name, info,
+  hint); borders 1 px (colour 8 list · 9 detail card / message card).
 - Labels: list rows like `120m · Open · Free`, `250m · Open · Wheelchair`, `400m · Hours unknown`,
-  `600m · Closed · opens 09:00`.
+  `600m · Closed · opens 09:00`; move words `Ahead` / `Ahead right` / `Right` / `Behind right` / `Behind` / `Behind left` /
+  `Left` / `Ahead left` (ko/en/ja).
 
 ## 6. Localization
 

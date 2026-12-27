@@ -7,7 +7,8 @@
  *  - 좌표: 1e-5° 정수, 타일 원점 기준. 첫 점 절대, 이후 직전 점 기준 델타.
  *  - class: 1 motorway · 2 trunk · 3 primary · 4 secondary · 5 tertiary · 11~15 각 _link
  */
-import { haversineM } from './geo.ts'
+import { haversineM, normalizeDeg } from './geo.ts'
+import { SKETCH_SPAN_MAX_M, SKETCH_SPAN_MIN_M } from '../config.ts'
 
 export const ROAD_TILE_DEG = 0.05
 export const ROAD_BUNDLE_DEG = 0.5
@@ -141,10 +142,14 @@ export interface SketchModel {
   spanM: number
   mPerPx: number
   lines: SketchLine[]
-  /** 시설(목표) 픽셀 좌표 */
+  /** 시설(목표) 픽셀 좌표 — 회전 후. 화면 밖이면 렌더러가 경계에 표식을 붙인다 */
   target: [number, number] | null
   /** 현재 위치(자기) 픽셀 좌표 — 약도 중심 */
   self: [number, number] | null
+  /** heading-up 회전에 쓴 heading(도, 0=북). null 이면 north-up */
+  headingDeg?: number | null
+  /** 북쪽이 화면에서 가리키는 상대 방향(도, 0=위·시계 방향). north-up 이면 0 */
+  northDeg?: number
   reason?: string
 }
 
@@ -158,11 +163,22 @@ export interface SketchOpts {
   width?: number
   height?: number
   spanM?: number
+  /** heading-up 회전(도, 0=북) — null/없으면 north-up(북쪽 고정) */
+  headingDeg?: number | null
+}
+
+/** 시설 거리에 맞춘 약도 표시 폭(m) — 거리 × 4, 300~1000m (50m 단위) */
+export function sketchSpanForDistance(distanceM: number): number {
+  if (!Number.isFinite(distanceM) || distanceM <= 0) return SKETCH_SPAN_MIN_M
+  const span = Math.min(SKETCH_SPAN_MAX_M, Math.max(SKETCH_SPAN_MIN_M, distanceM * 4))
+  return Math.round(span / 50) * 50
 }
 
 /**
- * 약도 모델 생성 — **북쪽 고정**(회전 없음). 도로 데이터가 없으면 즉시 점 약도(A안) fallback.
- * 화면 크기 기본 288×144, 표시 폭 기본 500m.
+ * 약도 모델 생성. headingDeg 가 있으면 **heading-up**(걷는 방향이 위), 없으면 **북쪽 고정**(north-up).
+ * 회전은 중심(현재 위치) 기준이며, 회전 뒤 화면 밖으로 나가는 선분은 렌더러가 화면 경계로 클리핑해 그린다
+ * (회전 대각선 ≈ 559m @ 500m 폭 범위의 도로가 화면에 들어올 수 있다).
+ * 도로 데이터가 없으면 즉시 점 약도(A안) fallback. 화면 크기 기본 288×144, 표시 폭 기본 500m.
  */
 export function buildSketchModel(opts: SketchOpts): SketchModel {
   const width = opts.width ?? 288
@@ -171,11 +187,24 @@ export function buildSketchModel(opts: SketchOpts): SketchModel {
   const mPerPx = spanM / width
   const ky = 110540
   const kx = Math.cos((opts.center.lat * Math.PI) / 180) * 111320
-  const proj = (lat: number, lon: number): [number, number] => [
-    width / 2 + ((lon - opts.center.lon) * kx) / mPerPx,
-    height / 2 - ((lat - opts.center.lat) * ky) / mPerPx,
-  ]
-  const margin = 30
+  const hasHeading = opts.headingDeg != null && Number.isFinite(opts.headingDeg)
+  const theta = hasHeading ? ((opts.headingDeg as number) * Math.PI) / 180 : null
+  const cx = width / 2
+  const cy = height / 2
+  const proj = (lat: number, lon: number): [number, number] => {
+    let x = cx + ((lon - opts.center.lon) * kx) / mPerPx
+    let y = cy - ((lat - opts.center.lat) * ky) / mPerPx
+    if (theta != null) {
+      const dx = x - cx
+      const dy = y - cy
+      const r = Math.hypot(dx, dy)
+      const b = Math.atan2(dx, -dy) - theta
+      x = cx + r * Math.sin(b)
+      y = cy - r * Math.cos(b)
+    }
+    return [x, y]
+  }
+  const margin = 12
   const hasLines = Array.isArray(opts.lines) && opts.lines.length > 0
   const lines: SketchLine[] = []
   if (hasLines) {
@@ -193,6 +222,7 @@ export function buildSketchModel(opts: SketchOpts): SketchModel {
         if (y < minY) minY = y
         if (y > maxY) maxY = y
       }
+      // 회전 후 바운딩 박스가 화면과 겹칠 때만 — 선분 단위 경계 클리핑은 렌더러가 한다
       if (maxX < -margin || minX > width + margin || maxY < -margin || minY > height + margin) continue
       lines.push({ classCode: ln.classCode, px })
     }
@@ -207,6 +237,8 @@ export function buildSketchModel(opts: SketchOpts): SketchModel {
     lines,
     target: opts.target ? proj(opts.target.lat, opts.target.lon) : null,
     self: opts.self ? proj(opts.self.lat, opts.self.lon) : null,
+    headingDeg: hasHeading ? normalizeDeg(opts.headingDeg as number) : null,
+    northDeg: hasHeading ? normalizeDeg(-(opts.headingDeg as number)) : 0,
     reason: mode === 'dots' ? (hasLines ? 'no-lines-in-view' : 'roads-unavailable') : undefined,
   }
 }

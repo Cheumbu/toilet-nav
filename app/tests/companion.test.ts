@@ -211,9 +211,9 @@ describe('CompanionApp (웹 동반 빌드) — 위치 없음/해외/서울 목�
     const { loader } = loaderStub(async () => ({ facilities: [F1], region: 'kr' }))
     const app = new CompanionApp({ root: root as unknown as HTMLElement, loader, location: locProvider({ ...SEOUL, accuracy: 15 }), langTag: 'en-US' })
     await app.start()
-    expect(root.textContent).toContain('Hours-based · nearest')
+    expect(root.textContent).toContain('Nearby toilets')
     app.setLanguage('ja')
-    expect(root.textContent).toContain('営業時間基準 · 近い順')
+    expect(root.textContent).toContain('近くのトイレ')
   })
 
   it('접근 제한(private/no) 시설은 목록에서 빠진다', async () => {

@@ -3,7 +3,7 @@ import type { MessageKey } from './en.ts'
 /** 한국어 — 완성 */
 export const ko: Record<MessageKey, string> = {
   appTitle: '공공 화장실',
-  listTitle: '운영시간 기준 · 가까운 순',
+  listTitle: '가까운 화장실',
   listEmpty: '1.5km 안에 화장실 없음',
   noNearby: '1.5km 안에 화장실이 없습니다',
   noNearbySub: '탭: 5km까지 검색 · 더블탭: 종료',
@@ -65,6 +65,19 @@ export const ko: Record<MessageKey, string> = {
   nearConfirm: '곧 도착 · 주변 확인',
   approaching: '이동 중',
   sketchDisclaimer: '약도 · 안내 아님',
+
+  arrivedWord: '도착',
+  lookAround: '주변 확인',
+  progressTo: '도착까지',
+
+  relAhead: '바로 앞',
+  relAheadRight: '오른쪽 앞',
+  relRight: '오른쪽',
+  relBehindRight: '오른쪽 뒤',
+  relBehind: '뒤쪽',
+  relBehindLeft: '왼쪽 뒤',
+  relLeft: '왼쪽',
+  relAheadLeft: '왼쪽 앞',
 
   directionN: '북',
   directionNE: '북동',

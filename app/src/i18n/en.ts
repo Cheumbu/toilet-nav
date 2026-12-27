@@ -1,7 +1,7 @@
 /** English — base dictionary. Complete: en, ko, ja. No emoji (G2 fonts lack them). */
 export const en = {
   appTitle: 'Public Toilets',
-  listTitle: 'Hours-based · nearest',
+  listTitle: 'Nearby toilets',
   listEmpty: 'No toilets within 1.5 km',
   noNearby: 'No toilets within 1.5 km',
   noNearbySub: 'Tap: search within 5 km · Double-tap: exit',
@@ -24,7 +24,7 @@ export const en = {
   statusUnknown: 'Hours unknown',
   statusOpenDetail: 'Hours-based open',
   statusClosedDetail: 'Hours-based closed',
-  statusUnknownDetail: 'Hours unknown — check on site',
+  statusUnknownDetail: 'Hours unknown · check on site',
   closedUntil: 'Closed until {time}',
   opensAt: 'Opens {time}',
   closesAt: 'Closes {time}',
@@ -55,14 +55,27 @@ export const en = {
   creditSeoul: 'Seoul: KOGL Type 1',
 
   moveAction: 'Move',
-  basisNorth: 'north-up',
-  basisHeading: 'heading',
+  basisNorth: 'North up',
+  basisHeading: 'Heading up',
   moveBasisNorth: 'Arrow: north-up',
   moveBasisHeading: 'Arrow: heading',
   arriveConfirm: 'Arrived · look around',
   nearConfirm: 'Almost there · look around',
   approaching: 'On the way',
-  sketchDisclaimer: 'Sketch · not navigation',
+  sketchDisclaimer: 'Sketch · not directions',
+
+  arrivedWord: 'Arrived',
+  lookAround: 'Look around',
+  progressTo: 'To go',
+
+  relAhead: 'Ahead',
+  relAheadRight: 'Ahead right',
+  relRight: 'Right',
+  relBehindRight: 'Behind right',
+  relBehind: 'Behind',
+  relBehindLeft: 'Behind left',
+  relLeft: 'Left',
+  relAheadLeft: 'Ahead left',
 
   directionN: 'N',
   directionNE: 'NE',

@@ -3,9 +3,12 @@ import type { DisplayFacility } from '../src/core/dedupe.ts'
 import { haversineM } from '../src/core/geo.ts'
 import type { RoadLine } from '../src/core/roads.ts'
 import {
+  CID,
   ToiletGlassesPlugin,
   headingDeltaDeg,
+  headingDisplayChanged,
   type GlassesBridgeLike,
+  type PageSpec,
 } from '../src/glasses/plugin.ts'
 import type { PluginDiag } from '../src/diag.ts'
 
@@ -28,7 +31,14 @@ const LON_PER_M = 0.00001 / 0.91
 const loaded = (list: DisplayFacility[]) => async () => ({ facilities: list, region: 'kr' })
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-function fakeBridge(opts: { initialLocation?: any; createResults?: Array<number | 'throw'>; startUpdates?: 'ok' | 'throw' | 'false' } = {}) {
+interface BridgeOpts {
+  initialLocation?: any
+  createResults?: Array<number | 'throw'>
+  startUpdates?: 'ok' | 'throw' | 'false'
+  imageDelayMs?: number
+}
+
+function fakeBridge(opts: BridgeOpts = {}) {
   const calls = {
     create: [] as any[], rebuild: [] as any[], upgrade: [] as any[], image: [] as any[], shutdown: [] as number[],
     getAppLocation: 0, startUpdates: 0,
@@ -37,6 +47,8 @@ function fakeBridge(opts: { initialLocation?: any; createResults?: Array<number 
   let locCb: ((l: any) => void) | null = null
   let createIdx = 0
   let locResponse: any = opts.initialLocation ?? null
+  let inFlight = 0
+  let maxInFlight = 0
   const bridge: GlassesBridgeLike = {
     async createStartUpPageContainer(c: unknown) {
       calls.create.push(c)
@@ -46,7 +58,14 @@ function fakeBridge(opts: { initialLocation?: any; createResults?: Array<number 
     },
     async rebuildPageContainer(c: unknown) { calls.rebuild.push(c); return true },
     async textContainerUpgrade(c: unknown) { calls.upgrade.push(c); return true },
-    async updateImageRawData(d: unknown) { calls.image.push(d); return 'success' },
+    async updateImageRawData(d: unknown) {
+      inFlight++
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      if (opts.imageDelayMs) await sleep(opts.imageDelayMs)
+      calls.image.push(d)
+      inFlight--
+      return 'success'
+    },
     onEvenHubEvent(cb: (e: any) => void) {
       listeners.push(cb)
       return () => { const i = listeners.indexOf(cb); if (i >= 0) listeners.splice(i, 1) }
@@ -69,6 +88,7 @@ function fakeBridge(opts: { initialLocation?: any; createResults?: Array<number 
     emit: (ev: any) => listeners.forEach((l) => l(ev)),
     loc: (l: any) => locCb?.(l),
     setLocResponse: (l: any) => { locResponse = l },
+    maxInFlight: () => maxInFlight,
   }
 }
 
@@ -83,6 +103,7 @@ function makePlugin(fb: ReturnType<typeof fakeBridge>, list: DisplayFacility[], 
     loadRoadLines: async () => [{ classCode: 3, points: [[35.115, 129.042], [35.116, 129.043]] }] as RoadLine[],
     lang: 'ko', now: () => NOW, unlockDelayMs: 1,
     createRetryDelayMs: 1,
+    imageMinIntervalMs: 0,
     onDiag: (d) => diags.push(d),
     ...opts,
   })
@@ -95,18 +116,24 @@ async function openMove(plugin: ToiletGlassesPlugin) {
   await sleep(5)
   await plugin.handleEvent({ sysEvent: { eventType: 0 } }) // 이동
   expect(plugin.snapshot().view).toBe('move')
+  await sleep(10)
 }
 
-const topLines = (plugin: ToiletGlassesPlugin) => plugin.buildSpec().texts[0].content.split('\n')
+const textOf = (plugin: ToiletGlassesPlugin, name: string) => plugin.buildSpec().texts.find((x) => x.name === name)?.content ?? ''
+const dialTextOf = (plugin: ToiletGlassesPlugin): string => {
+  const spec: PageSpec = plugin.buildSpec()
+  return spec.texts.find((x) => x.name === 'dirWord')?.content ?? ''
+}
 
-describe('이동 화면 따라오기 (v0.2.1)', () => {
-  it('5m 씩 여러 번 오는 GPS 갱신이 누적되어 8m 넘을 때마다 다시 그린다 — 화면은 이동 유지', async () => {
+describe('이동 화면 따라오기 (v0.2.1 → v0.3.0)', () => {
+  it('5m 씩 여러 번 오는 GPS 갱신이 누적되어 8m 넘을 때마다 다시 그린다 — 화면은 이동 유지, 텍스트만/이미지 분리 갱신', async () => {
     const fb = fakeBridge()
     const { plugin } = makePlugin(fb, [F1])
     await plugin.start()
     await openMove(plugin)
     const startUpgrades = fb.calls.upgrade.length
-    const startImages = fb.calls.image.length
+    const startDial = fb.calls.image.filter((x) => x.containerID === CID.dial).length
+    const startSketch = fb.calls.image.filter((x) => x.containerID === CID.sketch).length
     const rebuildsAfterMove = fb.calls.rebuild.length
 
     // 1) +5m — 아직 8m 미만이라 다시 그리지 않는다
@@ -117,25 +144,27 @@ describe('이동 화면 따라오기 (v0.2.1)', () => {
 
     // 2) 누적 +10m — 마지막으로 그린 위치 기준이라 8m 를 넘어 다시 그린다
     fb.loc({ ...B, longitude: B.longitude + 10 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
-    await sleep(10)
+    await sleep(15)
     expect(fb.calls.upgrade.length).toBeGreaterThan(startUpgrades)
-    const lastUpgrade = fb.calls.upgrade.at(-1) as any
-    expect(lastUpgrade.content).toContain('→ 90m · 진행 방향')
-    expect(plugin.snapshot().view).toBe('move')
-    // 약도도 새 위치로 한 번 갱신된다(동시 전송 없음)
-    expect(fb.calls.image.length).toBeGreaterThan(startImages)
+    // 진행 막대(도착까지)는 100m→90m 에서 18/20칸으로 줄어든다
+    expect(textOf(plugin, 'bodyInfo')).toMatch(/도착까지 █{18}▁{2}/)
+    // 도로/거리 갱신: 다이얼(거리 숫자 90m)과 약도(위치 10m 이동) 이미지가 새로 전송됐다
+    expect(fb.calls.image.filter((x) => x.containerID === CID.dial).length).toBeGreaterThan(startDial)
+    expect(fb.calls.image.filter((x) => x.containerID === CID.sketch).length).toBeGreaterThan(startSketch)
+    // 이동 중에는 전체 rebuild 가 일어나지 않는다
+    expect(fb.calls.rebuild.length).toBe(rebuildsAfterMove)
 
     // 3) +15m — 다시 그린 지 5m 뒤라 또 기다린다(누적 기준)
     const afterRedraw = fb.calls.upgrade.length
     fb.loc({ ...B, longitude: B.longitude + 15 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
-    await sleep(10)
+    await sleep(15)
     expect(fb.calls.upgrade.length).toBe(afterRedraw)
 
-    // 4) +20m — 이제 다시 그린다
+    // 4) +20m — 이제 다시 그린다 (남은 80m → 16/20칸)
     fb.loc({ ...B, longitude: B.longitude + 20 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
-    await sleep(10)
+    await sleep(15)
     expect(fb.calls.upgrade.length).toBeGreaterThan(afterRedraw)
-    expect((fb.calls.upgrade.at(-1) as any).content).toContain('→ 80m · 진행 방향')
+    expect(textOf(plugin, 'bodyInfo')).toMatch(/도착까지 █{16}▁{4}/)
 
     // 이동 중 목록 화면(rebuild with listObject)으로 튀지 않았다
     const laterRebuilds = (fb.calls.rebuild.slice(rebuildsAfterMove) as any[]).filter((r) => r.listObject?.length > 0)
@@ -143,35 +172,99 @@ describe('이동 화면 따라오기 (v0.2.1)', () => {
     expect(plugin.snapshot().view).toBe('move')
   })
 
-  it('방위가 15° 이상 바뀌면 거리 변화가 없어도 화살표를 다시 그린다 (15° 미만은 그대로)', async () => {
+  it('heading 평활(EMA α=0.3) 뒤 15° 이상 바뀌면 화살표·약도를 다시 그리고, 15° 미만은 그대로 둔다', async () => {
     const fb = fakeBridge()
     const { plugin } = makePlugin(fb, [F1])
     await plugin.start()
     await openMove(plugin)
-    expect(topLines(plugin)[0]).toBe('→ 100m · 진행 방향')
+    // heading 0(북) 기준 동쪽 목표(90°) → 16방향 인덱스 4 (90°), 어휘 '오른쪽'
+    expect(plugin.snapshot().arrowIndex16).toBe(4)
+    expect(dialTextOf(plugin)).toBe('오른쪽')
+    expect(textOf(plugin, 'dirBasis')).toBe('진행 방향')
 
-    // 35° 회전 (≥15°) → 상대 방위 90-35=55° → ↗
-    fb.loc({ ...B, heading: 35, timestamp: NOW.getTime() })
-    await sleep(10)
-    expect(topLines(plugin)[0]).toBe('↗ 100m · 진행 방향')
+    // 작은 회전(5°)을 반복해도 smoothed 가 15° 를 넘지 않으면 다시 그리지 않는다
+    const upgrades0 = fb.calls.upgrade.length
+    const images0 = fb.calls.image.length
+    for (let i = 0; i < 3; i++) {
+      fb.loc({ ...B, heading: 5, timestamp: NOW.getTime() })
+      await sleep(8)
+    }
+    expect(plugin.snapshot().heading!).toBeLessThan(15)
+    expect(fb.calls.upgrade.length).toBe(upgrades0)
+    expect(fb.calls.image.length).toBe(images0)
+
+    // 큰 회전(35°) — EMA 때문에 smoothed 가 조금씩 움직인다. 15° 를 넘어서는 순간 화살표·약도가 갱신된다
+    let redrew = false
+    for (let i = 0; i < 10 && !redrew; i++) {
+      const before = fb.calls.image.filter((x) => x.containerID === CID.dial).length
+      fb.loc({ ...B, heading: 35, timestamp: NOW.getTime() })
+      await sleep(10)
+      redrew = fb.calls.image.filter((x) => x.containerID === CID.dial).length > before
+    }
+    expect(redrew).toBe(true)
+    expect(plugin.snapshot().heading!).toBeGreaterThanOrEqual(15)
+    expect(plugin.snapshot().heading!).toBeLessThan(35)
+    // 16방향 화살표 인덱스가 4 에서 3(67.5°)으로 바뀌었다 — 다이얼 이미지가 새로 전송됐다
+    expect(plugin.snapshot().arrowIndex16).toBe(3)
+    const dialImages = fb.calls.image.filter((x) => x.containerID === CID.dial)
+    expect(dialImages.length).toBeGreaterThanOrEqual(2)
+    // 약도도 heading-up 으로 15° 이상 돌았다 — sketch 이미지 재전송
+    expect(fb.calls.image.filter((x) => x.containerID === CID.sketch).length).toBeGreaterThanOrEqual(2)
+
+    // 15° 미만의 추가 회전(현재 smoothed +3°)은 다시 그리지 않는다
+    const after = fb.calls.image.length
+    const hNow = plugin.snapshot().heading!
+    for (let i = 0; i < 2; i++) {
+      fb.loc({ ...B, heading: (hNow + 3) % 360, timestamp: NOW.getTime() })
+      await sleep(8)
+    }
+    expect(fb.calls.image.length).toBe(after)
     expect(plugin.snapshot().view).toBe('move')
+  })
 
-    // 5° 회전 (15° 미만) → 다시 그리지 않는다
-    const upgrades = fb.calls.upgrade.length
-    fb.loc({ ...B, heading: 40, timestamp: NOW.getTime() })
-    await sleep(10)
-    expect(fb.calls.upgrade.length).toBe(upgrades)
+  it('heading 이 끊기면 즉시 north-up(절대 방위)으로, 복구는 연속 2회 유효 수신 뒤에만', async () => {
+    const fb = fakeBridge()
+    const { plugin } = makePlugin(fb, [F1])
+    await plugin.start()
+    await openMove(plugin)
+    expect(textOf(plugin, 'dirBasis')).toBe('진행 방향')
+    expect(plugin.snapshot().headingBasis).toBe('heading')
 
-    fb.loc({ ...B, heading: 25, timestamp: NOW.getTime() }) // 기준(35°)에서 10° — 아직 미만
-    await sleep(10)
-    expect(fb.calls.upgrade.length).toBe(upgrades)
+    // 1) heading 없는 위치 갱신 → 얼려 두지 않고 바로 north-up
+    fb.loc({ ...B, timestamp: NOW.getTime() })
+    await sleep(12)
+    expect(plugin.snapshot().headingBasis).toBe('north')
+    expect(textOf(plugin, 'dirBasis')).toBe('북쪽 기준')
+    expect(dialTextOf(plugin)).toBe('동') // 절대 8방위
 
-    // 기준(35°)에서 20° → 다시 그린다: 상대 방위 90-15=75° → →
-    fb.loc({ ...B, heading: 15, timestamp: NOW.getTime() })
-    await sleep(10)
-    expect(fb.calls.upgrade.length).toBeGreaterThan(upgrades)
-    expect(topLines(plugin)[0]).toBe('→ 100m · 진행 방향')
-    expect(plugin.snapshot().view).toBe('move')
+    // 2) 첫 유효 heading 수신 → 아직 복구 전(연속 2회 규칙)
+    fb.loc({ ...B, heading: 90, timestamp: NOW.getTime() })
+    await sleep(12)
+    expect(plugin.snapshot().headingBasis).toBe('north')
+    expect(textOf(plugin, 'dirBasis')).toBe('북쪽 기준')
+
+    // 3) 두 번째 연속 유효 heading → heading 기준 복구: 목표(동쪽 90°)가 바로 앞
+    fb.loc({ ...B, heading: 90, timestamp: NOW.getTime() })
+    await sleep(12)
+    expect(plugin.snapshot().headingBasis).toBe('heading')
+    expect(textOf(plugin, 'dirBasis')).toBe('진행 방향')
+    expect(dialTextOf(plugin)).toBe('바로 앞')
+    expect(plugin.snapshot().arrowIndex16).toBe(0)
+  })
+
+  it('heading 이 30초 넘게 오래되면 신선도 검사로 north-up 으로 떨어진다', async () => {
+    let nowMs = NOW.getTime()
+    const fb = fakeBridge()
+    const { plugin } = makePlugin(fb, [F1], { now: () => new Date(nowMs) })
+    await plugin.start()
+    await openMove(plugin)
+    expect(textOf(plugin, 'dirBasis')).toBe('진행 방향')
+    // 35초 경과 후 위치 갱신(마지막 heading 의 timestamp 는 35초 전)
+    nowMs += 35_000
+    fb.loc({ ...B, longitude: B.longitude + 10 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
+    await sleep(15)
+    expect(plugin.snapshot().headingBasis).toBe('north')
+    expect(textOf(plugin, 'dirBasis')).toBe('북쪽 기준')
   })
 
   it('목록 화면에서는 방위 변화만으로는 다시 그리지 않는다', async () => {
@@ -190,20 +283,25 @@ describe('이동 화면 따라오기 (v0.2.1)', () => {
     const { plugin } = makePlugin(fb, [F1])
     await plugin.start()
     await openMove(plugin)
+    // 걸어가는 동안(도착 전)에도 진행 막대가 줄어든다
+    let sawProgress = false
     let step = 0
     for (; step < 14; step++) {
       const lon = B.longitude + (step + 1) * 6 * LON_PER_M
       fb.loc({ ...B, longitude: lon, heading: 0, timestamp: NOW.getTime() })
-      await sleep(5)
+      await sleep(6)
       expect(plugin.snapshot().view).toBe('move')
+      if (textOf(plugin, 'bodyInfo').includes('도착까지')) sawProgress = true
     }
+    expect(sawProgress).toBe(true)
     // 14걸음 × 6m = 84m → 남은 ~16m
     const remaining = haversineM(B.latitude, B.longitude + 14 * 6 * LON_PER_M, F1.lat, F1.lon)
     expect(remaining).toBeLessThan(20)
-    const lines = topLines(plugin)
-    expect(lines[1]).toBe('도착 · 주변 확인')
-    // 남은 거리는 계속 표시된다
-    expect(lines[0]).toMatch(/^→ \d+m · 진행 방향$/)
+    const spec = plugin.buildSpec()
+    expect(spec.texts.find((x) => x.name === 'dirWord')!.content).toBe('도착')
+    expect(spec.texts.find((x) => x.name === 'dirState')!.content).toBe('주변 확인')
+    expect(plugin.snapshot().dialMode).toBe('target')
+    expect(textOf(plugin, 'bodyInfo')).not.toContain('도착까지') // 도착하면 진행 막대 숨김
     expect(plugin.snapshot().view).toBe('move')
     // 선택 시설은 id 로 고정
     expect(plugin.snapshot().selected).toBe('osm:n1')
@@ -236,19 +334,68 @@ describe('이동 화면 따라오기 (v0.2.1)', () => {
   })
 })
 
+describe('이미지 전송 큐 (v0.3.0) — 동시 1건 직렬화 · 컨테이너별 최신 1개 대기 · 최소 간격 1초', () => {
+  it('이미지 전송은 동시에 1건만 — 겹쳐 들어온 갱신은 최신 1개로 합쳐진다', async () => {
+    const fb = fakeBridge({ imageDelayMs: 15 })
+    const { plugin } = makePlugin(fb, [F1])
+    await plugin.start()
+    await openMove(plugin)
+    // 연달아 위치를 바꿔 이미지 큐에 여러 갱신이 들어오게 한다
+    for (let i = 1; i <= 4; i++) {
+      fb.loc({ ...B, longitude: B.longitude + i * 10 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
+      await sleep(3)
+    }
+    await sleep(160)
+    expect(fb.maxInFlight()).toBe(1)
+    // 대기는 컨테이너(다이얼·약도)별 최신 1개뿐 — 마지막으로 보낸 다이얼·약도는 최종 위치 기준
+    expect(plugin.snapshot().pendingImages).toBe(0)
+    const dials = fb.calls.image.filter((x) => x.containerID === CID.dial)
+    const sketches = fb.calls.image.filter((x) => x.containerID === CID.sketch)
+    expect(dials.length).toBeGreaterThanOrEqual(2)
+    expect(sketches.length).toBeGreaterThanOrEqual(2)
+    // 최종 남은 거리 ~60m → 마지막 다이얼 키가 현재 dialModel 과 맞는다
+    const lastDial = dials.at(-1) as any
+    expect(lastDial.imageData).toHaveLength((132 * 144) / 2)
+  })
+
+  it('최소 갱신 간격(기본 1초) — 간격 안의 이미지 갱신은 대기했다가 간격이 지나면 최신 것만 보낸다', async () => {
+    let clock = NOW.getTime()
+    const fb = fakeBridge()
+    const { plugin } = makePlugin(fb, [F1], { imageMinIntervalMs: 40, now: () => new Date(clock) })
+    await plugin.start()
+    await openMove(plugin)
+    const before = fb.calls.image.length
+    // 간격 안에 두 번 이동 → 텍스트는 바로 갱신되지만 이미지는 아직 대기
+    clock += 10
+    fb.loc({ ...B, longitude: B.longitude + 10 * LON_PER_M, heading: 0, timestamp: clock })
+    await sleep(5)
+    clock += 10
+    fb.loc({ ...B, longitude: B.longitude + 20 * LON_PER_M, heading: 0, timestamp: clock })
+    await sleep(8)
+    expect(fb.calls.image.length).toBe(before)
+    expect(plugin.snapshot().pendingImages).toBeGreaterThan(0)
+    // 간격이 지나면(타이머) 대기하던 최신 이미지가 전송된다
+    clock += 60
+    await sleep(80)
+    expect(fb.calls.image.length).toBeGreaterThan(before)
+    expect(plugin.snapshot().pendingImages).toBe(0)
+  })
+})
+
 describe('SDK 페이지 본문 — 이미지 컨테이너는 있을 때만', () => {
-  it('텍스트·목록 페이지는 imageObject 키를 보내지 않고, 이동 화면은 보낸다', async () => {
+  it('텍스트·목록 페이지는 imageObject 키를 보내지 않고, 이동 화면은 다이얼+약도 2개를 보낸다', async () => {
     const fb = fakeBridge()
     const { plugin } = makePlugin(fb, [F1])
     await plugin.start()
     expect('imageObject' in (fb.calls.create[0] as any)).toBe(false)
     await openMove(plugin)
     const movePage = fb.calls.rebuild.at(-1) as any
-    expect(movePage.imageObject).toHaveLength(1)
+    expect(movePage.imageObject).toHaveLength(2)
+    expect(movePage.imageObject.map((x: any) => x.containerName)).toEqual(['dial', 'sketch'])
   })
 })
 
-describe('시작 화면 생성 실패 처리 · 진단 (v0.2.1)', () => {
+describe('시작 화면 생성 실패 처리 · 진단 (v0.2.1 유지)', () => {
   it('createStartUpPageContainer 가 1(invalid) 을 반환하면 재시도하고, 진단에 결과 코드·메시지를 남긴다', async () => {
     const fb = fakeBridge({ createResults: [1] })
     const { plugin, diags } = makePlugin(fb, [F1], { createRetryCount: 3 })
@@ -276,7 +423,7 @@ describe('시작 화면 생성 실패 처리 · 진단 (v0.2.1)', () => {
     expect(d.startup).toBe('ok')
     expect(d.startupResultCode).toBe(0)
     expect(d.startupAttempts).toBe(2)
-    expect(d.startupContainerTotalNum).toBe(1)
+    expect(d.startupContainerTotalNum).toBe(3) // 로딩 화면 컨테이너 3개(앱 이름·상태·막대)
     expect(d.startupError).toBeNull()
   })
 
@@ -320,6 +467,7 @@ describe('시작 화면 생성 실패 처리 · 진단 (v0.2.1)', () => {
     expect(d.eventsReceived).toBe(1)
     expect(d.lastEvent).toBe('목록 · 탭')
     expect(d.view).toBe('detail')
+    expect(d.glassesSummary).toBe('부산역 화장실')
     await plugin.handleEvent({ sysEvent: { eventType: 3 } })
     d = plugin.getDiagnostics()
     expect(d.eventsReceived).toBe(2)
@@ -374,7 +522,7 @@ describe('handleResume — 포그라운드 복귀 시 위치 스트림 재구독
   })
 })
 
-describe('headingDeltaDeg', () => {
+describe('headingDeltaDeg · headingDisplayChanged', () => {
   it('최소 각도(0~180) — 0/360 경계를 넘어도 맞다', () => {
     expect(headingDeltaDeg(0, 15)).toBe(15)
     expect(headingDeltaDeg(350, 10)).toBe(20)
@@ -382,5 +530,13 @@ describe('headingDeltaDeg', () => {
     expect(headingDeltaDeg(0, 180)).toBe(180)
     expect(headingDeltaDeg(null, 30)).toBe(0)
     expect(headingDeltaDeg(30, undefined)).toBe(0)
+  })
+
+  it('north↔heading 기준 전환도 표시 변화로 본다', () => {
+    expect(headingDisplayChanged(null, null, 15)).toBe(false)
+    expect(headingDisplayChanged(0, null, 15)).toBe(true)
+    expect(headingDisplayChanged(null, 90, 15)).toBe(true)
+    expect(headingDisplayChanged(10, 24, 15)).toBe(false)
+    expect(headingDisplayChanged(10, 25, 15)).toBe(true)
   })
 })

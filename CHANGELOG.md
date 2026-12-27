@@ -1,5 +1,72 @@
 # Changelog
 
+## [0.3.0] — 2026-12-27 (data `2026.12.27.2`) — B안 UI/UX · 방향 안내 개선 (move dial · heading-up sketch · measured text)
+
+Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0 and v0.2.1 stay in the project). Approved B plan from the
+2026-12-27 four-agent UI/UX review. **C plan (road-line turn hints) is not included** — the sketch stays a straight-line
+sketch labelled “Sketch · not directions”.
+
+### Move screen — large pixel arrow dial + heading-up sketch (`src/glasses/dial.ts`, `src/glasses/sketch.ts`, `src/glasses/plugin.ts`)
+
+- 8 containers, every one with an explicit unique `zOrderIndex`, one `isEventCapture` (`dirState`), 2 images + 6 text:
+  - `dial` image (132×144, x=0, y=0): compass ring (centre 66,46 · r 38 · 8 ticks, front marker) + **16-direction large pixel
+    arrow** (22.5° steps, lazily pre-built per-direction masks cached, brightness 15 with 2×2 supersampled anti-aliasing) +
+    large pixel distance (`25m`, `~45m`, `1.2 km`; glyph scale 5→3 auto). Arrived state shows a large target ◆ instead.
+    9,504 B raw (132×144 4-bit).
+  - Direction column (x=132, w=156): `dirWord` (tc 4 · 1 line relative 8-sector word or absolute 8-point bearing),
+    `dirState` (tc 3 · 2 lines `On the way` / `Almost there · look around` / `Look around`), `dirBasis` (tc 2 · `Heading up`
+    / `North up`).
+  - `sketch` image (288×144, x=288, y=0): **heading-up rotated sketch** when a fresh heading (<30 s) exists, **north-up**
+    otherwise (never a frozen heading). Coordinates are rotated around the centre by the heading; road segments are clipped
+    to the screen rectangle (Liang–Barsky), so lines whose end points are far off-screen still cross the view (diagonal
+    ≈ 559 m at the 500 m span). Fixed markers: self ◎ 13×13 px (ring 12 / dot 14), facility ◆ 13×13 px (15), joined by a
+    **2 px dotted straight line** every 6 px (no solid line); off-screen target is pulled to the screen edge with ◆;
+    the north arrow sits on a ring (r 50→62) and rotates with the heading. Span auto-scales by distance ×4, 300–1000 m.
+  - Bottom (y=144..279): `bodyName` (tc 3) · `bodyInfo` (tc 2 · hours-based status, **progress bar** `█`/`▁` 20 cells
+    against the start distance when ≥ 15 m and not arrived, `Sketch · not directions`) · `hintMove` (tc 1).
+- **Heading smoothing & jitter guard** (`src/core/geo.ts`): circular EMA (sin/cos → atan2, α = 0.3) · arrow quadrant
+  hysteresis 5° on the 16-direction index · sketch minimum rotation 15° · per-image minimum update interval 1 s · heading
+  recovery requires 2 consecutive valid fixes after a gap. Arrow, words and sketch use the same heading snapshot.
+- **Update split & BLE budget** (`src/glasses/plugin.ts`): full `rebuildPageContainer` only on screen changes / list change;
+  while walking only changed text uses `textContainerUpgrade`; a changed arrow step queues the dial image; an ~8 m move
+  (~11 m centre grid) or ≥15° rotation queues the sketch image. Image sends are serialised (one in flight), one latest
+  pending per container, throttled to 1 s per container. v0.2.1 follow behaviour (8 m accumulated move, `handleResume()`,
+  `createStartUpPageContainer` retry, phone diagnostic page) is kept.
+- **Rollback feature flags** (`src/config.ts` `FeatureFlags`, default all true): `largeArrow` (false → v0.2.1 move screen),
+  `headingUp` (false → always north-up / absolute bearing), `measuredTextLayout` (false → v0.2.1 26-unit guard).
+
+### List · detail · message · loading (`src/glasses/view.ts`, `src/glasses/metrics.ts`)
+
+- **Measured-width text engine** — G2 font advance widths from `@evenrealities/pretext` 0.1.4 (`font-metrics.generated.ts`,
+  `scripts/gen_font_metrics.py`): Korean 18/20 px, line height 27 px, Latin 12–14 px, block/box 20 px. The old forced
+  wrap at 26 units (13 Korean chars per line ≈ 40 % of the real width) is replaced by real-width wrapping with 8–16 px
+  safety margins.
+- **List**: header `Nearby toilets` (tc 4) + `─` divider (tc 2) + **5 rows** (row height 40 px, border 1 · colour 8 ·
+  radius 6 · padding 4, selected-row border from firmware) + hint (tc 2). Row text fits within 560 px.
+- **Detail**: card (border 1 · colour 9 · radius 6 · padding 6, tc 4) with name + absolute arrow/distance/cardinal/status,
+  body ≤ 3 lines (tc 3 · status, tags, hours), `─` divider, credit ≤ 2 lines (tc 2 · ODbL + Seoul KOGL), hint (tc 3) —
+  **8 text lines max, no scrolling**.
+- **Message**: bordered card (radius 8, padding 14, tc 4 title) + sub line (tc 2). **Loading**: app name + `Loading…` +
+  block bar. All containers carry explicit unique `zOrderIndex`; text brightness uses `textColor` 4/3/2/1.
+- **Copy (ko/en/ja)**: relative 8-sector vocabulary (Ahead / Ahead right / Right / Behind right / Behind / Behind left /
+  Left / Ahead left …), `Heading up` / `North up` / `北が上`, `Sketch · not directions` / `略図 · 道案内ではありません`,
+  `Arrived` / `Look around` / `To go`; removed the em dash from the English copy. No emoji or unsupported symbols (⏱ ⌖ ░ ▓)
+  — verified against the font width table for all three dictionaries.
+
+### Tests
+
+- New: `tests/heading.test.ts` (circular EMA · boundary-safe smoothing · 16-sector hysteresis 5° · relative 8-sector
+  vocabulary ko/en/ja), `tests/sketch-heading.test.ts` (heading-up rotation · north-up · span auto · segment clipping ·
+  ◎/◆ 13 px markers · 2 px dotted connector · rotating north arrow · off-screen target at the edge · dots fallback),
+  `tests/dial.test.ts` (16-direction mask cache · anti-aliasing · arrow direction · distance text scale/glyphs ·
+  arrived ◆ · 9,504 B), `tests/layout.test.ts` (measured widths · wrap/fit · detail ≤ 8 lines · list 5 rows · move column
+  budgets · ko/en/ja glyph & forbidden-character checks · progress bar rules).
+- Updated: `tests/plugin.test.ts`, `tests/follow.test.ts` (new move layout, heading recovery after 2 valid fixes, 30 s
+  stale heading → north-up, image queue serialisation / throttle, rollback flags, SDK page validation on every page),
+  `tests/diag.test.ts`, `tests/app-config.test.ts`, `tests/companion.test.ts`. **21 files / 215 tests.**
+- Preview: 576×288 4-bit green PNGs from the real `buildSpec()` and pixel render output (dial / sketch) — list, detail,
+  move-heading-up, move-north-up, message + contact sheet (kept outside the repository under `reports/preview-v030/`).
+
 ## [0.2.1] — 2026-12-27 (data `2026.12.27.2`) — phone diagnostic status page · move-screen follow
 
 Private build on Even Hub (`com.cheumbu.toiletnav`, v0.2.0 stays in the project). The glasses screens are unchanged; the

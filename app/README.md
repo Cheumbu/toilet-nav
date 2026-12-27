@@ -50,35 +50,38 @@ app/
 │   │   └── region-bboxes.ts    region lookup table generated from the odbl region indexes (scripts/gen_region_bboxes.py)
 │   ├── i18n/                   en, ko, ja — complete dictionaries (app.json declares the same 3); unsupported → en
 │   ├── glasses/
-│   │   ├── text-guard.ts       G2 text guard (~13 CJK / 26 latin units per line, 999 UTF-8 byte cap, no emoji, word-aware wrap)
-│   │   ├── view.ts             list / detail / move strings (pure functions) + credit lines
-│   │   ├── sketch.ts           288×144 4-bit sketch renderer + packer (2 px/byte, 20,736 B)
-│   │   └── plugin.ts           Even Hub plugin: list → detail → move (sketch) → arrived; double-tap exits (1) on every screen
+│   │   ├── text-guard.ts       G2 text guard (999 UTF-8 byte cap, no emoji; 26-unit wrap = rollback path)
+│   │   ├── metrics.ts          measured-width text engine (pretext 0.1.4 table: Korean 18/20 px, line height 27 px; wrap/fit)
+│   │   ├── font-metrics.generated.ts  generated advance-width tables (scripts/gen_font_metrics.py at the repo root)
+│   │   ├── dial.ts             132×144 move dial — 16-direction pixel arrow mask cache (AA) + pixel distance text (9,504 B)
+│   │   ├── view.ts             list (5 rows) / detail (≤ 8 lines) / move (relative 8-sector words, progress bar) models
+│   │   ├── sketch.ts           288×144 4-bit sketch renderer: heading-up rotation, segment clipping, ◎/◆ 13 px markers, dotted line, north arrow, packer
+│   │   └── plugin.ts           Even Hub plugin (v0.3.0 B plan): heading EMA/hysteresis, container split, image queue; double-tap exits (1) on every screen
 │   └── companion/              (build:web only)
 │       ├── location.ts         getAppLocation / startAppLocationUpdates + navigator.geolocation fallback (memory only)
 │       ├── map.ts              MapLibre GL JS + OpenFreeMap → road sketch → point sketch fallback chain
 │       ├── sketch-canvas.ts    draws the sketch model on the phone canvas
 │       └── companion.ts        phone UI (list, detail, map, language, credits, privacy text); no default city; debounced updates (100 m / 15 s); request generation guard
-└── tests/                      vitest — 14 files, 122 tests
+└── tests/                      vitest — 21 files, 215 tests
 ```
 
 ## Glasses screen flow (src/glasses/plugin.ts)
 
 - **Double-tap on ANY screen (list, detail, move, loading, message) → exit (`shutDownPageContainer(1)`).**
-- **List** — header `Hours-based · nearest` (운영시간 기준 · 가까운 순), up to 6 rows:
-  `120m · Open · Free` / `250m · Open · Wheelchair` / `400m · Hours unknown` / `600m · Closed · opens 09:00`.
-  Status words are hours-based from published schedules. A tag is shown only when it is known and fits
-  the 26-unit row budget. Tap = detail.
-- **Detail** — full text screen: name / `→ 120m · E · Open` / `Hours-based open · closes 22:00` /
-  tags (`Free · Wheelchair limited · Customers only`, `Fee unknown`, `Access unclear`) / `Hours: 24/7` /
-  `© OpenStreetMap contributors (ODbL)` (+ `Seoul: KOGL Type 1` for Seoul-layer entries) /
-  `Tap: move · Hold: list · Double-tap: exit`. **Single tap = move; long press = back to list.**
-- **Move** — `→ 120m` + `E · Open · north-up` (or `heading`) at the top; 288×144 road sketch;
-  name + `Sketch · not navigation` + `Tap: back · Double-tap: exit` at the bottom.
-  With a fresh heading (≤ 30 s) the arrow is relative to the walking direction and the screen says
-  `heading`; otherwise it is an absolute bearing and the screen says `north-up`.
-  Within 20–30 m → `Arrived · look around` / `Almost there · look around` (poor GPS accuracy never
-  claims arrival). Tap = back to detail. Road data unavailable → point sketch.
+- **List (v0.3.0)** — header `Nearby toilets` (tc 4) + `─` divider (tc 2) + **5 bordered rows** (40 px each,
+  text ≤ 560 px): `120m · Open · Free` / `250m · Open · Wheelchair` / `400m · Hours unknown` /
+  `600m · Closed · opens 09:00` + hint (tc 2). A tag is shown only when it is known and fits the row width. Tap = detail.
+- **Detail (v0.3.0)** — bordered card (tc 4: name + `→ 120m · E · Open`) + body ≤ 3 lines (tc 3: `Hours-based open ·
+  closes 22:00`, tags, `Hours: 24/7`) + `─` divider + credit ≤ 2 lines (tc 2: `© OpenStreetMap contributors (ODbL)` and
+  `Seoul: KOGL Type 1`) + hint (tc 3). **8 text lines max, no scrolling. Single tap = move; long press = back to list.**
+- **Move (v0.3.0 B plan)** — 8 containers (all with `zOrderIndex`, capture on `dirState`): `dial` image 132×144 (compass
+  ring + 16-direction large pixel arrow + distance number, or ◆ target when arrived) · `dirWord` tc 4 (relative 8-sector
+  `Left ahead` / absolute `SW`) · `dirState` tc 3 (≤ 2 lines: `On the way` / `Almost there · look around` / `Look around`)
+  · `dirBasis` tc 3 (tc 2: `Heading up` / `North up`) · `sketch` image 288×144 (heading-up when fresh ≤ 30 s, else
+  north-up; span ×4 distance, 300–1000 m) · `bodyName` tc 3 · `bodyInfo` tc 2 (status, `To go ██▁▁` progress bar against
+  the start distance when ≥ 15 m, `Sketch · not directions`) · `hintMove` tc 1.
+  Within 20–30 m → `Almost there · look around`; within 20 m → `Arrived` / `Look around`. Tap = back to detail.
+  Road data unavailable → point sketch. Rollback flags: `largeArrow`, `headingUp`, `measuredTextLayout` (default true).
 - **Korea-first beta** — search runs only when the location is reliably in Korea; otherwise the app
   shows `Not supported in your region yet` (no automatic overseas lookup, no default city).
 - **No nearby facility within 1.5 km** → `No toilets within 1.5 km` with `Tap: search within 5 km`;

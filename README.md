@@ -3,21 +3,26 @@
 [한국어 README](README.ko.md) · Source: `https://github.com/Cheumbu/toilet-nav` · Site: `https://cheumbu.github.io/toilet-nav/`
 
 > **Unofficial community project.** Not affiliated with or endorsed by Even Realities, OpenStreetMap, Seoul Metropolitan Government,
-> or any data provider. **Korea-first beta build (v0.2.1, data `2026.12.27.2`) — public repository and Pages, plus private
-> (not public) Even Hub builds v0.2.0 / v0.2.1 for testing on the author's own glasses.**
+> or any data provider. **Korea-first beta build (v0.3.0, data `2026.12.27.2`) — public repository and Pages, plus private
+> (not public) Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 for testing on the author's own glasses.**
 
 **Toilet Nav** is a free, open-source companion app for Even Realities G2 smart glasses.
 The phone does the computing (through the Even Hub bridge); the glasses show a short list, distance and direction, and a tiny road sketch.
 No account, no ads, and **your exact location is never sent to or stored on a server**.
 
-## What it does (v0.2.1 G2 build)
+## What it does (v0.3.0 G2 build · B UI/UX)
 
 1. **Nearest public toilets first** — sorted from the phone's location in Korea. Opening status is *hours-based*:
    derived from each facility's published schedule in its own timezone — *Hours-based open* / *Hours-based closed* /
    *Hours unknown* — and never presented as a live check.
-2. **Glasses UI** — up to 6 list rows, detail screen (distance · direction · status · tags · hours · data credit),
-   a 288×144 road sketch (north-up, labelled “Sketch · not navigation”) and an *Arrived · look around* state
-   (20–30 m, adjusted for GPS accuracy; it never claims you are at the entrance).
+2. **Glasses UI (v0.3.0 B plan)** — 5 list rows (header `Nearby toilets`, divider, bordered list, brightness hierarchy);
+   detail screen as a bordered card (name · arrow/distance/cardinal/status) + ≤ 3 body lines + divider + credit + hint =
+   **at most 8 text lines, no scrolling**; the move screen has a **large 16-direction pixel arrow dial with the distance
+   number**, a **heading-up rotated road sketch** (north-up with absolute 8-point bearing when the heading is missing or
+   older than 30 s), a relative 8-sector word in line 1 (`Left ahead` …) · state in line 2 · basis label in line 3,
+   ◎ self / ◆ facility markers joined by a 2 px dotted line, a progress bar (`To go ██▁▁`), and the
+   “Sketch · not directions” notice. *Almost there · look around* inside 20–30 m, *Arrived · look around* within 20 m
+   (GPS accuracy aware; never claims you are at the entrance).
    **Double-tap exits from every screen** (`shutDownPageContainer(1)`); single tap opens detail, starts moving, or goes back.
 3. **Honest labels** — wheelchair `limited` is shown as “limited use”, not “accessible”; fee unknown is “Fee unknown”;
    `access=customers` is shown as customer-only, `private`/`no` are excluded from search; when no toilet is within
@@ -29,8 +34,12 @@ No account, no ads, and **your exact location is never sent to or stored on a se
    MapLibre GL JS + OpenFreeMap phone map for a later phase; it is not shipped in the v0.2.1 `.ehpk`.
 7. **Phone diagnostic page (v0.2.1)** — the glasses are drawn through the bridge, so the phone WebView shows a status page
    instead of a blank screen: bridge, glasses startup page, location, data, current glasses screen, events, and any error
-   message verbatim. **Move screen follow (v0.2.1):** redraws every ~8 m walked (accumulated from the last rendered position)
-   or when the heading turns ≥ 15°, keeping the remaining distance and the arrived / almost-there state.
+   message verbatim. **Move screen follow (v0.3.0):** redraws every ~8 m walked (accumulated from the last rendered position)
+   or when the smoothed heading turns ≥ 15°; only changed text uses `textContainerUpgrade`, a changed arrow step queues the dial
+   image, an 8 m move / 15° rotation queues the sketch image (one image in flight, one latest pending per container, 1 s
+   minimum interval). Heading uses a circular EMA (α 0.3), a 5° arrow hysteresis, a 15° minimum sketch rotation and a
+   2-fix recovery rule. Rollback flags (`largeArrow` · `headingUp` · `measuredTextLayout`, default true) restore the v0.2.1
+   screens.
 
 ## Architecture
 

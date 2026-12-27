@@ -3,7 +3,7 @@ import type { MessageKey } from './en.ts'
 /** 日本語 — 完成 */
 export const ja: Record<MessageKey, string> = {
   appTitle: '公衆トイレ',
-  listTitle: '営業時間基準 · 近い順',
+  listTitle: '近くのトイレ',
   listEmpty: '1.5km以内にトイレなし',
   noNearby: '1.5km以内にトイレがありません',
   noNearbySub: 'タップ: 5kmまで検索 · ダブルタップ: 終了',
@@ -57,14 +57,27 @@ export const ja: Record<MessageKey, string> = {
   creditSeoul: 'ソウル: 公共ヌリ第1類型',
 
   moveAction: '移動',
-  basisNorth: '北固定',
-  basisHeading: '進行方向基準',
+  basisNorth: '北が上',
+  basisHeading: '進行方向が上',
   moveBasisNorth: '矢印: 北固定',
   moveBasisHeading: '矢印: 進行方向',
   arriveConfirm: '到着 · 周囲を確認',
   nearConfirm: 'まもなく到着 · 周囲を確認',
   approaching: '移動中',
-  sketchDisclaimer: '略図 · 案内ではありません',
+  sketchDisclaimer: '略図 · 道案内ではありません',
+
+  arrivedWord: '到着',
+  lookAround: '周囲を確認',
+  progressTo: '到着まで',
+
+  relAhead: '正面',
+  relAheadRight: '右前方',
+  relRight: '右',
+  relBehindRight: '右後方',
+  relBehind: '真後ろ',
+  relBehindLeft: '左後方',
+  relLeft: '左',
+  relAheadLeft: '左前方',
 
   directionN: '北',
   directionNE: '北東',

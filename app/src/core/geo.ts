@@ -1,5 +1,5 @@
 /** 지오 유틸 — 거리·방위·도착 판정·거리 표기 (Python `toiletnav.geo` 와 같은 공식). */
-import { APPROX_DISTANCE_ACCURACY_M, HEADING_MAX_AGE_MS } from '../config.ts'
+import { APPROX_DISTANCE_ACCURACY_M, ARROW_HYSTERESIS_DEG, HEADING_EMA_ALPHA, HEADING_MAX_AGE_MS } from '../config.ts'
 
 export const EARTH_R_M = 6371008.8
 
@@ -115,4 +115,74 @@ export function validLatLon(lat: unknown, lon: unknown): boolean {
   if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return false
   if (Math.abs(lat) < 1e-9 && Math.abs(lon) < 1e-9) return false
   return true
+}
+
+// ------------------------------------------------------------------ v0.3.0 방향 안정화·어휘
+
+/** 0..360 정규화 */
+export function normalizeDeg(deg: number): number {
+  return ((deg % 360) + 360) % 360
+}
+
+/** 두 각도의 부호 있는 최소 차이(-180..180) — a 에서 b 까지(양수=시계 방향) */
+export function angularDiffDeg(a: number, b: number): number {
+  let d = normalizeDeg(b - a)
+  if (d > 180) d -= 360
+  return d
+}
+
+/**
+ * 원형 EMA heading 평활 — sin/cos 로 평활한 뒤 atan2 로 되돌린다(0/360 경계에서 끊기지 않는다).
+ * prev 가 없으면 next 를 그대로 쓴다. alpha=0.3(새 값 가중치).
+ */
+export function smoothHeading(prev: number | null | undefined, next: number, alpha: number = HEADING_EMA_ALPHA): number {
+  if (!Number.isFinite(next)) return prev != null && Number.isFinite(prev) ? normalizeDeg(prev) : 0
+  const n = normalizeDeg(next)
+  if (prev == null || !Number.isFinite(prev)) return n
+  const a = normalizeDeg(prev)
+  const rad = Math.PI / 180
+  const x = (1 - alpha) * Math.cos(a * rad) + alpha * Math.cos(n * rad)
+  const y = (1 - alpha) * Math.sin(a * rad) + alpha * Math.sin(n * rad)
+  if (Math.abs(x) < 1e-9 && Math.abs(y) < 1e-9) return n
+  return normalizeDeg((Math.atan2(y, x) * 180) / Math.PI)
+}
+
+/** 상대 방위 8구간 어휘 키 — 0=바로 앞, 시계 방향 45° 간격 */
+export const RELATIVE_KEYS = ['ahead', 'aheadRight', 'right', 'behindRight', 'behind', 'behindLeft', 'left', 'aheadLeft'] as const
+export type RelativeKey = (typeof RELATIVE_KEYS)[number]
+
+/** 각도 → 가운데 정렬 구간 번호 [0, sectors) — 구간 k 는 k·step 중심 ±step/2, 시작 포함·끝 미포함 */
+export function sectorIndex(deg: number, sectors: number): number {
+  const step = 360 / sectors
+  return Math.floor(((((deg + step / 2) % 360) + 360) % 360) / step) % sectors
+}
+
+/** 8구간 상대 방위 키 — heading 이 없으면 절대 8방위(CARDINAL_KEYS) */
+export function relativeKey(targetBearingDeg: number, headingDeg: number | null | undefined): RelativeKey {
+  if (headingDeg == null || !Number.isFinite(headingDeg)) return CARDINAL_KEYS[cardinalIndex(targetBearingDeg)] as unknown as RelativeKey
+  return RELATIVE_KEYS[sectorIndex(normalizeDeg(targetBearingDeg - headingDeg), 8)]
+}
+
+/**
+ * 히스테리시스 양자화 — 이전 구간(prevIndex)이 있으면 그 구간 중심에서
+ * (step/2 + hysteresis) 를 넘어설 때만 새 구간으로 바꾼다. prevIndex 가 없으면 가장 가까운 구간.
+ */
+export function quantizeWithHysteresis(
+  angleDeg: number,
+  sectors: number,
+  prevIndex: number | null | undefined,
+  hysteresisDeg: number = ARROW_HYSTERESIS_DEG,
+): number {
+  const step = 360 / sectors
+  const a = normalizeDeg(angleDeg)
+  const candidate = sectorIndex(a, sectors)
+  if (prevIndex == null || !Number.isInteger(prevIndex) || prevIndex < 0 || prevIndex >= sectors) return candidate
+  const d = Math.abs(angularDiffDeg(prevIndex * step, a))
+  if (d <= step / 2 + hysteresisDeg) return prevIndex
+  return candidate
+}
+
+/** 16방향 화살표 구간(22.5°) — 히스테리시스 5° */
+export function arrow16Index(relDeg: number, prevIndex?: number | null, hysteresisDeg: number = ARROW_HYSTERESIS_DEG): number {
+  return quantizeWithHysteresis(relDeg, 16, prevIndex, hysteresisDeg)
 }

@@ -1,15 +1,24 @@
 /**
- * G2 안경 표시 계층(Even Hub Plugin) — "폰이 계산·안경은 표시".
+ * G2 안경 표시 계층(Even Hub Plugin) — "폰이 계산·안경은 표시". v0.3.0 B안.
  *
- * 화면 흐름: 목록(가까운 순) → 상세 → 이동(화살표 + 거리 + 도로 약도) → `도착 · 주변 확인`
+ * 화면 흐름: 목록(가까운 순 5줄) → 상세(카드·본문·출처) → 이동(큰 픽셀 화살표 다이얼 + heading-up 약도) → `도착 · 주변 확인`
  *  - **어느 화면에서든 더블탭 → shutDownPageContainer(1) 로 종료**(목록·상세·이동·로딩·오류).
  *  - 목록: 탭 → 상세. 상세: 탭 → 이동, 길게 → 목록. 이동: 탭 → 상세(뒤로).
  *  - 선택한 시설은 인덱스가 아니라 **시설 id** 로 고정 — 걸어가며 순서가 바뀌어도 대상이 바뀌지 않는다.
  *  - 한국 우선 베타: 위치가 한국으로 신뢰성 있게 판정될 때만 검색하고, 아니면 "아직 지원 전인 지역" 안내.
- *  - 위치 없음 → 부산역 같은 기본 지역으로 대체하지 않고 "위치를 찾을 수 없음" 안내(탭: 재시도).
+ *  - 위치 없음 → 기본 지역 대체 없이 "위치를 찾을 수 없음" 안내(탭: 재시도).
  *  - 반경 1.5km 안에 없으면 "주변에 없음" 안내 — 장거리 자동 추천 없음(탭해야 5km 로 확장).
  *  - 출처 표시: 상세 화면에 `© OpenStreetMap contributors (ODbL)` + (서울이면) `서울: 공공누리 제1유형`.
  *  - 위치는 브리지(getAppLocation/startAppLocationUpdates)에서 받아 메모리에서만 쓴다(저장 0).
+ *
+ * v0.3.0 B안 핵심:
+ *  - 이동 화면 컨테이너 8개: dial 이미지(132×144) · dirWord/dirState/dirBasis(tc4/3/2) · sketch 이미지(288×144, heading-up) ·
+ *    bodyName(tc3) · bodyInfo(tc2) · hintMove(tc1). isEventCapture 는 dirState 하나, 전부 zOrderIndex 명시.
+ *  - heading 원형 EMA(α=0.3)·화살표 히스테리시스 5°·약도 최소 회전 15°·이미지 최소 갱신 간격 1초·heading 복구 연속 2회.
+ *    화살표·약도·방향 문구는 같은 heading 스냅샷을 쓴다. heading 이 없거나 만료(>30초)면 north-up + 절대 8방위.
+ *  - 갱신 분리: 전체 rebuildPageContainer 는 화면 전환·목록 변경 때만. 이동 중엔 바뀐 텍스트만 textContainerUpgrade,
+ *    화살표 단계가 바뀌면 dial 이미지, 8m 이동/15° 회전이면 sketch 이미지. 이미지 전송은 한 번에 1건, 대기는 최신 1개만.
+ *  - 롤백용 기능 플래그: largeArrow · headingUp · measuredTextLayout (기본 true).
  */
 import {
   CreateStartUpPageContainer,
@@ -24,23 +33,44 @@ import {
   TextContainerUpgrade,
 } from '@evenrealities/even_hub_sdk'
 import {
+  DEFAULT_FEATURE_FLAGS,
+  DIAL_HEIGHT,
+  DIAL_WIDTH,
   EXPANDED_SEARCH_RADIUS_M,
+  HEADING_RECOVER_FIXES,
   HEADING_REDRAW_DEG,
+  IMAGE_MIN_INTERVAL_MS,
   MOVE_REDRAW_DISTANCE_M,
   NEARBY_SEARCH_RADIUS_M,
   SKETCH_HEIGHT,
+  SKETCH_MIN_ROTATE_DEG,
   SKETCH_WIDTH,
+  type FeatureFlags,
 } from '../config.ts'
 import { createPluginDiag, errorText, osEventLabel, type PluginDiag } from '../diag.ts'
 import type { DisplayFacility } from '../core/dedupe.ts'
-import { bearingDeg, haversineM, headingIsFresh } from '../core/geo.ts'
+import { bearingDeg, haversineM, headingIsFresh, smoothHeading } from '../core/geo.ts'
 import { sortByDistance, type NearbyFacility } from '../core/pack.ts'
-import { buildSketchModel, type RoadLine, type SketchModel } from '../core/roads.ts'
+import { buildSketchModel, sketchSpanForDistance, type RoadLine, type SketchModel } from '../core/roads.ts'
 import { glassesLanguage, t, type MessageKey } from '../i18n/index.ts'
 import { isKorea } from '../data/loader.ts'
-import { sketchRawBytes } from './sketch.ts'
+import { dialModelKey, dialRawBytes, renderDialGray4, type DialModel } from './dial.ts'
+import { fitLinePx, wrapTextPx } from './metrics.ts'
+import { renderSketchGray4, sketchRawBytes } from './sketch.ts'
 import { guardText } from './text-guard.ts'
-import { buildDetailLines, buildListRows, buildMoveFooter, buildMoveHeader, isExcludedAccess } from './view.ts'
+import {
+  buildDetailView,
+  buildListRows,
+  buildListView,
+  buildLoadingView,
+  buildMessageView,
+  buildMoveBody,
+  buildMoveFooter,
+  buildMoveHeader,
+  buildMoveHeaderLegacy,
+  isExcludedAccess,
+  type ViewOpts,
+} from './view.ts'
 
 export interface AppLocationLike {
   latitude: number
@@ -86,9 +116,9 @@ export interface ToiletPluginDeps {
   radiusM?: number
   /** 사용자가 눌러 확장할 때의 반경(m) */
   expandedRadiusM?: number
-  /** 다시 그리는 최소 이동 거리(m) — v0.2.1 기본 8m(마지막으로 그린 위치 기준으로 누적) */
+  /** 다시 그리는 최소 이동 거리(m) — v0.3.0 기본 8m(마지막으로 그린 위치 기준으로 누적) */
   redrawDistanceM?: number
-  /** 이동·상세 화면에서 방위가 이만큼(도) 바뀌면 거리 변화가 작아도 다시 그린다 — 기본 15° */
+  /** 이동·상세 화면에서 smoothed heading 이 이만큼(도) 바뀌면 거리 변화가 작아도 다시 그린다 — 기본 15° */
   headingRedrawDeg?: number
   /** 이만큼 이동하면 현재 팩 범위를 벗어난 것으로 보고 다시 받는다(m) — 600m */
   reloadDistanceM?: number
@@ -99,12 +129,16 @@ export interface ToiletPluginDeps {
   onDiag?: (diag: PluginDiag) => void
   /** 테스트용: 초기 위치 주입 */
   initialLocation?: AppLocationLike | null
+  /** 같은 이미지 컨테이너 최소 갱신 간격(ms) — 기본 1000 */
+  imageMinIntervalMs?: number
+  /** 롤백용 기능 플래그(기본 모두 true) */
+  flags?: Partial<FeatureFlags>
 }
 
 export type PluginView = 'loading' | 'list' | 'detail' | 'move' | 'message'
 export type PluginEventResult = 'ignored' | 'locked' | 'opened' | 'moved' | 'back' | 'exited' | 'retried' | 'updated' | 'rendered' | 'expanded'
 
-interface TextSpec {
+export interface TextSpec {
   id: number
   name: string
   x: number
@@ -113,9 +147,16 @@ interface TextSpec {
   h: number
   content: string
   capture?: boolean
+  /** 글자 밝기 0..4 (생략 = 기기 기본 4) */
+  textColor?: number
+  borderWidth?: number
+  borderColor?: number
+  borderRadius?: number
+  paddingLength?: number
+  zOrderIndex?: number
 }
 
-interface ListSpec {
+export interface ListSpec {
   id: number
   name: string
   x: number
@@ -123,25 +164,45 @@ interface ListSpec {
   w: number
   h: number
   items: string[]
+  borderWidth?: number
+  borderColor?: number
+  borderRadius?: number
+  paddingLength?: number
+  zOrderIndex?: number
 }
 
-interface ImageSpec {
+export interface ImageSpec {
   id: number
   name: string
   x: number
   y: number
   w: number
   h: number
+  zOrderIndex?: number
 }
 
-interface PageSpec {
-  kind: 'list' | 'text' | 'move'
+export interface PageSpec {
+  kind: 'list' | 'text' | 'detail' | 'move' | 'message' | 'loading'
   texts: TextSpec[]
   list?: ListSpec
-  image?: ImageSpec
+  images?: ImageSpec[]
 }
 
-const CONTAINER = { list: 2, image: 2, moveTop: 1, moveBottom: 3, body: 1, header: 1, hint: 3 }
+/** 컨테이너 ID — 페이지 안에서만 유일하면 된다 */
+export const CID = {
+  // 목록
+  listHeader: 1, listSep: 2, list: 3, listHint: 4,
+  // 로딩
+  loadingTitle: 1, loadingState: 2, loadingBar: 3,
+  // 메시지
+  msgCard: 1, msgSub: 2,
+  // 상세
+  detailCard: 1, detailBody: 2, detailSep: 3, detailCredit: 4, detailHint: 5,
+  // 이동 (B안) — zOrderIndex 도 이 순서(0..7)
+  dial: 1, dirWord: 2, dirState: 3, dirBasis: 4, sketch: 5, bodyName: 6, bodyInfo: 7, hintMove: 8,
+  // 이동 (v0.2.1 호환: largeArrow=false)
+  moveTop: 1, sketchLegacy: 2, moveBottom: 3,
+} as const
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -150,6 +211,19 @@ export function headingDeltaDeg(a: number | null | undefined, b: number | null |
   if (a == null || b == null || !Number.isFinite(a) || !Number.isFinite(b)) return 0
   const d = Math.abs((((b - a) % 360) + 360) % 360)
   return d > 180 ? 360 - d : d
+}
+
+/** 표시 중인 heading 기준이 바뀌었는가 — north↔heading 전환도 변화로 본다 */
+export function headingDisplayChanged(
+  prev: number | null | undefined,
+  next: number | null | undefined,
+  thresholdDeg: number,
+): boolean {
+  const p = prev != null && Number.isFinite(prev) ? prev : null
+  const n = next != null && Number.isFinite(next) ? next : null
+  if (p == null && n == null) return false
+  if (p == null || n == null) return true
+  return headingDeltaDeg(p, n) >= thresholdDeg
 }
 
 /** 시작 화면 생성 결과 코드 설명(진단 화면용) */
@@ -171,12 +245,19 @@ export function describeStartupResult(code: number | null): string {
 /** 안경 화면 요약(폰 진단용) — 그려진 페이지의 첫 줄/행 수 */
 export function summarizeSpec(spec: PageSpec): string {
   if (spec.kind === 'list' && spec.list) return `${spec.list.items.length}줄`
+  if (spec.kind === 'move') {
+    const word = spec.texts.find((x) => x.name === 'dirWord')?.content ?? ''
+    const name = spec.texts.find((x) => x.name === 'bodyName')?.content ?? ''
+    const s = name ? `${word} · ${name}` : word || (spec.texts[0]?.content ?? '')
+    const line = s.split('\n')[0] ?? ''
+    return line.length > 60 ? `${line.slice(0, 59)}…` : line
+  }
   const first = spec.texts[0]?.content ?? ''
   const line = first.split('\n')[0] ?? ''
   return line.length > 60 ? `${line.slice(0, 59)}…` : line
 }
 
-/** 페이지 → SDK 호출 본문 — 작동 중인 Even Hub 앱들처럼 이미지가 있을 때만 imageObject 를 넗는다 */
+/** 페이지 → SDK 호출 본문 — 작동 중인 Even Hub 앱들처럼 이미지가 있을 때만 imageObject 를 넣는다 */
 export function toPagePayload(page: ReturnType<typeof toSdkPage>) {
   const base = { containerTotalNum: page.containerTotalNum, textObject: page.textObject, listObject: page.listObject }
   return page.imageObject.length > 0 ? { ...base, imageObject: page.imageObject } : base
@@ -190,20 +271,12 @@ export function resolveListEventIndex(rawIndex: unknown, rowCount: number): numb
   return rawIndex
 }
 
+/**
+ * PageSpec → SDK 컨테이너. 모든 컨테이너에 zOrderIndex 를 명시한다(겹침 없음 — 값만 유일하게, 목록 → 텍스트 → 이미지 순).
+ * textColor 는 정의된 컨테이너에만 넣는다(생략 = 기기 기본 4).
+ */
 export function toSdkPage(spec: PageSpec) {
-  const textObject = spec.texts.map(
-    (tx) =>
-      new TextContainerProperty({
-        xPosition: tx.x,
-        yPosition: tx.y,
-        width: tx.w,
-        height: tx.h,
-        containerID: tx.id,
-        containerName: tx.name,
-        isEventCapture: tx.capture ? 1 : 0,
-        content: tx.content,
-      }),
-  )
+  let z = 0
   const listObject = spec.list
     ? [
         new ListContainerProperty({
@@ -214,6 +287,11 @@ export function toSdkPage(spec: PageSpec) {
           containerID: spec.list.id,
           containerName: spec.list.name,
           isEventCapture: 1,
+          zOrderIndex: spec.list.zOrderIndex ?? z++,
+          ...(spec.list.borderWidth != null ? { borderWidth: spec.list.borderWidth } : {}),
+          ...(spec.list.borderColor != null ? { borderColor: spec.list.borderColor } : {}),
+          ...(spec.list.borderRadius != null ? { borderRadius: spec.list.borderRadius } : {}),
+          ...(spec.list.paddingLength != null ? { paddingLength: spec.list.paddingLength } : {}),
           itemContainer: new ListItemContainerProperty({
             itemCount: spec.list.items.length,
             itemName: spec.list.items,
@@ -222,19 +300,45 @@ export function toSdkPage(spec: PageSpec) {
         }),
       ]
     : []
-  const imageObject = spec.image
-    ? [
-        new ImageContainerProperty({
-          xPosition: spec.image.x,
-          yPosition: spec.image.y,
-          width: spec.image.w,
-          height: spec.image.h,
-          containerID: spec.image.id,
-          containerName: spec.image.name,
-        }),
-      ]
-    : []
+  const textObject = spec.texts.map(
+    (tx) =>
+      new TextContainerProperty({
+        xPosition: tx.x,
+        yPosition: tx.y,
+        width: tx.w,
+        height: tx.h,
+        containerID: tx.id,
+        containerName: tx.name,
+        isEventCapture: tx.capture ? 1 : 0,
+        zOrderIndex: tx.zOrderIndex ?? z++,
+        content: tx.content,
+        ...(tx.textColor != null ? { textColor: tx.textColor } : {}),
+        ...(tx.borderWidth != null ? { borderWidth: tx.borderWidth } : {}),
+        ...(tx.borderColor != null ? { borderColor: tx.borderColor } : {}),
+        ...(tx.borderRadius != null ? { borderRadius: tx.borderRadius } : {}),
+        ...(tx.paddingLength != null ? { paddingLength: tx.paddingLength } : {}),
+      }),
+  )
+  const imageObject = (spec.images ?? []).map(
+    (im) =>
+      new ImageContainerProperty({
+        xPosition: im.x,
+        yPosition: im.y,
+        width: im.w,
+        height: im.h,
+        containerID: im.id,
+        containerName: im.name,
+        zOrderIndex: im.zOrderIndex ?? z++,
+      }),
+  )
   return { containerTotalNum: textObject.length + listObject.length + imageObject.length, textObject, listObject, imageObject }
+}
+
+interface ImageTask {
+  id: number
+  name: string
+  key: string
+  raw: () => number[] | Uint8Array
 }
 
 export class ToiletGlassesPlugin {
@@ -250,15 +354,28 @@ export class ToiletGlassesPlugin {
   private reloadDistanceM: number
   private createRetryCount: number
   private createRetryDelayMs: number
+  private imageMinIntervalMs: number
+  private flags: FeatureFlags
 
   private diag: PluginDiag = createPluginDiag()
   /** 마지막으로 화면에 그린 위치 — 이동 거리는 이 값 기준으로 누적한다 */
   private lastRenderedLoc: { lat: number; lon: number; heading: number | null } | null = null
   private pendingLocation: AppLocationLike | null = null
   private locationProcessing = false
-  private sketchPushing = false
-  private sketchDirty = false
-  private pushedSketchKey = ''
+
+  // heading 상태(v0.3.0) — 원형 EMA + 복구 연속 2회 + 만료 시 즉시 north-up
+  private headingSmoothed: number | null = null
+  private headingActive = false
+  private headingValidRun = 0
+  private headingSeed: number | null = null
+  private headingLost = false
+
+  // 이미지 전송 큐(v0.3.0) — 동시 1건, 대기는 컨테이너별 최신 1개
+  private pendingImages = new Map<number, ImageTask>()
+  private pushedImageKeys = new Map<number, string>()
+  private lastImagePushAt = new Map<number, number>()
+  private imageSending = false
+  private imageTimer: ReturnType<typeof setTimeout> | null = null
 
   private started = false
   private unsubscribers: Array<() => void> = []
@@ -280,9 +397,20 @@ export class ToiletGlassesPlugin {
   private messageMain: MessageKey = 'loading'
   private messageSub: MessageKey | null = null
   private messageAction: 'retry' | 'expand' = 'retry'
+  private requestSeq = 0
+
+  // 이동 화면 상태(v0.3.0)
   private sketch: SketchModel | null = null
   private sketchKey = ''
-  private requestSeq = 0
+  private sketchFacilityId: string | null = null
+  private sketchCenterKey = ''
+  private sketchSpan = 0
+  private sketchHeading: number | null = null
+  private roadCacheKey = ''
+  private roadLines: RoadLine[] | null | undefined = undefined
+  private dialModel: DialModel | null = null
+  private prevArrowIndex: number | null = null
+  private moveStartDistanceM: number | null = null
 
   constructor(deps: ToiletPluginDeps) {
     this.deps = deps
@@ -297,6 +425,8 @@ export class ToiletGlassesPlugin {
     this.reloadDistanceM = deps.reloadDistanceM ?? 600
     this.createRetryCount = Math.max(1, deps.createRetryCount ?? 3)
     this.createRetryDelayMs = deps.createRetryDelayMs ?? 400
+    this.imageMinIntervalMs = Math.max(0, deps.imageMinIntervalMs ?? IMAGE_MIN_INTERVAL_MS)
+    this.flags = { ...DEFAULT_FEATURE_FLAGS, ...(deps.flags ?? {}) }
     this.searchRadiusM = this.radiusM
   }
 
@@ -308,12 +438,33 @@ export class ToiletGlassesPlugin {
       messageLines: this.messageLines(),
       lastKind: this.lastSpec?.kind ?? null,
       region: this.region, expanded: this.expanded, searchRadiusM: this.searchRadiusM,
+      heading: this.currentHeading(),
+      headingBasis: this.currentHeading() != null ? 'heading' : 'north',
+      dialMode: this.dialModel?.mode ?? null,
+      arrowIndex16: this.prevArrowIndex,
+      moveStartDistanceM: this.moveStartDistanceM,
+      pendingImages: this.pendingImages.size,
     }
   }
 
   /** 폰 진단 화면용 상태 복사본(v0.2.1) */
   getDiagnostics(): PluginDiag {
     return { ...this.diag, errors: [...this.diag.errors] }
+  }
+
+  /**
+   * 현재 이동 화면의 이미지 컨테이너 픽셀(4-bit gray, 0..15) — 미리보기·검증용.
+   * 실제 전송에 쓰는 것과 같은 렌더 함수(renderDialGray4·renderSketchGray4)의 출력이다.
+   */
+  previewImages(): Array<{ id: number; name: string; w: number; h: number; pixels: Uint8Array }> {
+    const out: Array<{ id: number; name: string; w: number; h: number; pixels: Uint8Array }> = []
+    if (this.view === 'move' && this.dialModel) {
+      out.push({ id: CID.dial, name: 'dial', w: DIAL_WIDTH, h: DIAL_HEIGHT, pixels: renderDialGray4(this.dialModel) })
+    }
+    if (this.sketch) {
+      out.push({ id: CID.sketch, name: 'sketch', w: SKETCH_WIDTH, h: SKETCH_HEIGHT, pixels: renderSketchGray4(this.sketch) })
+    }
+    return out
   }
 
   private publishDiag(): void {
@@ -337,7 +488,55 @@ export class ToiletGlassesPlugin {
     if (!loc) return null
     if (!headingIsFresh(loc, this.now().getTime())) return null
     const h = loc.heading
-    return typeof h === 'number' && Number.isFinite(h) ? h : null
+    return typeof h === 'number' && Number.isFinite(h) ? ((h % 360) + 360) % 360 : null
+  }
+
+  /**
+   * heading 상태 갱신(v0.3.0) — 위치 갱신마다(거리와 무관하게) 먼저 부른다.
+   *  - 신선한 heading 이 없으면 얼려 두지 않고 즉시 비운다(north-up).
+   *  - 있으면 원형 EMA(α=0.3)로 평활.
+   *  - 끊겼다가 다시 들어오면 연속 2회 유효 수신 뒤에만 heading 기준으로 복구.
+   *  - 최초 수신은 바로 사용.
+   */
+  private updateHeading(loc: AppLocationLike | null): void {
+    const raw = this.freshHeadingOf(loc)
+    if (raw == null) {
+      if (this.headingActive) this.headingLost = true
+      else if (this.headingSmoothed != null) this.headingLost = true
+      this.headingActive = false
+      this.headingSmoothed = null
+      this.headingValidRun = 0
+      this.headingSeed = null
+      return
+    }
+    if (this.headingActive) {
+      this.headingSmoothed = smoothHeading(this.headingSmoothed, raw)
+      this.headingValidRun++
+      return
+    }
+    if (!this.headingLost) {
+      // 최초 수신
+      this.headingActive = true
+      this.headingSmoothed = raw
+      this.headingValidRun = 1
+      return
+    }
+    this.headingValidRun++
+    if (this.headingValidRun === 1) this.headingSeed = raw
+    if (this.headingValidRun >= HEADING_RECOVER_FIXES) {
+      this.headingActive = true
+      this.headingSmoothed = smoothHeading(this.headingSeed ?? raw, raw)
+      this.headingSeed = null
+      this.headingLost = false
+    }
+  }
+
+  /** 화면에 쓸 heading 스냅샷(smoothed, 신선할 때만 · headingUp 플래그 · 만료 30초) — 없으면 null(north-up) */
+  private currentHeading(): number | null {
+    if (!this.flags.headingUp) return null
+    if (!this.headingActive || this.headingSmoothed == null) return null
+    if (!headingIsFresh(this.location, this.now().getTime())) return null
+    return this.headingSmoothed
   }
 
   private noteLocationFix(loc: AppLocationLike): void {
@@ -378,7 +577,10 @@ export class ToiletGlassesPlugin {
       this.unsubscribers.push(this.bridge.onAppLocationChanged((loc) => this.queueLocation(loc)))
     }
     this.location = this.deps.initialLocation ?? null
-    if (this.location) this.noteLocationFix(this.location)
+    if (this.location) {
+      this.noteLocationFix(this.location)
+      this.updateHeading(this.location)
+    }
     this.view = 'loading'
     this.diag.view = 'loading'
     this.publishDiag()
@@ -393,6 +595,7 @@ export class ToiletGlassesPlugin {
         if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) {
           this.location = loc
           this.noteLocationFix(loc)
+          this.updateHeading(loc)
         }
       }
       if (this.bridge.startAppLocationUpdates) {
@@ -455,6 +658,9 @@ export class ToiletGlassesPlugin {
     this.unsubscribers = []
     if (this.unlockTimer) clearTimeout(this.unlockTimer)
     this.unlockTimer = null
+    if (this.imageTimer) clearTimeout(this.imageTimer)
+    this.imageTimer = null
+    this.pendingImages.clear()
     void this.bridge.stopAppLocationUpdates?.().catch(() => false)
   }
 
@@ -587,14 +793,16 @@ export class ToiletGlassesPlugin {
     if (!loc || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)) return
     this.location = loc
     this.noteLocationFix(loc)
+    // heading 상태는 거리와 무관하게 매 위치 갱신마다 먼저 갱신한다(평활·복구·만료)
+    this.updateHeading(loc)
     this.publishDiag()
 
     // 마지막으로 **그린** 위치 기준으로 비교한다 — 5~7m 씩 오는 GPS 갱신이 누적되어 8m 이상이 되면 다시 그린다.
     const base = this.lastRenderedLoc
     const moved = base ? haversineM(base.lat, base.lon, loc.latitude, loc.longitude) : Infinity
-    const headingChanged = base ? headingDeltaDeg(base.heading, this.freshHeadingOf(loc)) >= this.headingRedrawDeg : false
     const headingMatters = this.view === 'move' || this.view === 'detail'
-    if (moved < this.redrawDistanceM && !(headingChanged && headingMatters)) return
+    const headingChanged = base && headingMatters ? headingDisplayChanged(base.heading, this.currentHeading(), this.headingRedrawDeg) : false
+    if (moved < this.redrawDistanceM && !headingChanged) return
 
     // 위치가 없다가 처음 위치가 들어오면(권한 허용 직후 등) 자동으로 다시 불러온다
     if (this.view === 'message') {
@@ -676,6 +884,7 @@ export class ToiletGlassesPlugin {
         if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) {
           this.location = loc
           this.noteLocationFix(loc)
+          this.updateHeading(loc)
           this.publishDiag()
         }
       } catch (e) {
@@ -701,39 +910,70 @@ export class ToiletGlassesPlugin {
     await this.renderPage()
   }
 
-  private sketchKeyFor(loc: { latitude: number; longitude: number }, facilityId: string): string {
-    return `${Math.round(loc.latitude * 1e4)}_${Math.round(loc.longitude * 1e4)}_${facilityId}`
+  private centerKeyFor(loc: { latitude: number; longitude: number }): string {
+    return `${Math.round(loc.latitude * 1e4)}_${Math.round(loc.longitude * 1e4)}`
   }
 
-  private async prepareSketch(entry: NearbyFacility<DisplayFacility>): Promise<void> {
+  /** 약도 모델 생성(위치·대상·축척·heading 스냅샷) — 도로선은 같은 위치면 캐시를 쓴다 */
+  private async prepareSketch(entry: NearbyFacility<DisplayFacility>, heading: number | null): Promise<void> {
     const loc = this.location!
     const center = { lat: loc.latitude, lon: loc.longitude }
-    const target = { lat: entry.facility.lat, lon: entry.facility.lon }
+    const centerKey = this.centerKeyFor(loc)
     let lines: RoadLine[] | null = null
-    try {
-      lines = this.deps.loadRoadLines ? await this.deps.loadRoadLines(center.lat, center.lon) : null
-    } catch {
-      lines = null
+    if (this.roadLines !== undefined && this.roadCacheKey === centerKey) {
+      lines = this.roadLines
+    } else {
+      try {
+        lines = this.deps.loadRoadLines ? await this.deps.loadRoadLines(center.lat, center.lon) : null
+      } catch {
+        lines = null
+      }
+      this.roadCacheKey = centerKey
+      this.roadLines = lines
     }
+    const span = sketchSpanForDistance(entry.distanceM)
     this.sketch = buildSketchModel({
-      center, self: center, target, lines, width: SKETCH_WIDTH, height: SKETCH_HEIGHT, spanM: 500,
+      center,
+      self: center,
+      target: { lat: entry.facility.lat, lon: entry.facility.lon },
+      lines,
+      width: SKETCH_WIDTH,
+      height: SKETCH_HEIGHT,
+      spanM: span,
+      headingDeg: heading,
     })
-    this.sketchKey = this.sketchKeyFor(loc, entry.facility.id)
+    this.sketchFacilityId = entry.facility.id
+    this.sketchCenterKey = centerKey
+    this.sketchSpan = span
+    this.sketchHeading = heading
+    this.sketchKey = `${centerKey}|${entry.facility.id}|${span}|${heading == null ? 'N' : Math.round(heading)}`
   }
 
-  /** 약도 재생성은 위치·대상이 바뀐 경우에만 — 방위만 바뀌었을 때는 텍스트(화살표)만 갱신한다 */
+  /**
+   * 약도 재생성 조건(v0.3.0): 위치(~11m 격자)·대상·축척이 바뀌었거나, heading 이 기준에서 15° 이상 돌았거나,
+   * 기준(north↔heading)이 바뀌었을 때만. 그 사이에는 같은 약도 이미지를 유지한다.
+   */
   private async prepareSketchIfNeeded(entry: NearbyFacility<DisplayFacility>): Promise<void> {
     const loc = this.location
     if (!loc) return
-    const key = this.sketchKeyFor(loc, entry.facility.id)
-    if (this.sketch && this.sketchKey === key) return
-    await this.prepareSketch(entry)
+    const cur = this.currentHeading()
+    const centerKey = this.centerKeyFor(loc)
+    const span = sketchSpanForDistance(entry.distanceM)
+    const sameFrame = this.sketch != null && this.sketchFacilityId === entry.facility.id && this.sketchCenterKey === centerKey && this.sketchSpan === span
+    if (sameFrame) {
+      const basisChanged = (cur == null) !== (this.sketchHeading == null)
+      const rotated = cur != null && this.sketchHeading != null && headingDeltaDeg(this.sketchHeading, cur) >= SKETCH_MIN_ROTATE_DEG
+      if (!basisChanged && !rotated) return
+    }
+    await this.prepareSketch(entry, cur)
   }
 
   private async openMove(): Promise<void> {
     const entry = this.selectedEntry()
     if (!entry) return
-    await this.prepareSketch(entry)
+    this.moveStartDistanceM = entry.distanceM
+    this.prevArrowIndex = null
+    await this.prepareSketch(entry, this.currentHeading())
     this.view = 'move'
     await this.renderPage()
   }
@@ -810,81 +1050,149 @@ export class ToiletGlassesPlugin {
   }
 
   // ------------------------------------------------------------------------- page build
-  private opts() {
+  private opts(): ViewOpts {
     const loc = this.location
-    const fresh = headingIsFresh(loc, this.now().getTime())
+    const h = this.currentHeading()
     return {
       lang: this.lang,
       now: this.now(),
       imperial: this.deps.imperial,
-      headingFresh: fresh,
-      headingDeg: fresh ? loc?.heading ?? null : null,
+      headingFresh: h != null,
+      headingDeg: h,
       accuracyM: loc?.accuracy ?? 0,
+      startDistanceM: this.moveStartDistanceM,
+      prevArrowIndex: this.prevArrowIndex,
+      measured: this.flags.measuredTextLayout,
+    }
+  }
+
+  private loadingSpec(): PageSpec {
+    const v = buildLoadingView(this.lang)
+    return {
+      kind: 'loading',
+      texts: [
+        { id: CID.loadingTitle, name: 'loadingTitle', x: 24, y: 90, w: 528, h: 27, content: v.title, textColor: 4 },
+        { id: CID.loadingState, name: 'loadingState', x: 24, y: 117, w: 528, h: 27, content: v.state, textColor: 3 },
+        { id: CID.loadingBar, name: 'loadingBar', x: 24, y: 153, w: 528, h: 27, content: v.bar, textColor: 3, capture: true },
+      ],
+    }
+  }
+
+  private messageSpec(): PageSpec {
+    const v = buildMessageView(this.lang, this.messageMain, this.messageSub)
+    return {
+      kind: 'message',
+      texts: [
+        {
+          id: CID.msgCard, name: 'msgCard', x: 24, y: 92, w: 528, h: 92, content: v.title, textColor: 4, capture: true,
+          borderWidth: 1, borderColor: 9, borderRadius: 8, paddingLength: 14,
+        },
+        { id: CID.msgSub, name: 'msgSub', x: 40, y: 132, w: 496, h: 27, content: v.sub, textColor: 2 },
+      ],
+    }
+  }
+
+  private listSpec(opts: ViewOpts): PageSpec {
+    const v = buildListView(this.entries, opts)
+    return {
+      kind: 'list',
+      texts: [
+        { id: CID.listHeader, name: 'listHeader', x: 0, y: 0, w: 576, h: 27, content: v.header, textColor: 4 },
+        { id: CID.listSep, name: 'listSep', x: 0, y: 27, w: 576, h: 27, content: v.separator, textColor: 2 },
+        { id: CID.listHint, name: 'listHint', x: 0, y: 260, w: 576, h: 27, content: v.hint, textColor: 2 },
+      ],
+      list: {
+        id: CID.list, name: 'list', x: 0, y: 56, w: 576, h: v.listHeight,
+        items: v.rows.map((r) => guardText(r, { maxBytes: 120, wrap: false })),
+        borderWidth: 1, borderColor: 8, borderRadius: 6, paddingLength: 4,
+      },
+    }
+  }
+
+  private detailSpec(entry: NearbyFacility<DisplayFacility>, opts: ViewOpts): PageSpec {
+    const v = buildDetailView(entry, opts)
+    return {
+      kind: 'detail',
+      texts: [
+        {
+          id: CID.detailCard, name: 'detailCard', x: 0, y: 0, w: 576, h: 68, content: `${v.cardTitle}\n${v.cardDir}`, textColor: 4, capture: true,
+          borderWidth: 1, borderColor: 9, borderRadius: 6, paddingLength: 6,
+        },
+        { id: CID.detailBody, name: 'detailBody', x: 8, y: 70, w: 560, h: 82, content: v.body.join('\n'), textColor: 3 },
+        { id: CID.detailSep, name: 'detailSep', x: 0, y: 153, w: 576, h: 27, content: '─'.repeat(28), textColor: 2 },
+        { id: CID.detailCredit, name: 'detailCredit', x: 8, y: 180, w: 560, h: 54, content: v.credit.join('\n'), textColor: 2 },
+        { id: CID.detailHint, name: 'detailHint', x: 8, y: 236, w: 560, h: 27, content: v.hint, textColor: 3 },
+      ],
+    }
+  }
+
+  private moveLegacySpec(entry: NearbyFacility<DisplayFacility>, opts: ViewOpts): PageSpec {
+    const head = buildMoveHeaderLegacy(entry, opts)
+    const footer = buildMoveFooter(entry, opts)
+    return {
+      kind: 'move',
+      texts: [
+        {
+          id: CID.moveTop, name: 'moveTop', x: 0, y: 0, w: 576, h: 48, capture: true, textColor: 4,
+          content: guardText(`${head.top}\n${head.sub}`, { maxBytes: 300, maxLines: 2 }),
+        },
+        { id: CID.moveBottom, name: 'moveBottom', x: 0, y: 192, w: 576, h: 96, content: guardText(footer.join('\n'), { maxBytes: 500 }) },
+      ],
+      images: [{ id: CID.sketchLegacy, name: 'sketch', x: (576 - SKETCH_WIDTH) / 2, y: 48, w: SKETCH_WIDTH, h: SKETCH_HEIGHT }],
+    }
+  }
+
+  private moveSpec(entry: NearbyFacility<DisplayFacility>, opts: ViewOpts): PageSpec {
+    if (!this.flags.largeArrow) return this.moveLegacySpec(entry, opts)
+    const header = buildMoveHeader(entry, opts)
+    this.prevArrowIndex = header.arrowIndex16 // 히스테리시스 기준 = 마지막으로 표시한 화살표 구간
+    this.dialModel = header.arrived
+      ? { mode: 'target', arrowDeg: 0, distanceText: '' }
+      : { mode: 'arrow', arrowDeg: header.arrowDeg, distanceText: header.distanceText }
+    const body = buildMoveBody(entry, opts)
+    const infoLines = [body.status, ...(body.progress ? [body.progress] : []), body.disclaimer]
+    const stateLines = wrapTextPx(header.state, 156).slice(0, 2)
+    return {
+      kind: 'move',
+      texts: [
+        { id: CID.dirWord, name: 'dirWord', x: 132, y: 0, w: 156, h: 27, content: fitLinePx(header.word, 156), textColor: 4, zOrderIndex: 1 },
+        { id: CID.dirState, name: 'dirState', x: 132, y: 27, w: 156, h: 54, content: stateLines.join('\n'), textColor: 3, capture: true, zOrderIndex: 2 },
+        { id: CID.dirBasis, name: 'dirBasis', x: 132, y: 81, w: 156, h: 27, content: fitLinePx(header.basis, 156), textColor: 2, zOrderIndex: 3 },
+        { id: CID.bodyName, name: 'bodyName', x: 0, y: 144, w: 576, h: 27, content: body.name, textColor: 3, zOrderIndex: 5 },
+        { id: CID.bodyInfo, name: 'bodyInfo', x: 0, y: 171, w: 576, h: 81, content: infoLines.join('\n'), textColor: 2, zOrderIndex: 6 },
+        { id: CID.hintMove, name: 'hintMove', x: 0, y: 252, w: 576, h: 27, content: body.hint, textColor: 1, zOrderIndex: 7 },
+      ],
+      images: [
+        { id: CID.dial, name: 'dial', x: 0, y: 0, w: DIAL_WIDTH, h: DIAL_HEIGHT, zOrderIndex: 0 },
+        { id: CID.sketch, name: 'sketch', x: 288, y: 0, w: SKETCH_WIDTH, h: SKETCH_HEIGHT, zOrderIndex: 4 },
+      ],
     }
   }
 
   buildSpec(): PageSpec {
-    const lang = this.langOf()
-    if (this.view === 'loading') {
-      return {
-        kind: 'text',
-        texts: [{ id: CONTAINER.body, name: 'body', x: 0, y: 0, w: 576, h: 288, content: guardText(t(lang, 'loading')), capture: true }],
-      }
-    }
-    if (this.view === 'message') {
-      return {
-        kind: 'text',
-        texts: [{ id: CONTAINER.body, name: 'body', x: 0, y: 0, w: 576, h: 288, content: guardText(this.messageLines().join('\n')), capture: true }],
-      }
-    }
-    if (this.view === 'list') {
-      const rows = buildListRows(this.entries, this.opts(), 6)
-      return {
-        kind: 'list',
-        texts: [
-          { id: CONTAINER.header, name: 'header', x: 0, y: 0, w: 576, h: 40, content: guardText(t(lang, 'listTitle'), { maxBytes: 120, maxLines: 1 }) },
-          { id: CONTAINER.hint, name: 'hint', x: 0, y: 234, w: 576, h: 54, content: guardText(t(lang, 'hintList'), { maxBytes: 200, maxLines: 2 }) },
-        ],
-        list: { id: CONTAINER.list, name: 'list', x: 0, y: 44, w: 576, h: 188, items: rows.map((r) => guardText(r, { maxBytes: 120, wrap: false })) },
-      }
-    }
+    if (this.view === 'loading') return this.loadingSpec()
+    if (this.view === 'message') return this.messageSpec()
+    const opts = this.opts()
+    if (this.view === 'list') return this.listSpec(opts)
     const entry = this.selectedEntry()
-    if (this.view === 'detail' && entry) {
-      const lines = buildDetailLines(entry, this.opts())
-      return {
-        kind: 'text',
-        texts: [{ id: CONTAINER.body, name: 'body', x: 0, y: 0, w: 576, h: 288, content: guardText(lines.join('\n')), capture: true }],
-      }
-    }
-    if (this.view === 'move' && entry) {
-      const head = buildMoveHeader(entry, this.opts())
-      const footer = buildMoveFooter(entry, this.opts())
-      return {
-        kind: 'move',
-        texts: [
-          { id: CONTAINER.moveTop, name: 'moveTop', x: 0, y: 0, w: 576, h: 48, content: guardText(`${head.top}\n${head.sub}`, { maxBytes: 300, maxLines: 2 }), capture: true },
-          { id: CONTAINER.moveBottom, name: 'moveBottom', x: 0, y: 192, w: 576, h: 96, content: guardText(footer.join('\n'), { maxBytes: 500 }) },
-        ],
-        image: { id: CONTAINER.image, name: 'sketch', x: (576 - SKETCH_WIDTH) / 2, y: 48, w: SKETCH_WIDTH, h: SKETCH_HEIGHT },
-      }
-    }
-    return {
-      kind: 'text',
-      texts: [{ id: CONTAINER.body, name: 'body', x: 0, y: 0, w: 576, h: 288, content: guardText(t(lang, 'loading')), capture: true }],
-    }
+    if (this.view === 'detail' && entry) return this.detailSpec(entry, opts)
+    if (this.view === 'move' && entry) return this.moveSpec(entry, opts)
+    return this.loadingSpec()
   }
 
-  private specSignature(spec: PageSpec): string {
-    return JSON.stringify({ k: spec.kind, t: spec.texts.map((x) => [x.id, x.content]), l: spec.list?.items ?? null, img: spec.image?.id ?? null })
-  }
-
+  /** 레이아웃 서명 — 컨테이너 구성(종류·id·이름·좌표·크기·테두리)이 바뀔 때만 rebuildPageContainer */
   private layoutSignature(spec: PageSpec): string {
-    return JSON.stringify({ k: spec.kind, ids: spec.texts.map((x) => x.id), l: spec.list ? spec.list.items.length : null, img: spec.image?.id ?? null })
+    return JSON.stringify({
+      k: spec.kind,
+      t: spec.texts.map((x) => [x.id, x.name, x.x, x.y, x.w, x.h]),
+      l: spec.list ? [spec.list.id, spec.list.x, spec.list.y, spec.list.w, spec.list.h, spec.list.items.length] : null,
+      img: (spec.images ?? []).map((im) => [im.id, im.name, im.x, im.y, im.w, im.h]),
+    })
   }
 
   /**
    * 시작 화면 생성(v0.2.1) — 반환 코드를 확인한다.
-   * 0(success) 이 아니면 재시도하고, 그래도 실패하면 폰 진단 화면에 결과 코드·메시지를 남긴다.
+   * 0(success) 가 아니면 재시도하고, 그래도 실패하면 폰 진단 화면에 결과 코드·메시지를 남긴다.
    */
   private async createStartUpPage(page: ReturnType<typeof toSdkPage>): Promise<boolean> {
     const payload = new CreateStartUpPageContainer(toPagePayload(page))
@@ -932,7 +1240,7 @@ export class ToiletGlassesPlugin {
         const ok = await this.createStartUpPage(page)
         if (!ok) return false
         this.lastSpec = spec
-        this.pushedSketchKey = ''
+        this.pushedImageKeys.clear()
       } else {
         const prev = this.lastSpec
         const layoutChanged = !prev || this.layoutSignature(prev) !== this.layoutSignature(spec)
@@ -940,7 +1248,7 @@ export class ToiletGlassesPlugin {
         if (layoutChanged || listChanged) {
           const rebuilt = await this.bridge.rebuildPageContainer(new RebuildPageContainer(toPagePayload(page)))
           if (rebuilt === false) this.recordError('rebuildPageContainer', 'false 반환')
-          this.pushedSketchKey = ''
+          this.pushedImageKeys.clear()
           this.lockFor()
         } else if (prev) {
           for (const tx of spec.texts) {
@@ -959,13 +1267,13 @@ export class ToiletGlassesPlugin {
         }
         this.lastSpec = spec
       }
-      if (spec.image) await this.pushSketch()
+      if (spec.images && spec.images.length > 0) this.queuePageImages(spec)
     } catch (e) {
       this.recordError('renderPage', e)
       return false
     }
     const loc = this.location
-    if (loc) this.lastRenderedLoc = { lat: loc.latitude, lon: loc.longitude, heading: this.freshHeadingOf(loc) }
+    if (loc) this.lastRenderedLoc = { lat: loc.latitude, lon: loc.longitude, heading: this.currentHeading() }
     this.diag.renderCount++
     this.diag.view = this.view
     this.diag.glassesSummary = summarizeSpec(spec)
@@ -973,33 +1281,82 @@ export class ToiletGlassesPlugin {
     return true
   }
 
-  /**
-   * 약도 이미지 전송 — updateImageRawData 는 동시 전송 금지(Even Hub 문서).
-   * 전송 중 새 약도가 준비되면 끝난 뒤 최신 약도 한 번만 보낸다. 같은 약도는 다시 보내지 않는다.
-   */
-  private async pushSketch(): Promise<void> {
-    if (!this.sketch || !this.bridge.updateImageRawData) return
-    if (this.pushedSketchKey && this.pushedSketchKey === this.sketchKey) return
-    if (this.sketchPushing) {
-      this.sketchDirty = true
+  /** 이번 페이지의 이미지 컨테이너별로 최신 렌더 1건을 대기열에 넣는다(이미 같으면 생략) */
+  private queuePageImages(spec: PageSpec): void {
+    for (const im of spec.images ?? []) {
+      if (im.name === 'dial' && this.dialModel) {
+        const model: DialModel = { ...this.dialModel }
+        const key = `${im.w}x${im.h}|${dialModelKey(model)}|${this.flags.largeArrow ? 'B' : 'L'}`
+        this.queueImage({ id: im.id, name: im.name, key, raw: () => dialRawBytes(model, im.w, im.h) })
+      } else if (im.name === 'sketch' && this.sketch) {
+        const model = this.sketch
+        const key = `${this.sketchKey}|${im.x},${im.y},${im.w},${im.h}`
+        this.queueImage({ id: im.id, name: im.name, key, raw: () => sketchRawBytes(model, im.w, im.h) })
+      }
+    }
+  }
+
+  private queueImage(task: ImageTask): void {
+    if (!this.bridge.updateImageRawData) return
+    if (this.pushedImageKeys.get(task.id) === task.key) {
+      this.pendingImages.delete(task.id)
       return
     }
-    this.sketchPushing = true
+    // 컨테이너당 최신 1개만 대기
+    this.pendingImages.set(task.id, task)
+    void this.drainImageQueue()
+  }
+
+  private scheduleImageDrain(waitMs: number): void {
+    if (this.imageTimer) return
+    this.imageTimer = setTimeout(() => {
+      this.imageTimer = null
+      void this.drainImageQueue()
+    }, Math.max(1, waitMs))
+  }
+
+  /**
+   * 이미지 전송 — updateImageRawData 는 동시 전송 금지(Even Hub 문서). 한 번에 1건만 보내고,
+   * 같은 컨테이너에서 대기 중인 것은 최신 1개로 합친다. 컨테이너별 최소 간격(기본 1초)을 지킨다.
+   */
+  private async drainImageQueue(): Promise<void> {
+    if (this.imageSending || !this.bridge.updateImageRawData) return
+    this.imageSending = true
+    const send = this.bridge.updateImageRawData.bind(this.bridge)
     try {
-      do {
-        this.sketchDirty = false
-        const key = this.sketchKey
-        const raw = sketchRawBytes(this.sketch, SKETCH_WIDTH, SKETCH_HEIGHT)
-        await this.bridge.updateImageRawData(
-          new ImageRawDataUpdate({ containerID: CONTAINER.image, containerName: 'sketch', imageData: raw }),
-        )
-        this.pushedSketchKey = key
-      } while (this.sketchDirty && this.sketch && this.bridge.updateImageRawData)
+      while (this.pendingImages.size > 0) {
+        const nowMs = this.now().getTime()
+        let next: ImageTask | null = null
+        let waitMs = Infinity
+        for (const task of this.pendingImages.values()) {
+          const last = this.lastImagePushAt.get(task.id)
+          if (last == null) {
+            next = task
+            break
+          }
+          const elapsed = nowMs - last
+          if (elapsed >= this.imageMinIntervalMs) {
+            next = task
+            break
+          }
+          waitMs = Math.min(waitMs, this.imageMinIntervalMs - elapsed)
+        }
+        if (!next) {
+          this.scheduleImageDrain(waitMs)
+          break
+        }
+        this.pendingImages.delete(next.id)
+        if (this.pushedImageKeys.get(next.id) === next.key) continue
+        const raw = next.raw()
+        await send(new ImageRawDataUpdate({ containerID: next.id, containerName: next.name, imageData: raw as number[] }))
+        this.pushedImageKeys.set(next.id, next.key)
+        this.lastImagePushAt.set(next.id, this.now().getTime())
+      }
     } catch (e) {
-      /* 약도 전송 실패는 화면 텍스트로 계속 동작 */
+      /* 이미지 전송 실패는 화면 텍스트로 계속 동작 */
       this.recordError('updateImageRawData', e)
     } finally {
-      this.sketchPushing = false
+      this.imageSending = false
     }
   }
 }
