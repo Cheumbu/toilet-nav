@@ -2,7 +2,7 @@ import { gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import type { DataSource } from '../src/config.ts'
 import { MemoryLayerCache } from '../src/data/cache.ts'
-import { ToiletDataLoader, regionForLocation, selectPacksForPoint } from '../src/data/loader.ts'
+import { ToiletDataLoader, selectPacksForPoint } from '../src/data/loader.ts'
 import { DataLoadError, fetchJsonWithFallback } from '../src/data/sources.ts'
 
 const SRC: DataSource[] = [
@@ -18,11 +18,13 @@ function pathOf(url: string): string {
   return u.pathname.replace(/^\/toilet-nav\//, '')
 }
 
-function makeFetch(routes: { pages?: Record<string, Resp>; jsdelivr?: Record<string, Resp> }) {
+function makeFetch(routes: { pages?: Record<string, Resp>; jsdelivr?: Record<string, Resp> }, sent?: string[]) {
   return (async (url: string) => {
     const host = new URL(url).host
+    const p = pathOf(url)
+    sent?.push(p)
     const table = host === 'cdn.jsdelivr.net' ? routes.jsdelivr ?? {} : routes.pages ?? {}
-    const r = table[pathOf(url)]
+    const r = table[p]
     if (!r) return new Response('not found', { status: 404 })
     const body = typeof r.body === 'string' ? new TextEncoder().encode(r.body) : r.body
     return new Response(body as unknown as BodyInit, { status: r.status ?? 200 })
@@ -37,7 +39,33 @@ function packGz(p: string, v: string, items: unknown[][]): Uint8Array {
   return new Uint8Array(gzipSync(Buffer.from(JSON.stringify({ p, v, cell: 0.01, tiles: ['t1'], items }))))
 }
 
-const ODBL_MANIFEST = JSON.stringify({ layer: 'odbl', dataset: 'toilet-nav', license: 'ODbL-1.0', attribution: { osm: '© OpenStreetMap contributors (ODbL 1.0)' }, version: 'v1', regions: { kr: { index: 'regions/kr/index.json' } } })
+// 글로벌 공간 인덱스(v0.5.0) 픽스처 — 0.25° 셀 키는 row_col (row=floor((lat+90)/0.25), col=floor((lon+180)/0.25))
+//   서울(37.5665,126.978) → 510_1227 · 파리(48.8566,2.3522) → 555_729 · 스트라스부르(48.5734,7.7521) → 554_751
+const GEOINDEX_DOC = {
+  dataset: 'toilet-nav-geoindex',
+  schema_version: 1,
+  version: '2026.12.27.3',
+  grid_deg: 0.25,
+  tile_deg: 0.05,
+  packs: [
+    ['kr', 'p1', 'packs/p1.aaaa.json.gz', 1, 1, [37.55, 126.96, 37.59, 127.0]],
+    ['fr', 'pfr', 'packs/pfr.cccc.json.gz', 1, 1, [48.85, 2.34, 48.87, 2.36]],
+    ['fr', 'pfr_border', 'packs/pfrb.dddd.json.gz', 1, 1, [48.57, 7.74, 48.58, 7.76]],
+    ['de', 'pde_border', 'packs/pdeb.eeee.json.gz', 1, 1, [48.56, 7.75, 48.59, 7.78]],
+  ],
+  cells: {
+    '510_1227': '0',
+    '555_729': '1',
+    '554_751': '2,3',
+  },
+}
+const GEOINDEX_GZ = new Uint8Array(gzipSync(Buffer.from(JSON.stringify(GEOINDEX_DOC))))
+
+const ODBL_MANIFEST = JSON.stringify({
+  layer: 'odbl', dataset: 'toilet-nav', license: 'ODbL-1.0', attribution: { osm: '© OpenStreetMap contributors (ODbL 1.0)' },
+  version: '2026.12.27.3', regions: { kr: { index: 'regions/kr/index.json' } },
+  geoindex: { schema_version: 1, file: 'geoindex.json.gz', grid_deg: 0.25, packs: 4, cells: 3 },
+})
 const ODBL_INDEX = JSON.stringify({ region: 'kr', data_version: 'kr-v1', count: 1, packs: [{ p: 'p1', f: 'packs/p1.aaaa.json.gz', b: 1, n: 1, bb: [37.55, 126.96, 37.59, 127.0] }] })
 const SEOUL_MANIFEST = JSON.stringify({ layer: 'public-seoul', dataset: 'toilet-nav-seoul', license: 'KOGL-1.0-Attribution', attribution: { seoul_kogl: '서울특별시 공공누리 제1유형' }, version: 'v1', regions: { kr: { index: 'regions/kr/index.json' } } })
 const SEOUL_INDEX = JSON.stringify({ region: 'kr', data_version: 'kr-v1', count: 1, packs: [{ p: 's1', f: 'packs/s1.bbbb.json.gz', b: 1, n: 1, bb: [37.55, 126.96, 37.59, 127.0] }] })
@@ -45,11 +73,18 @@ const SEOUL_INDEX = JSON.stringify({ region: 'kr', data_version: 'kr-v1', count:
 function standardRoutes(): { pages: Record<string, Resp>; jsdelivr: Record<string, Resp> } {
   const odblPack = packGz('p1', 'kr-v1', [packRow('osm:n1', 37.5665, 126.978, '광화문 공중화장실', ['osm:n1'])])
   const seoulPack = packGz('s1', 'kr-v1', [packRow('pub:seoul-ssm:r1', 37.56652, 126.97803, '광화문 화장실', ['pub:seoul-ssm:r1', 'moe:9'])])
+  const parisPack = packGz('pfr', 'fr-v1', [packRow('osm:w9', 48.8566, 2.3522, 'Paris toilet', ['osm:w9'])])
+  const frBorderPack = packGz('pfr_border', 'fr-v1', [packRow('osm:wfr1', 48.5735, 7.7523, 'Strasbourg toilet', ['osm:wfr1'])])
+  const deBorderPack = packGz('pde_border', 'de-v1', [packRow('osm:wde1', 48.5736, 7.7535, 'Kehl toilet', ['osm:wde1'])])
   return {
     pages: {
       'odbl/manifest.json': { body: ODBL_MANIFEST },
+      'odbl/geoindex.json.gz': { body: GEOINDEX_GZ },
       'odbl/regions/kr/index.json': { body: ODBL_INDEX },
       'odbl/regions/kr/packs/p1.aaaa.json.gz': { body: odblPack },
+      'odbl/regions/fr/packs/pfr.cccc.json.gz': { body: parisPack },
+      'odbl/regions/fr/packs/pfrb.dddd.json.gz': { body: frBorderPack },
+      'odbl/regions/de/packs/pdeb.eeee.json.gz': { body: deBorderPack },
       'public-seoul/manifest.json': { body: SEOUL_MANIFEST },
       'public-seoul/regions/kr/index.json': { body: SEOUL_INDEX },
       'public-seoul/regions/kr/packs/s1.bbbb.json.gz': { body: seoulPack },
@@ -80,18 +115,23 @@ describe('원천 폴백 (GitHub Pages → jsDelivr)', () => {
   })
 })
 
-describe('ToiletDataLoader — 레이어 분리 로드·런타임 표시 묶음·캐시', () => {
-  it('odbl + public-seoul 별도 fetch → 메모리에서만 ≤30m·name_key 묶음', async () => {
-    const loader = new ToiletDataLoader({ sources: SRC, cache: new MemoryLayerCache(), fetchImpl: makeFetch(standardRoutes()) })
+describe('ToiletDataLoader — 레이어 분리 로드·글로벌 공간 인덱스·런타임 표시 묶음·캐시', () => {
+  it('odbl + public-seoul 별도 fetch → 메모리에서만 ≤30m·name_key 묶음 (글로벌 인덱스 경유)', async () => {
+    const sent: string[] = []
+    const loader = new ToiletDataLoader({ sources: SRC, cache: new MemoryLayerCache(), fetchImpl: makeFetch(standardRoutes(), sent) })
     const res = await loader.loadFacilitiesAround(37.5665, 126.978)
     expect(res.layersLoaded).toEqual(['odbl', 'public-seoul'])
     expect(res.sourcesUsed).toContain('github-pages')
     expect(res.region).toBe('kr')
+    expect(res.regions).toEqual(['kr'])
     expect(res.facilities).toHaveLength(1)
     expect(res.facilities[0].id).toBe('pub:seoul-ssm:r1')
     expect(res.facilities[0].sourceBadge).toBe('seoul-detail')
     expect(res.facilities[0].alsoIn).toEqual(['odbl'])
     expect(res.facilities[0].layer).toBe('public-seoul')
+    // v0.5.0 — 지역 인덱스(odbl/regions/kr/index.json) 대신 글로벌 공간 인덱스를 받는다
+    expect(sent).toContain('odbl/geoindex.json.gz')
+    expect(sent).not.toContain('odbl/regions/kr/index.json')
   })
 
   it('서울 레이어 실패해도 ODbL 레이어만으로 정상 동작', async () => {
@@ -105,16 +145,40 @@ describe('ToiletDataLoader — 레이어 분리 로드·런타임 표시 묶음�
     expect(res.errors.some((e) => e.startsWith('public-seoul'))).toBe(true)
   })
 
-  it('한국 밖 위치에는 서울 레이어를 로드하지 않는다', async () => {
-    const routes = standardRoutes()
-    // 파리 지역 팩·인덱스 추가
-    routes.pages['odbl/regions/fr/index.json'] = { body: JSON.stringify({ region: 'fr', data_version: 'fr-v1', count: 1, packs: [{ p: 'pfr', f: 'packs/pfr.cccc.json.gz', b: 1, n: 1, bb: [48.85, 2.34, 48.87, 2.36] }] }) }
-    routes.pages['odbl/regions/fr/packs/pfr.cccc.json.gz'] = { body: packGz('pfr', 'fr-v1', [packRow('osm:w9', 48.8566, 2.3522, 'Paris toilet', ['osm:w9'])]) }
-    const loader = new ToiletDataLoader({ sources: SRC, cache: new MemoryLayerCache(), fetchImpl: makeFetch(routes) })
+  it('한국 밖 위치(파리)에는 서울 레이어를 요청하지 않는다 — region fr, odbl 만', async () => {
+    const sent: string[] = []
+    const loader = new ToiletDataLoader({ sources: SRC, cache: new MemoryLayerCache(), fetchImpl: makeFetch(standardRoutes(), sent) })
     const res = await loader.loadFacilitiesAround(48.8566, 2.3522)
     expect(res.region).toBe('fr')
+    expect(res.regions).toEqual(['fr'])
     expect(res.layersLoaded).toEqual(['odbl'])
     expect(res.facilities[0].id).toBe('osm:w9')
+    expect(sent.some((p) => p.startsWith('public-seoul/'))).toBe(false)
+    expect(sent).toContain('odbl/regions/fr/packs/pfr.cccc.json.gz')
+  })
+
+  it('국경(스트라스부르) — 0.25° 셀의 양쪽 나라 팩(FR·DE)을 함께 불러온다', async () => {
+    const routes = standardRoutes()
+    // 두 팩 모두 시설 1곳씩, 각각 반경 안
+    routes.pages['odbl/regions/fr/packs/pfrb.dddd.json.gz'] = {
+      body: packGz('pfr_border', 'fr-v1', [packRow('osm:wfr1', 48.5735, 7.7523, 'Strasbourg toilet', ['osm:wfr1'])]),
+    }
+    const loader = new ToiletDataLoader({ sources: SRC, cache: new MemoryLayerCache(), fetchImpl: makeFetch(routes) })
+    const res = await loader.loadFacilitiesAround(48.5734, 7.7521)
+    expect(res.layersLoaded).toEqual(['odbl'])
+    expect(res.regions.slice().sort()).toEqual(['de', 'fr'])
+    expect(res.facilities.map((f) => f.id).sort()).toEqual(['osm:wde1', 'osm:wfr1'])
+    expect(res.errors).toEqual([])
+  })
+
+  it('바다 등 반경 안에 팩이 전혀 없으면 오류 없이 빈 목록 (자동 장거리 추천 없음)', async () => {
+    const loader = new ToiletDataLoader({ sources: SRC, cache: new MemoryLayerCache(), fetchImpl: makeFetch(standardRoutes()) })
+    const res = await loader.loadFacilitiesAround(0, -150)
+    expect(res.facilities).toEqual([])
+    expect(res.regions).toEqual([])
+    expect(res.region).toBeNull()
+    expect(res.layersLoaded).toEqual(['odbl'])
+    expect(res.errors).toEqual([])
   })
 
   it('네트워크가 모두 끊겨도 캐시(IndexedDB 대체 메모리)로 로드', async () => {
@@ -139,18 +203,15 @@ describe('ToiletDataLoader — 레이어 분리 로드·런타임 표시 묶음�
     expect(res.sourcesUsed).toEqual(['jsdelivr'])
     expect(res.layersLoaded).toEqual(['odbl', 'public-seoul'])
   })
+
+  it('잘못된 좌표는 오류(검색하지 않음)', async () => {
+    const loader = new ToiletDataLoader({ sources: SRC, cache: new MemoryLayerCache(), fetchImpl: makeFetch(standardRoutes()) })
+    await expect(loader.loadFacilitiesAround(95, 200)).rejects.toThrow()
+    await expect(loader.loadFacilitiesAround(NaN, 0)).rejects.toThrow()
+  })
 })
 
-describe('지역·팩 선택', () => {
-  it('regionForLocation', () => {
-    expect(regionForLocation(35.1152, 129.0422)).toBe('kr')
-    expect(regionForLocation(48.8566, 2.3522)).toBe('fr')
-    expect(regionForLocation(35.6812, 139.7671)).toBe('jp')
-    expect(regionForLocation(37.5759, 126.9769)).toBe('kr')
-    expect(regionForLocation(95, 200)).toBeNull() // 잘못된 좌표
-    expect(regionForLocation(NaN, 0)).toBeNull()
-  })
-
+describe('지역 인덱스 팩 선택 (서울 레이어 전용 selectPacksForPoint)', () => {
   it('selectPacksForPoint — bb 거리순, 반경 밖이면 가장 가까운 1개', () => {
     const idx = {
       region: 'kr', data_version: 'v', cell_deg: 0.01, tile_deg: 0.05, count: 2, columns: [],
@@ -190,8 +251,19 @@ describe('roads 로더 — 번들 lazy fetch, 실패 시 null (점 약도)', () 
     expect(await loader.loadRoadLinesAround(TILE_LAT, TILE_LON)).toBeNull()
   })
 
-  it('한국 밖이면 roads 를 요청하지 않는다', async () => {
-    const loader = new ToiletDataLoader({ sources: SRC, cache: new MemoryLayerCache(), fetchImpl: makeFetch({}) })
+  it('한국 밖이면 roads 를 요청하지 않는다(0회)', async () => {
+    const sent: string[] = []
+    const loader = new ToiletDataLoader({ sources: SRC, cache: new MemoryLayerCache(), fetchImpl: makeFetch({ pages: {}, jsdelivr: {} }, sent) })
     expect(await loader.loadRoadLinesAround(48.8566, 2.3522)).toBeNull()
+    expect(sent).toEqual([])
+  })
+
+  it('도쿄·뉴욕·시드니 등 해외에서도 roads 요청 0회 → null', async () => {
+    const sent: string[] = []
+    const loader = new ToiletDataLoader({ sources: SRC, cache: new MemoryLayerCache(), fetchImpl: makeFetch({ pages: {} }, sent) })
+    for (const [lat, lon] of [[35.6812, 139.7671], [40.7128, -74.006], [-33.8688, 151.2093], [22.2783, 114.1747]] as const) {
+      expect(await loader.loadRoadLinesAround(lat, lon)).toBeNull()
+    }
+    expect(sent).toEqual([])
   })
 })

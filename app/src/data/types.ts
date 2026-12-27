@@ -67,6 +67,22 @@ export interface RegionManifestEntry {
   unchanged_in_this_version?: boolean
 }
 
+export interface GeoIndexManifestMeta {
+  schema_version?: number
+  /** odbl 레이어 루트 기준 파일명 (예: geoindex.<sha12>.json.gz) */
+  file: string
+  sha256?: string
+  bytes?: number
+  grid_deg?: number
+  tile_deg?: number
+  packs?: number
+  cells?: number
+  pack_refs?: number
+  max_packs_per_cell?: number
+  built_at?: string
+  note?: string
+}
+
 export interface LayerManifest {
   layer: LayerId
   dataset: string
@@ -83,5 +99,7 @@ export interface LayerManifest {
   tile_deg: number
   columns: string[]
   stats: { regions: number; items: number; packs: number; pack_bytes: number }
+  /** v0.5.0 — odbl 글로벌 공간 인덱스(0.25° 셀 → 팩) 메타 */
+  geoindex?: GeoIndexManifestMeta
   regions: Record<string, RegionManifestEntry>
 }

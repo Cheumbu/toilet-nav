@@ -49,6 +49,8 @@ export interface ViewOpts {
   prevArrowIndex?: number | null
   /** 실측 폭 레이아웃(기본 true). false → v0.2.1 26단위 가드 롤백 */
   measured?: boolean
+  /** v0.5.0 — 이 위치에 간선 도로 약도 데이터가 없음(해외·roads 실패): `도로 약도 없음 · 직선 안내` 표기 */
+  noRoads?: boolean
 }
 
 // ------------------------------------------------------------------ 공통 상수 (576×288 · 줄높이 27px)
@@ -367,7 +369,7 @@ export function buildMoveBody(entry: DisplayEntry, opts: ViewOpts): MoveBody {
     name: fitLinePx(facilityName(entry.facility, lang), MOVE_TEXT_PX),
     status: fitLinePx(detailStatusText(lang, ev, entry.facility.timezone), MOVE_TEXT_PX),
     progress: progressLine(entry, opts),
-    disclaimer: fitLinePx(t(lang, 'sketchDisclaimer'), MOVE_TEXT_PX),
+    disclaimer: fitLinePx(t(lang, opts.noRoads ? 'sketchDisclaimerNoRoads' : 'sketchDisclaimer'), MOVE_TEXT_PX),
     hint: fitLinePx(t(lang, 'hintMove'), MOVE_TEXT_PX),
   }
 }
@@ -377,7 +379,7 @@ export function buildMoveFooter(entry: DisplayEntry, opts: ViewOpts): string[] {
   const lang = viewLang(opts)
   return [
     fitLinePx(facilityName(entry.facility, lang), MOVE_TEXT_PX),
-    t(lang, 'sketchDisclaimer'),
+    fitLinePx(t(lang, opts.noRoads ? 'sketchDisclaimerNoRoads' : 'sketchDisclaimer'), MOVE_TEXT_PX),
     t(lang, 'hintMove'),
   ]
 }

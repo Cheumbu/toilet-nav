@@ -31,8 +31,8 @@ app/src/
   data/
     sources.ts          GitHub Pages → jsDelivr fallback (plain GET, no custom headers)
     cache.ts            IndexedDB per-layer cache, 20 MB LRU cap; falls back to memory when IndexedDB is unavailable
-    loader.ts           layer manifest → region index → nearby packs (bbox) → display list; lazy road bundles
-    region-bboxes.ts    generated region lookup table (one box per pack, smallest box wins, then 150 km nearest)
+    loader.ts           layer manifest → global geoindex (0.25° cell → packs) → nearby packs → display list; lazy road bundles
+    geoindex.ts         global spatial index parser + selectGeoPacks (cells → packs within the radius, bbox distance then smaller bbox area)
   i18n/                 supported languages en/ko/ja (declared in app.json and complete), glasses language choice
   glasses/
     text-guard.ts       G2 text budget: ~26 latin units / ~13 CJK full-width per line, 999 UTF-8 bytes, no emoji
@@ -100,10 +100,12 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
 ## 4. Runtime flow
 
 1. **Location** — bridge location (`getAppLocation`, `startAppLocationUpdates`) or `navigator.geolocation`. Kept in memory.
-2. **Region** — `region-bboxes.ts`: the smallest pack box containing the point, else the nearest box within 150 km.
-3. **Manifest → index → packs** — `odbl/<region>/index.json`; pick packs whose bbox is within the search radius
-   (default 1,500 m), download, verify and cache; expand the radius if no pack is nearby.
-   In Korea also fetch `public-seoul/regions/kr/index.json` (one region, five packs).
+2. **Nearby packs** — `odbl/geoindex.<sha12>.json.gz` (0.25° cells → pack list, built from the 0.05° pack tiles): the cells intersecting the
+   radius rectangle give candidate packs, kept when their bbox is within the radius (top 6; ties prefer the smaller bbox). A border
+   point therefore loads packs from both countries. There is no country bbox lookup any more.
+3. **Manifest → geoindex → packs** — `odbl/manifest.json` names the geoindex file; the selected packs (default radius 1,500 m)
+   are downloaded, verified and cached; the radius is never expanded automatically (empty list → “No toilets within 1.5 km”, tap to
+   expand to 5 km). In Korea also fetch `public-seoul/regions/kr/index.json` (one region, five packs); overseas it is not requested.
 4. **Decode and sort** — `pack.ts` maps the 13 columns into `Facility` objects and sorts by Haversine distance.
 5. **Opening status** — `opening-hours.ts` evaluates `opening_hours` in the facility timezone:
    `Open`, `Closed` (+ next opening time), or `Hours unknown`. No evaluation = "unknown", never "open".
@@ -123,8 +125,9 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
    network error), the screen falls back to a point sketch on the same canvas.
 9. **Phone map (web companion build only)** — MapLibre GL JS with OpenFreeMap styles. Not part of the G2 package in v0.2.0.
 10. **Exit** — a double-tap on any screen (list, detail, move, loading, message) calls `shutDownPageContainer(1)`.
-11. **Korea-first beta** — search runs only when the location is reliably in Korea; otherwise the app shows that the region
-    is not supported yet (no default city).
+11. **Worldwide (v0.5.0)** — search runs at any coordinate through the global spatial index. Outside Korea only the ODbL layer is
+    loaded; the road sketch is a dot sketch (`No road sketch · straight guide`), ORS walking routes work worldwide and TMAP
+    (Korea only) shows `TMAP Korea only` without an API call. Hong Kong/Macau facilities are in the `cn` region packs.
 
 ## 5. Glasses text and sketch budget
 

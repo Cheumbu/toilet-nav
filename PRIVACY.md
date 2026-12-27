@@ -1,6 +1,6 @@
 # Privacy Policy — Toilet Nav (Even Realities G2 companion app)
 
-- Effective date: 2026-12-27 · This version: 2026-12-27 (v0.4.0, data `2026.12.27.2`)
+- Effective date: 2026-12-27 · This version: 2026-12-27 (v0.5.0, data `2026.12.27.3`)
 - App: Toilet Nav (공공 화장실 내비) — an unofficial, non-commercial open-source
   companion app for Even Realities G2 smart glasses. Not affiliated with or
   endorsed by Even Realities, any government body, HeiGIT / openrouteservice or SK open API.
@@ -12,9 +12,9 @@
 - **Default mode (no API key): your location never leaves the device.** Coordinates are processed in
   the phone's memory to sort nearby public toilets, compute direction and draw the sketch. Exact
   coordinates are **not sent to and not stored on any server**. What does leave the phone is only the
-  static file request: the data host receives your IP address and the requested file path (a regional
-  pack file, which identifies a region code such as `kr`, not your exact position). **No route API is
-  called (0 requests).**
+  static file request: the data host receives your IP address and the requested file path (first the global
+  index file `odbl/geoindex.<hash>.json.gz`, then a regional pack file, which identifies a 0.25° grid cell and a
+  region code such as `kr`, not your exact position). **No route API is called (0 requests).**
 - **Optional walking directions (BYOK — bring your own key, off by default).** Only if you open the
   phone routing settings, save **your own** API key for one of the two supported routing providers and
   then start a walking route on the glasses (long-press on the move screen), the app sends the

@@ -104,9 +104,9 @@ describe('폰 진단 상태 — 단계 목록(폰 화면용)', () => {
     expect(fail[3].status).toBe('fail')
     expect(fail[3].text).toBe('실패 — network down')
 
-    const skip = buildDiagSteps(snapshot({}, { startup: 'ok', data: 'skipped', dataDetail: '한국 밖 위치 — 검색하지 않음' }))
+    const skip = buildDiagSteps(snapshot({}, { startup: 'ok', data: 'skipped', dataDetail: '위치 없음 — 검색하지 않음' }))
     expect(skip[3].status).toBe('skip')
-    expect(skip[3].text).toBe('한국 밖 위치 — 검색하지 않음')
+    expect(skip[3].text).toBe('위치 없음 — 검색하지 않음')
 
     const empty = buildDiagSteps(snapshot({}, { startup: 'ok', data: 'empty', dataDetail: '시설 0곳 · 반경 1.5km' }))
     expect(empty[3].status).toBe('warn')
@@ -151,7 +151,7 @@ describe('폰 진단 상태 — 단계 목록(폰 화면용)', () => {
 
 describe('v0.4.0 설정 값 · v0.4.2 버전', () => {
   it('버전·이동 화면 재그리기 기준(8m · 15°)', () => {
-    expect(APP_VERSION).toBe('0.4.2')
+    expect(APP_VERSION).toBe('0.5.0')
     expect(MOVE_REDRAW_DISTANCE_M).toBe(8)
     expect(HEADING_REDRAW_DEG).toBe(15)
   })

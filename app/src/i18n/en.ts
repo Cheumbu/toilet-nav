@@ -15,8 +15,6 @@ export const en = {
   locationUnavailableSub: 'Tap: retry · Double-tap: exit',
   loadError: 'Load failed',
   loadErrorSub: 'Tap: retry · Double-tap: exit',
-  koreaOnly: 'Not supported in your region yet',
-  koreaOnlySub: 'Korea-first beta · Tap: retry · Double-tap: exit',
   offlineNotice: 'Offline · showing saved data',
 
   statusOpen: 'Open',
@@ -63,6 +61,7 @@ export const en = {
   nearConfirm: 'Almost there · look around',
   approaching: 'On the way',
   sketchDisclaimer: 'Sketch · not directions',
+  sketchDisclaimerNoRoads: 'No road sketch · straight guide',
 
   arrivedWord: 'Arrived',
   lookAround: 'Look around',
@@ -124,6 +123,8 @@ export const en = {
   routeFbBadResponse: 'Cannot check route',
   routeFbDailyCap: 'Daily limit',
   routeFbManualLimit: 'Reroute limit',
+  routeFbTmapAbroad: 'TMAP Korea only',
+  routeTmapAbroadHint: 'Choose ORS or straight guide',
   hintMoveRoute: 'Tap: back · Hold: reroute',
   hintMoveRouteStart: 'Tap: back · Hold: follow route',
 } as const

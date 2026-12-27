@@ -141,5 +141,13 @@ python3 src/toiletnav/verify.py --layer public-seoul --dist-dir site/public-seou
 
 - External sources change. Opening hours coverage and row counts are those observed on 2026-12-26/27
   (`version 2026.12.27.2`).
+
+## Global spatial index (`scripts/gen_geoindex.py`, data `2026.12.27.3`)
+
+`python3 scripts/gen_geoindex.py --version <data version>` reads every region index and every pack (`tiles`, 0.05°) and writes
+`odbl/geoindex.<sha12>.json.gz`: 0.25° cells → pack indices (40,530 cells, 44,746 refs, 446 packs, max 4 packs/cell, ~131 KB)
+plus the pack table `[region, pack_id, file, bytes, items, bbox]`. It then updates `manifest.version`/`data_version`,
+`manifest.geoindex`, the `versions/<version>/` snapshot and `state/region_versions.json` (KEEP_VERSIONS=2). Re-run it whenever the
+packs change; no pack or region index is modified.
 - Building requires network access to Overpass API and Korean open-data portals. Be polite: sequential requests, cache
   and resume (`--max-seconds`).

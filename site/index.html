@@ -38,7 +38,7 @@
   <header>
     <h1>Toilet Nav</h1>
     <p class="tag">Nearest public toilets — with hours-based status, direction and a small road sketch on Even Realities G2 glasses.</p>
-    <p><span class="status">v0.2.0 · Korea-first beta build (not yet submitted to Even Hub)</span></p>
+    <p><span class="status">v0.5.0 · worldwide 212 regions · private build (not submitted to Even Hub)</span></p>
     <nav>
       <a href="#data">Data</a>
       <a href="#layers">Layers &amp; licenses</a>
@@ -61,8 +61,11 @@
       <li><strong>Glasses UI</strong> — up to 6 list rows, a detail screen with distance, free/paid, wheelchair (including “limited”),
       changing table and access notes, then a north-up road sketch with a direction arrow (labelled <em>“Sketch · not navigation”</em>)
       and an <em>Arrived · look around</em> state. Double-tap exits from every screen; single tap moves forward / back.</li>
-      <li><strong>Korea-first beta</strong> — the first beta searches Korea only (Seoul detail layer included). Outside Korea, or when the
-      location is not reliably Korean, the app says the region is not supported yet instead of guessing.</li>
+      <li><strong>Worldwide (v0.5.0)</strong> — any coordinate in the 212 covered regions. A global spatial index (0.25° cells → pack
+      list, built from the actual 0.05° tiles) finds the nearby packs, including both sides of a border. Korea keeps the Seoul detail
+      layer, the main-road sketch and TMAP; elsewhere only the ODbL layer is loaded, the sketch is a dot map
+      (<em>No road sketch · straight guide</em>) and ORS walking routes work worldwide. TMAP is Korea only. Hong Kong and Macau
+      facilities live in the <code>cn</code> region packs.</li>
       <li><strong>3 languages</strong> — English, Korean and Japanese are complete; the glasses and store description are in those three.</li>
     </ul>
     <p class="muted">The app is an unofficial community project. It is not affiliated with or endorsed by Even Realities,
@@ -70,7 +73,7 @@
   </section>
 
   <h2 id="data">Data in this package</h2>
-  <p class="muted">Everything the app downloads at runtime is a static file on this site (data version <code>2026.12.27.2</code>).
+  <p class="muted">Everything the app downloads at runtime is a static file on this site (data version <code>2026.12.27.3</code>).
   All data files are content-hashed packs behind a manifest.</p>
   <div class="grid">
     <div class="card">
@@ -91,6 +94,12 @@
       <div class="muted">Motorway–tertiary roads from OpenStreetMap (ODbL), simplified to 20 m, 0.05° tiles in 0.5° bundles for lazy loading on the glasses (Korea only; elsewhere a point sketch).</div>
       <p><a href="roads/kr/manifest.json">roads/kr/manifest.json</a> · <a href="roads/kr/ATTRIBUTION.md">attribution</a> · <a href="roads/kr/LICENSE-DATA.md">license</a></p>
     </div>
+  </div>
+
+  <div class="card">
+    <div class="num">40,530 <small>cells</small></div>
+    <div>Global spatial index · 0.25° grid · 446 packs · 130.98 KB gzip</div>
+    <div class="muted">Each 0.25° cell lists the packs that have a 0.05° tile in it (44,746 references, max 4 per cell), generated from the packs' tiles — not from country bounding boxes. File: <a href="odbl/geoindex.6a608d669379.json.gz">odbl/geoindex.6a608d669379.json.gz</a> (listed in <a href="odbl/manifest.json">odbl/manifest.json</a>).</div>
   </div>
 
   <h2 id="layers">Layers and licenses</h2>
@@ -128,9 +137,9 @@
       Toilets with <code>access=customers</code> are shown as customer-only; <code>private</code>/<code>no</code> are excluded from search.</li>
       <li>The glasses sketch is a simple sketch, <strong>not turn-by-turn navigation</strong>; distances are straight-line, and GPS accuracy
       is taken into account for the arrival hint.</li>
-      <li>Road sketches are bundled for Korea only. Outside Korea the beta says the region is not supported yet.</li>
+      <li>Road sketches are bundled for Korea only. Outside Korea the sketch is a dot map (labelled <em>No road sketch · straight guide</em>) and TMAP (Korea only) is not used; ORS walking routes work worldwide.</li>
       <li>Data may be incomplete or outdated. Nine source records with impossible coordinates (source typos — 3 identified in the pre-release
-      audit and 6 more found by the new coordinate gate) were excluded from data version 2026.12.27.2; providers disclaim accuracy.</li>
+      audit and 6 more found by the new coordinate gate) were excluded from data version 2026.12.27.2 (packs unchanged in 2026.12.27.3); providers disclaim accuracy. 2,951 of 6,291 GeoNames cities ≥ 100k have no OSM facility within 1.5 km — those show “No toilets within 1.5 km”.</li>
       <li>Not yet verified on a real G2 device: Even Hub WebView location bridge, 4-bit sketch upload, glyph wrapping, lock-screen
       behaviour and .ehpk install.</li>
     </ul>

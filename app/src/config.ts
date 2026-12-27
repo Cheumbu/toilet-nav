@@ -4,14 +4,14 @@
  *
  * - `PUBLIC_OWNER` / `PUBLIC_REPO` build the GitHub Pages data base URL.
  * - `DATA_TAG` is the git tag holding the published data on jsDelivr (fallback mirror),
- *   e.g. `data-2026.12.27.2`. Published tags are immutable — never overwrite one; publish a new tag.
+ *   e.g. `data-2026.12.27.3`. Published tags are immutable — never overwrite one; publish a new tag.
  */
 import type { LayerId } from './data/types.ts'
 
 export const PUBLIC_OWNER = 'Cheumbu'
 export const PUBLIC_REPO = 'toilet-nav'
 /** Data tag for the jsDelivr mirror (set by scripts/configure_owner.py --data-tag). */
-export const DATA_TAG = 'data-2026.12.27.2'
+export const DATA_TAG = 'data-2026.12.27.3'
 
 /** GitHub Pages host — DNS hostnames are lowercase (https://cheumbu.github.io) */
 export const PAGES_HOST = `${PUBLIC_OWNER.toLowerCase()}.github.io`
@@ -37,6 +37,12 @@ export const LAYER_PATHS: Record<LayerId, string> = {
 }
 
 export const ROADS_KR_MANIFEST_PATH = 'roads/kr/manifest.json'
+
+/** 글로벌 공간 인덱스(v0.5.0) — odbl 레이어의 `geoindex.<sha12>.json.gz`. manifest.geoindex.file 우선. */
+export const GEOINDEX_DEFAULT_FILE = 'geoindex.json.gz'
+
+/** 한국(제주·울릉도·독도 포함) 대략 상자 — 서울 레이어·간선 roads 약도 로드 여부 판단용 */
+export const KR_BBOX: [number, number, number, number] = [33.0, 124.0, 39.0, 132.5]
 
 /** Network timeouts (audit P1-6): per-host 4 s, whole request (all fallbacks) 15 s. */
 export const HOST_TIMEOUT_MS = 4000
@@ -102,7 +108,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.4.2'
+export const APP_VERSION = '0.5.0'
 
 /**
  * Move-screen follow (v0.2.1): redraw after about this much walking (~8 m), or when the

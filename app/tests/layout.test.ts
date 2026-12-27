@@ -289,7 +289,7 @@ describe('목록 · 상세 · 이동 레이아웃 — 실측 폭 예산', () => 
       expect(textWidthPx(l.title)).toBeLessThanOrEqual(520)
       expect(textWidthPx(l.state)).toBeLessThanOrEqual(520)
       expect(textWidthPx(l.bar)).toBeLessThanOrEqual(528)
-      for (const k of ['locationUnavailable', 'koreaOnly', 'noNearby', 'noNearbyAll', 'loadError', 'loading'] as MessageKey[]) {
+      for (const k of ['locationUnavailable', 'noNearby', 'noNearbyAll', 'loadError', 'loading'] as MessageKey[]) {
         const m = buildMessageView(lang, k, 'locationUnavailableSub')
         expect(textWidthPx(m.title)).toBeLessThanOrEqual(500)
         expect(textWidthPx(m.sub)).toBeLessThanOrEqual(500)

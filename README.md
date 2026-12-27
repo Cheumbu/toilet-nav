@@ -3,8 +3,8 @@
 [한국어 README](README.ko.md) · Source: `https://github.com/Cheumbu/toilet-nav` · Site: `https://cheumbu.github.io/toilet-nav/`
 
 > **Unofficial community project.** Not affiliated with or endorsed by Even Realities, OpenStreetMap, Seoul Metropolitan Government,
-> HeiGIT / openrouteservice, SK open API or any data provider. **Korea-first beta build (v0.4.2, data `2026.12.27.2`) — public repository and Pages, plus private
-> (not public) Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 for testing on the author's own glasses.**
+> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.5.0, data `2026.12.27.3`) — public repository and Pages, plus private
+> (not public) Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 for testing on the author's own glasses.**
 
 **Toilet Nav** is a free, open-source companion app for Even Realities G2 smart glasses.
 The phone does the computing (through the Even Hub bridge); the glasses show a short list, distance and direction, and a tiny road sketch.
@@ -12,9 +12,9 @@ No account, no ads, and **in the default mode (no API key) your exact location i
 The optional **walking-directions mode is BYOK** (bring your own key): if you save your own ORS/HeiGIT or TMAP key, start and end coordinates go
 **directly from your phone to that provider only when you start a route** — no developer server, no bundled key, no shared free routing server.
 
-## What it does (v0.4.2 G2 build · B UI/UX + BYOK walking directions · high-contrast dark phone screen · key-saved badges)
+## What it does (v0.5.0 G2 build · worldwide 212 regions · global spatial index · B UI/UX + BYOK walking directions)
 
-1. **Nearest public toilets first** — sorted from the phone's location in Korea. Opening status is *hours-based*:
+1. **Nearest public toilets first** — sorted from the phone's location in any of the 212 covered regions. Opening status is *hours-based*:
    derived from each facility's published schedule in its own timezone — *Hours-based open* / *Hours-based closed* /
    *Hours unknown* — and never presented as a live check.
 2. **Glasses UI (v0.3.0 B plan)** — 5 list rows (header `Nearby toilets`, divider, bordered list, brightness hierarchy);
@@ -29,8 +29,14 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
 3. **Honest labels** — wheelchair `limited` is shown as “limited use”, not “accessible”; fee unknown is “Fee unknown”;
    `access=customers` is shown as customer-only, `private`/`no` are excluded from search; when no toilet is within
    1.5 km the app says “No toilets nearby” (no automatic long-distance suggestion — expand only on user action).
-4. **Korea-first beta** — the search only activates when the location is reliably in Korea. Outside Korea, or when the
-   location cannot be confirmed, the app says the region is not supported yet and does not fall back to a default city.
+4. **Worldwide (v0.5.0)** — a **global spatial index** (`odbl/geoindex.<sha12>.json.gz`: 0.25° grid cells → pack list, built
+   from the actual 0.05° pack tiles) picks the nearby packs at any coordinate, including both sides of a border (e.g. Strasbourg
+   FR+DE, Bratislava SK+AT, Detroit US+CA). Korea keeps everything it had: the separate Seoul detail layer, the main-road sketch
+   and TMAP. Elsewhere the app loads only the ODbL layer (0 Seoul-layer and 0 road requests) and draws the dot sketch, labelled
+   *No road sketch · straight guide*. With a saved **ORS** key the real walking route works worldwide as well; **TMAP is Korea
+   only**, so overseas it says *TMAP Korea only* and stays on the direct guide. Hong Kong and Macau have no separate region code —
+   their facilities live in the `cn` region packs and are found through the same index. An ocean or desert coordinate simply shows
+   “No toilets within 1.5 km” (no automatic long-distance suggestion, no default city).
 5. **3 languages** — English, Korean and Japanese (glasses UI, store description). The phone language selects the language.
 6. **Web companion (source only, not in the G2 package)** — a separate Vite build (`npm run build:web`) keeps the
    MapLibre GL JS + OpenFreeMap phone map for a later phase; it is not shipped in the v0.2.1 `.ehpk`.
@@ -62,9 +68,10 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
 ```
                     ┌──────────────────────────── phone (Even Hub WebView, G2 build) ───────────────────────────┐
                     │  src/companion/location.ts   getAppLocation / startAppLocationUpdates (memory only)        │
-                    │  src/data/loader.ts ── manifest ─▶ region index ─▶ nearby packs (bbox) ─▶ gzip JSON packs   │
+                    │  src/data/loader.ts ── manifest + geoindex (0.25° cell→packs) ─▶ nearby packs ─▶ gzip packs │
                     │         │  sources: GitHub Pages → jsDelivr fallback · cache: IndexedDB 20 MB LRU          │
                     │         │  3–5 s host timeout / 15 s total · cache-first for hashed & tagged files          │
+                    │         ├─ odbl/geoindex  40,530 cells → 446 packs · 130,979 B gz      (0.25°, v0.5.0)      │
                     │         ├─ odbl/          533,304 facilities · 446 packs · ODbL 1.0          (212 regions)  │
                     │         ├─ public-seoul/    4,579 facilities ·   5 packs · KOGL Type 1      (Korea only)   │
                     │         └─ roads/kr/      283,713 ways · 87 bundles (3.36 MB gz) · ODbL 1.0 (lazy per tile)│
@@ -82,7 +89,7 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
 **Phone computes, glasses display.** The G2 has no GNSS: location and heading come from the phone WebView; the glasses only draw
 the list, detail and sketch. The G2 build does not include MapLibre or request `tiles.openfreemap.org`.
 
-### Data in this repository (`site/`, data version `2026.12.27.2`)
+### Data in this repository (`site/`, data version `2026.12.27.3`)
 
 | Layer (`site/...`) | Contents | Size | License |
 |---|---|---:|---|
@@ -90,12 +97,16 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
 | `public-seoul/` (separate) | Smart Seoul Map theme 100106 + Seoul OA-22586 (+ MOIS attribute enrichment). **4,579 facilities**, 5 packs. Never merged into the ODbL database. | 0.16 MB gzip | **KOGL Type 1 (Attribution)** — 2014년 (theme 100106) / 2025년 (OA-22586) notices in `ATTRIBUTION.md` |
 | `roads/kr/` | OSM motorway–tertiary roads in Korea: **283,713 ways, 122,093 km**, Douglas-Peucker 20 m, 5,144 tiles of 0.05° in **87 bundles** | 3.36 MB gzip | **ODbL 1.0** |
 
+- **Global spatial index (v0.5.0):** `odbl/geoindex.<sha12>.json.gz` — 40,530 cells of 0.25° → 44,746 pack references over
+  446 packs (max 4 packs per cell), **130,979 B gzip** (711,701 B raw), content-hashed (SHA-256 prefix verified by the app),
+  generated by `scripts/gen_geoindex.py` from every pack's 0.05° `tiles` (145,713 tile entries). All 212 regional `index.json`
+  files and all 446 packs are unchanged from `2026.12.27.2`.
 - **Korea display set: 11,095 places** = 6,574 Korean ODbL + 4,579 Seoul − 58 grouped in memory on display.
 - Pack columns (13): `id, lat, lon, name, access, opening_hours, timezone, fee, wheelchair, changing_table, source_refs,
   source_updated_at, location_confidence`.
 - Each layer has its own manifest, content-hashed pack filenames (`<packid>.<sha256[:12]>.json.gz`) and version snapshots.
 - **Data-version rule:** a published tag (`data-2026.12.27.1`) is immutable; corrections are published as a new tag
-  (`data-2026.12.27.2`) and the app's `DATA_TAG` moves to it.
+  (`data-2026.12.27.3`) and the app's `DATA_TAG` moves to it.
 - The layer split and coordinate gate are enforced by `scripts/verify_layer_separation.py` in CI: zero Seoul KOGL references in
   `odbl/`, zero OSM references in `public-seoul/`, zero shared ids, full pack SHA-256 / JSON / coordinate integrity, per-prefix
   coordinate + timezone gate (Korean public sources must sit inside their box with `Asia/Seoul`) and a region-bbox area cap.
@@ -112,6 +123,19 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
 - New pipeline gates (`src/toiletnav/coord_gate.py`): per-source-prefix coordinate box + timezone check, timezone presence
   count, and a region-bbox area cap (120 deg², 38 legitimately large/overseas-territory regions allow-listed).
 
+### Data in `2026.12.27.3`
+
+- Adds the global spatial index only (`odbl/geoindex.6a608d669379.json.gz`); no pack, region index or facility changes.
+  `manifest.geoindex` records the file, SHA-256, 0.25° grid, 446 packs, 40,530 cells, 44,746 references.
+- `manifest.version` / `data_version` → `2026.12.27.3`; the `versions/2026.12.27.3/` snapshot is a copy of the unchanged region
+  indexes (`unchanged_in_this_version: true` for all 212); older snapshot `2026.12.27.1` was rotated out (kept in its tag).
+- **Global coordinate audit of the ODbL layer (533,304 facilities):** all coordinates in range (lat −54.95…79.63, lon −176.65…178.54),
+  none at (0,0), no cross-region duplicate coordinates, every facility inside its region's country bounding box, the 9 known
+  Korean source typos absent, 171 isolated tiles (>150 km from any other tile of the same region) reviewed — all remote islands or
+  deserts with matching time zones, no data-entry spike comparable to the Korean nine. Note: 18 OSM elements in Almaty are filed
+  under the `kg` pack because Kyrgyzstan's bounding box overlaps Almaty and the batched fetch assigns by smallest bbox; the
+  coordinates are valid and the tile-based index finds them through the `kg` pack.
+
 ## Free, zero-cost structure
 
 | Piece | How it stays at $0 |
@@ -127,7 +151,8 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
   94.0% of the Seoul layer, **50.2% of the Korea display set** (5,572 / 11,095). Everything else shows “Hours unknown”.
   Status is hours-based; there is no real-time occupancy or fault data.
 - **93.6% of facilities have no name** (503,520 / 537,883; Korea display set 43.9%), so list rows rely on distance, direction and tags.
-- The default glasses sketch is **not turn-by-turn navigation**; distances are straight-line; road sketches exist for Korea only.
+- The default glasses sketch is **not turn-by-turn navigation**; distances are straight-line; road sketches exist for Korea only
+  (elsewhere the dot sketch, labelled *No road sketch · straight guide*).
   Optional BYOK walking routes come from your chosen provider (ORS/HeiGIT or TMAP) under its terms and are shown in the session only
   (never merged into the data packs); a route does not guarantee a specific entrance or a safe crossing.
 - **BYOK is not "unconditional free"** — it uses quota of your own provider account (ORS daily reset is a rolling 24 h from the first
@@ -135,9 +160,12 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
 - **Not yet verified with a real provider key on a device:** real ORS/TMAP WebView calls, lock-screen route requests, on-glasses
   `길 따라` rendering, fallback paths and key deletion.
 - Some datasets are stale or incomplete; providers disclaim accuracy and continuity.
-- **Korea-first beta:** outside Korea the app says the region is not supported yet (global search index is a later phase).
+- **Global coverage is uneven:** 2,951 of 6,291 GeoNames cities ≥ 100k have no OSM facility within 1.5 km (data gaps, not
+  errors) — the app then says “No toilets within 1.5 km”. Hong Kong/Macau facilities are stored in the `cn` region packs (no
+  separate `hk`/`mo` code). TMAP walking routes are Korea only (ORS works worldwide).
 - **Not yet verified on hardware:** Even Hub WebView location bridge, 4-bit sketch upload, G2 glyph wrapping, lock-screen
-  behaviour and `.ehpk` install. The `.ehpk` has not been uploaded to Even Hub.
+  behaviour and `.ehpk` install. Private Even Hub builds (v0.2.0 … v0.5.0) are uploaded for the author's own glasses; nothing has
+  been submitted to Beta or Public yet.
 
 ## Repository layout
 
@@ -157,7 +185,7 @@ toilet-nav/
 │   ├── audit_public_repo.py         secret / personal-data / banned-path audit (CI)
 │   ├── configure_owner.py           one-pass substitution of Cheumbu / toilet-nav / data tag / package id
 │   ├── build_ehpk.sh                local .ehpk packaging via Even Hub CLI
-│   └── gen_region_bboxes.py         regenerates app/src/data/region-bboxes.ts from site/odbl
+│   └── gen_geoindex.py              regenerates site/odbl/geoindex.<sha12>.json.gz (0.25° cell → pack index)
 ├── pipeline/adapters/template/      specification + template for new country data adapters
 ├── site/                    published static site (GitHub Pages): odbl/, public-seoul/, roads/kr/,
 │                            index.html, privacy.html, attribution.html, .nojekyll
@@ -202,7 +230,8 @@ Rebuilding data from the official sources is documented in [`docs/PIPELINE.md`](
 See [`PRIVACY.md`](PRIVACY.md) and the hosted [`privacy.html`](site/privacy.html).
 Short version: **exact location stays in phone memory; no account; no tracking;** requests go only to the static data host
 (`https://cheumbu.github.io`, fallback `https://cdn.jsdelivr.net`). The data host receives your IP address and the requested
-region pack path (a region code such as `kr`, not your exact position). The v0.2.1 G2 build does not call any map tile provider.
+requested static file path (the index file, then a regional pack path — a 0.25° grid cell or region code such as `kr`, not your
+exact position). The G2 build does not call any map tile provider.
 
 ## Contributing
 

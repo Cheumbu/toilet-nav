@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.5.0] — 2026-12-27 (data `2026.12.27.3`) — worldwide 212 regions: global spatial index, koreaOnly gate removed
+
+Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0 – v0.4.2 stay in the project). No pack, region-index or facility changes —
+only the new global spatial index and the app opening.
+
+### Global spatial index (`site/odbl/geoindex.6a608d669379.json.gz`, data `2026.12.27.3`)
+
+- `scripts/gen_geoindex.py` builds **0.25° grid cells → pack list** from the packs' own 0.05° `tiles` (145,713 tile entries):
+  40,530 cells, 44,746 pack references over 446 packs, max 4 packs per cell — **130,979 B gzip** (711,701 B raw).
+  The file is named by its content hash (SHA-256 prefix verified by the app) and listed in `manifest.geoindex`.
+- Replaces the per-country bbox table (`app/src/data/region-bboxes.ts`, `scripts/gen_region_bboxes.py` — removed). Because the lookup is
+  the real tile membership, border towns and overseas territories no longer resolve to a wrong country.
+- Manifest `version`/`data_version` → `2026.12.27.3`; `versions/2026.12.27.3/` snapshot copies the unchanged region indexes; the
+  `2026.12.27.1` snapshot was rotated out (KEEP_VERSIONS=2; the published tag keeps it). `data-2026.12.27.2` and `data-2026.12.27.1` tags are untouched.
+- Measured on GeoNames cities ≥ 100k (6,291, file 2026-04-13): the v0.4.2 bbox lookup got **749 (11.9%)** cities wrong and returned zero
+  facilities for **247** cities that do have a toilet within 1.5 km; the new index misses **0** packs (all 3,340 cities with a facility
+  ≤ 1.5 km load the right pack) — 60 cities have their nearest facility across a border (incl. Hong Kong/Macau → `cn` packs).
+- Global coordinate audit of the ODbL layer: every coordinate in range, no (0,0), no cross-region duplicate coordinates, all inside their
+  region's country bbox, the 9 Korean source typos absent, 171 isolated tiles reviewed (remote islands/deserts, time zones match).
+
+### App — worldwide search (`app/src/data/geoindex.ts`, `loader.ts`, `glasses/plugin.ts`, `companion/companion.ts`, `i18n/`)
+
+- **`koreaOnly` hard gate removed** — the plugin and the web companion search at any coordinate: global index → packs whose bbox is
+  within the radius (sorted by bbox distance, then smaller bbox area, top 6) → facilities; a border point loads packs from both countries.
+- **Korea unchanged**: ODbL + separate `public-seoul` layer + `roads/kr` main-road sketch + ORS/TMAP.
+- **Overseas**: ODbL layer only (0 Seoul-layer requests, 0 roads requests) → dot sketch, labelled `도로 약도 없음 · 직선 안내`
+  (`No road sketch · straight guide` / `道路略図なし · 直線案内`, new key `sketchDisclaimerNoRoads`); BYOK **ORS** walking routes work
+  worldwide; **TMAP** is Korea only — overseas a long-press is not sent and shows `TMAP은 한국 전용` + `ORS 선택 또는 직선 방향`
+  (`routeFbTmapAbroad`, `routeTmapAbroadHint`).
+- Ocean/desert (no pack within the radius): no error, empty list → the existing `1.5 km 안에 화장실이 없습니다` message (no long-distance
+  auto suggestion). `region` = region of the nearest loaded facility, `regions` = all regions of the nearby packs.
+- New tests: `tests/geoindex.test.ts` (13), `tests/global-dist-integration.test.ts` (5 — 21 cities on the real `site/odbl`, 4 border
+  cities, Hong Kong/Macau, ocean, 21 audit sample cities), plus loader/companion/plugin/routing-plugin cases (TMAP overseas, ORS overseas,
+  dot-sketch disclaimer). **34 files / 396 tests**; `koreaOnly` i18n keys removed.
+- Docs: README / README.ko / app/README / submission checklist / site pages updated to "worldwide 212 regions (Korea: road sketch + Seoul layer)".
+
 ## [0.4.2] — 2026-12-27 (data `2026.12.27.2`, unchanged) — clear API-key saved state on the phone routing settings
 
 Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0 – v0.4.1 stay in the project). No data, routing-policy or glasses-UI changes.

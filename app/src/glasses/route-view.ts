@@ -36,6 +36,8 @@ export type RouteFallbackKind =
   | 'busy'
   | 'cooldown'
   | 'cancelled'
+  /** v0.5.0 — 해외 위치에서 TMAP 선택(한국 전용): 요청 없이 직선 폴백 + 안내 */
+  | 'tmap_abroad'
 
 const FALLBACK_KEYS: Record<string, MessageKey> = {
   no_key: 'routeFbNoKey',
@@ -49,6 +51,7 @@ const FALLBACK_KEYS: Record<string, MessageKey> = {
   daily_cap: 'routeFbDailyCap',
   manual_limit: 'routeFbManualLimit',
   off_route: 'routeOffRoute',
+  tmap_abroad: 'routeFbTmapAbroad',
 }
 
 export function fallbackMessageKey(kind: string): MessageKey {

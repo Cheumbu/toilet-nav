@@ -32,7 +32,7 @@
 <main>
   <nav><a href="index.html">← Toilet Nav</a><a href="attribution.html">Attribution</a></nav>
   <h1>Privacy Policy — Toilet Nav</h1>
-  <p class="meta">Effective date: 2026-12-27 · v0.4.0 · Data 2026.12.27.2 · App: Toilet Nav (공공 화장실 내비), package <code>com.cheumbu.toiletnav</code></p>
+  <p class="meta">Effective date: 2026-12-27 · v0.5.0 · Data 2026.12.27.3 · App: Toilet Nav (공공 화장실 내비), package <code>com.cheumbu.toiletnav</code></p>
   <p>Toilet Nav is an unofficial, non-commercial open-source companion app for Even Realities G2 smart glasses.
   It is not affiliated with or endorsed by Even Realities, any government body, HeiGIT / openrouteservice or SK open API.
   Contact: open an issue at <a href="https://github.com/Cheumbu/toilet-nav/issues">github.com/Cheumbu/toilet-nav/issues</a>.</p>
@@ -44,7 +44,8 @@
       <li><strong>Default mode (no API key): your location never leaves the device.</strong> Exact coordinates are processed in the phone's memory to sort nearby public
       toilets, compute direction and draw the sketch. They are <strong>not sent to and not stored on any server</strong>.
       What does leave the phone is only the static file request: the data host receives your IP address and the requested file path
-      (a regional pack file that identifies a region code such as <code>kr</code>, not your exact position). No route API is called (0 requests).</li>
+      (first the global index file <code>odbl/geoindex.&lt;hash&gt;.json.gz</code>, then a regional pack file that identifies a 0.25° grid cell
+      and a region code such as <code>kr</code>, not your exact position). No route API is called (0 requests).</li>
       <li><strong>Optional walking directions (BYOK — bring your own key, off by default).</strong> Only if you save <strong>your own</strong> API key for
       <strong>ORS / HeiGIT</strong> or <strong>TMAP</strong> in the phone routing settings and then start a walking route on the glasses, the app sends the
       <strong>start and destination coordinates directly to that provider</strong> from your phone. The developer operates no server and never receives your key or coordinates.</li>
@@ -75,7 +76,7 @@
   We do not operate a server that collects this information.</p>
   <table>
     <tr><th>Host (origin)</th><th>Purpose</th><th>Data sent</th><th>Provider / location</th><th>Their policy</th></tr>
-    <tr><td><code>https://cheumbu.github.io</code></td><td>Toilet packs, manifests, region indexes, road packs, this privacy page and the attribution page (GitHub Pages)</td><td>IP address, user agent, requested file path (region code such as <code>kr</code>, not your exact position)</td><td>GitHub, Inc. — United States</td><td>GitHub Privacy Statement</td></tr>
+    <tr><td><code>https://cheumbu.github.io</code></td><td>Toilet packs, manifests, the global spatial index, region indexes, road packs, this privacy page and the attribution page (GitHub Pages)</td><td>IP address, user agent, requested file path (global index file, 0.25° grid cell / region code such as <code>kr</code>, not your exact position)</td><td>GitHub, Inc. — United States</td><td>GitHub Privacy Statement</td></tr>
     <tr><td><code>https://cdn.jsdelivr.net</code> (fallback mirror)</td><td>The same static dataset files when GitHub Pages is unavailable</td><td>Same as above</td><td>jsDelivr (Volentio JSD Limited, United Kingdom; CDN via Cloudflare/Fastly)</td><td>jsDelivr Terms &amp; Privacy Policy</td></tr>
     <tr><td><code>https://api.heigit.org</code> (only if you choose <strong>ORS / HeiGIT</strong> and saved your own key)</td><td>Walking route calculation (<code>openrouteservice</code> foot-walking, GeoJSON)</td><td><strong>Start and destination coordinates</strong> (lon/lat), route options, your API key in the <code>Authorization</code> header</td><td>HeiGIT gGmbH (Heidelberg Institute for Geoinformation Technology) — Germany (EU)</td><td>HeiGIT account / openrouteservice terms and privacy policy</td></tr>
     <tr><td><code>https://apis.openapi.sk.com</code> (only if you choose <strong>TMAP</strong> and saved your own key)</td><td>Walking route calculation (TMAP pedestrian route)</td><td><strong>Start and destination coordinates</strong> (lon/lat), route options, your API key in the <code>appKey</code> header</td><td>SK open API (SK Telecom) — Republic of Korea</td><td>SK open API terms and privacy policy</td></tr>

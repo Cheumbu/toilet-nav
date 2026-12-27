@@ -3,14 +3,14 @@
   "edition": "202601",
   "name": "공공 화장실 내비",
   "tagline": "가까운 공공 화장실과 약도를 안경에서",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "min_app_version": "2.2.10",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
     {
       "name": "network",
-      "desc": "Downloads static toilet, Seoul and road-sketch packs from GitHub Pages (jsDelivr fallback). Only if you save your own API key and start a walking route, sends start and end coordinates directly to your chosen routing provider (HeiGIT/ORS or TMAP).",
+      "desc": "Downloads the static global toilet index, toilet packs, Seoul layer and road-sketch packs from GitHub Pages (jsDelivr fallback). Only if you save your own API key and start a walking route, sends start and end coordinates directly to your chosen routing provider (HeiGIT/ORS or TMAP).",
       "whitelist": [
         "https://cheumbu.github.io",
         "https://cdn.jsdelivr.net",
@@ -23,5 +23,9 @@
       "desc": "Uses your location and heading to find nearby toilets and draw the direction and sketch in memory only. Only when you enable BYOK walking directions with your own key and start a route, start and end coordinates are sent directly to your chosen routing provider."
     }
   ],
-  "supported_languages": ["en", "ko", "ja"]
+  "supported_languages": [
+    "en",
+    "ko",
+    "ja"
+  ]
 }

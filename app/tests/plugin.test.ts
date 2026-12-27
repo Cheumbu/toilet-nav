@@ -369,19 +369,48 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(await plugin.handleEvent({ sysEvent: { eventType: CLICK } })).not.toBe('exited')
   })
 
-  it('한국 밖 위치(파리) → "아직 지원 전인 지역" (자동 추천 없음)', async () => {
+  it('한국 밖 위치(파리) → 글로벌 검색: 로더를 호출해 현지 목록을 보여 준다 (koreaOnly 게이트 제거)', async () => {
     const fb = fakeBridge()
     let calls = 0
+    const paris = fac({ id: 'osm:w9', lat: 48.8566, lon: 2.3527, name: 'Paris toilet', timezone: 'Europe/Paris', opening_hours: null, fee: null, wheelchair: null })
     const plugin = new ToiletGlassesPlugin({
       bridge: fb.bridge,
       initialLocation: { latitude: 48.8566, longitude: 2.3522 },
-      loadFacilities: async () => { calls++; return { facilities: [F1], region: 'fr' } },
+      loadFacilities: async () => { calls++; return { facilities: [paris], region: 'fr', regions: ['fr'] } },
       lang: 'ko', now: () => NOW, unlockDelayMs: 1, imageMinIntervalMs: 0,
     })
     await plugin.start()
-    expect(plugin.snapshot().view).toBe('message')
-    expect(flat(allText(plugin.buildSpec()))).toContain('아직 지원 전인 지역입니다')
-    expect(calls).toBe(0)
+    await sleep(5)
+    expect(calls).toBe(1)
+    expect(plugin.snapshot().view).toBe('list')
+    expect(plugin.snapshot().region).toBe('fr')
+    expect(plugin.snapshot().entries).toBe(1)
+    // 목록 행에는 이름이 없고(거리·상태·태그), 상세에서 이름을 보여 준다
+    await plugin.handleEvent({ listEvent: { currentSelectItemIndex: 0, eventType: CLICK } })
+    expect(textOf(plugin.buildSpec(), 'detailCard')).toContain('Paris toilet')
+  })
+
+  it('해외 위치 + 도로 없음(loadRoadLines null) → 이동 화면 점 약도 + "도로 약도 없음 · 직선 안내"', async () => {
+    const fb = fakeBridge()
+    const paris = fac({ id: 'osm:w9', lat: 48.8566, lon: 2.3527, name: 'Paris toilet', timezone: 'Europe/Paris', opening_hours: null })
+    const plugin = new ToiletGlassesPlugin({
+      bridge: fb.bridge,
+      initialLocation: { latitude: 48.8566, longitude: 2.3522 },
+      loadFacilities: async () => ({ facilities: [paris], region: 'fr', regions: ['fr'] }),
+      loadRoadLines: async () => null,
+      lang: 'ko', now: () => NOW, unlockDelayMs: 1, imageMinIntervalMs: 0,
+    })
+    await plugin.start()
+    await sleep(5)
+    await plugin.handleEvent({ listEvent: { currentSelectItemIndex: 0, eventType: CLICK } }) // 상세
+    await sleep(5)
+    await plugin.handleEvent({ sysEvent: { eventType: CLICK } }) // 이동
+    await sleep(5)
+    const spec = plugin.buildSpec()
+    expect(spec.kind).toBe('move')
+    expect(plugin.snapshot().sketchMode).toBe('dots')
+    expect(flat(allText(spec))).toContain('도로 약도 없음 · 직선 안내')
+    expect(flat(allText(spec))).not.toContain('약도 · 안내 아님')
   })
 
   it('선택 시설은 인덱스가 아니라 id 로 고정 — 걸어가며 순서가 바뀌어도 대상이 바뀌지 않는다', async () => {

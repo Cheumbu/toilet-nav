@@ -5,7 +5,8 @@
  *  - **어느 화면에서든 더블탭 → shutDownPageContainer(1) 로 종료**(목록·상세·이동·로딩·오류).
  *  - 목록: 탭 → 상세. 상세: 탭 → 이동, 길게 → 목록. 이동: 탭 → 상세(뒤로).
  *  - 선택한 시설은 인덱스가 아니라 **시설 id** 로 고정 — 걸어가며 순서가 바뀌어도 대상이 바뀌지 않는다.
- *  - 한국 우선 베타: 위치가 한국으로 신뢰성 있게 판정될 때만 검색하고, 아니면 "아직 지원 전인 지역" 안내.
+ *  - v0.5.0 글로벌: 어느 좌표에서든 글로벌 공간 인덱스(0.25° 셀 → 팩)로 주변 실제 팩을 찾는다.
+ *    한국은 서울 레이어·간선 roads 약도·ORS/TMAP, 해외는 ODbL 만 + 점 약도 fallback + ORS 도보 경로.
  *  - 위치 없음 → 기본 지역 대체 없이 "위치를 찾을 수 없음" 안내(탭: 재시도).
  *  - 반경 1.5km 안에 없으면 "주변에 없음" 안내 — 장거리 자동 추천 없음(탭해야 5km 로 확장).
  *  - 출처 표시: 상세 화면에 `© OpenStreetMap contributors (ODbL)` + (서울이면) `서울: 공공누리 제1유형`.
@@ -111,6 +112,8 @@ export interface GlassesBridgeLike {
 export interface LoadedFacilities {
   facilities: DisplayFacility[]
   region: string | null
+  /** v0.5.0 — 주변에서 고른 팩들의 지역 코드(국경이면 여러 나라) */
+  regions?: string[]
   /** 진단 표시용(선택) — 로더 결과를 그대로 전달할 수 있다 */
   layersLoaded?: string[]
   sourcesUsed?: string[]
@@ -734,19 +737,12 @@ export class ToiletGlassesPlugin {
     }, delayMs)
   }
 
-  /** 위치가 한국으로 신뢰성 있게 판정되는가 — 상자 밖이거나 정확도가 너무 나쁘면 false */
-  private reliablyInKorea(loc: AppLocationLike): boolean {
-    if (!isKorea(loc.latitude, loc.longitude)) return false
-    const acc = loc.accuracy
-    if (acc != null && Number.isFinite(acc) && acc > 50_000) return false
-    return true
-  }
-
   /** 데이터 단계 진단 값 갱신(폰 진단 화면) */
   private noteDataResult(res: LoadedFacilities, radiusM: number): void {
     this.diag.dataFacilities = res.facilities.length
     const parts: string[] = [`시설 ${res.facilities.length}곳`, `반경 ${Math.round((radiusM / 1000) * 10) / 10}km`]
-    if (res.region) parts.push(`지역 ${res.region}`)
+    const regionText = res.regions && res.regions.length > 0 ? res.regions.join('+') : res.region
+    if (regionText) parts.push(`지역 ${regionText}`)
     if (res.layersLoaded && res.layersLoaded.length > 0) parts.push(`레이어 ${res.layersLoaded.join('+')}`)
     if (res.sourcesUsed && res.sourcesUsed.length > 0) parts.push(`소스 ${res.sourcesUsed.join('+')}`)
     this.diag.dataDetail = parts.join(' · ')
@@ -765,16 +761,6 @@ export class ToiletGlassesPlugin {
       return
     }
     const gen = ++this.requestSeq
-    if (!this.reliablyInKorea(loc)) {
-      this.region = null
-      this.entries = []
-      this.diag.data = 'skipped'
-      this.diag.dataDetail = '위치가 한국으로 확인되지 않아 검색하지 않았습니다'
-      this.publishDiag()
-      this.showMessage('koreaOnly', 'koreaOnlySub')
-      await this.renderPage()
-      return
-    }
     try {
       this.diag.data = 'pending'
       this.diag.dataDetail = `주변 ${Math.round(this.searchRadiusM / 100) / 10}km 데이터를 요청하는 중…`
@@ -782,15 +768,6 @@ export class ToiletGlassesPlugin {
       const res = await this.deps.loadFacilities(loc.latitude, loc.longitude, this.searchRadiusM)
       if (gen !== this.requestSeq) return // 늦게 온 옛 응답은 버린다
       this.region = res.region
-      if (res.region !== 'kr') {
-        this.entries = []
-        this.diag.data = 'skipped'
-        this.diag.dataDetail = `지역 ${res.region ?? '없음'} — 한국이 아니라 검색하지 않았습니다`
-        this.publishDiag()
-        this.showMessage('koreaOnly', 'koreaOnlySub')
-        await this.renderPage()
-        return
-      }
       this.noteDataResult(res, this.searchRadiusM)
       this.facilities = res.facilities.filter((f) => !isExcludedAccess(f))
       this.loadedCenter = { lat: loc.latitude, lon: loc.longitude }
@@ -873,7 +850,7 @@ export class ToiletGlassesPlugin {
 
     // 위치가 없다가 처음 위치가 들어오면(권한 허용 직후 등) 자동으로 다시 불러온다
     if (this.view === 'message') {
-      if (this.messageMain === 'locationUnavailable' || this.messageMain === 'koreaOnly') await this.loadAndRenderList()
+      if (this.messageMain === 'locationUnavailable') await this.loadAndRenderList()
       return
     }
 
@@ -917,7 +894,6 @@ export class ToiletGlassesPlugin {
     try {
       const res = await this.deps.loadFacilities(loc.latitude, loc.longitude, this.searchRadiusM)
       if (gen !== this.requestSeq) return
-      if (res.region !== 'kr') return
       this.region = res.region
       this.noteDataResult(res, this.searchRadiusM)
       this.publishDiag()
@@ -1097,6 +1073,20 @@ export class ToiletGlassesPlugin {
     if (!this.routingAvailable()) {
       this.routeStatus = 'fallback'
       this.routeFallbackKind = 'no_key'
+      this.routeFallbackAt = this.now().getTime()
+      this.moveMode = 'straight'
+      this.routeResult = null
+      this.routeTracker = null
+      this.routeState = null
+      await this.prepareSketch(entry, this.currentHeading())
+      await this.renderPage()
+      return 'route_failed'
+    }
+
+    // v0.5.0 — TMAP 은 한국 전용: 해외 위치에서는 호출하지 않고 직선 폴백 + 안내
+    if (this.routingSettings.provider === 'tmap' && !isKorea(loc.latitude, loc.longitude)) {
+      this.routeStatus = 'fallback'
+      this.routeFallbackKind = 'tmap_abroad'
       this.routeFallbackAt = this.now().getTime()
       this.moveMode = 'straight'
       this.routeResult = null
@@ -1290,6 +1280,7 @@ export class ToiletGlassesPlugin {
       startDistanceM: this.moveStartDistanceM,
       prevArrowIndex: this.prevArrowIndex,
       measured: this.flags.measuredTextLayout,
+      noRoads: this.sketch?.mode === 'dots' && this.sketch?.reason === 'roads-unavailable',
     }
   }
 
@@ -1415,6 +1406,7 @@ export class ToiletGlassesPlugin {
       } else if (this.routeStatus === 'fallback' && this.routeFallbackKind) {
         stateLines = straightFallbackStateLines(this.lang, this.routeFallbackKind, this.now().getTime(), this.routeFallbackAt)
         if (this.routingAvailable()) hint = fitLinePx(t(l, 'hintMoveRouteStart'), 572)
+        if (this.routeFallbackKind === 'tmap_abroad') hint = fitLinePx(t(l, 'routeTmapAbroadHint'), 572)
       } else if (this.routingAvailable()) {
         stateLines = straightBadgeStateLines(this.lang, header.state)
         hint = fitLinePx(t(l, 'hintMoveRouteStart'), 572)

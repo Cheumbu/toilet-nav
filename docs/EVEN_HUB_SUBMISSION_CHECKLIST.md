@@ -1,6 +1,6 @@
 # Even Hub submission checklist — Toilet Nav (공공 화장실 내비)
 
-Status: **v0.4.2 G2 build (Korea-first beta, B UI/UX + opt-in BYOK walking directions + high-contrast dark phone screen + key-saved clarity on the phone routing settings) — private Even Hub builds 0.2.0, 0.2.1, 0.3.0, 0.4.0, 0.4.1 and 0.4.2 uploaded to project
+Status: **v0.5.0 G2 build (worldwide 212 regions — global spatial index, koreaOnly gate removed; B UI/UX + opt-in BYOK walking directions) — private Even Hub builds 0.2.0, 0.2.1, 0.3.0, 0.4.0, 0.4.1, 0.4.2 and 0.5.0 uploaded to project
 `com.cheumbu.toiletnav` (Private only; no Beta promotion, no Public submission).** `[x]` = verified on the local build / config;
 `[ ]` = must be done or verified on a real device or by a person before submitting.
 
@@ -12,7 +12,7 @@ Status: **v0.4.2 G2 build (Korea-first beta, B UI/UX + opt-in BYOK walking direc
 - [x] **Package id format** — `com.cheumbu.toiletnav` (real owner id, configured; matches `^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$`).
 - [x] **`edition` 202601, `entrypoint` index.html, `min_sdk_version` 0.0.16, `min_app_version` 2.2.10** — lowered to the CLI's
       floor for SDK 0.0.16 (was 2.5.0, which blocked app 2.2.10–2.4.x).
-- [x] **Version 0.4.2** (`app.json` · `package.json` · `src/config.ts` `APP_VERSION`).
+- [x] **Version 0.5.0** (`app.json` · `package.json` · `src/config.ts` `APP_VERSION`).
 - [x] **`supported_languages`** lists the three complete languages only: `en, ko, ja` (English, Korean, Japanese).
 - [x] **Every permission is declared with a clear description (1–300 characters)** — network (247) + location (262); wording states
       conditionally that coordinates go to the chosen routing provider only when the user enables BYOK with their own key and starts a route.
@@ -35,7 +35,7 @@ Status: **v0.4.2 G2 build (Korea-first beta, B UI/UX + opt-in BYOK walking direc
       **both permissions** (location, network) and what happens if location is denied (retry, no default city); **all four origins**
       with purpose, data sent, provider, country and international-transfer note (incl. HeiGIT — Germany); retention/deletion;
       children; changes; contact via GitHub Issues; effective date 2026-12-27 (v0.4.0).
-- [x] Repository copy `PRIVACY.md` matches the page (v0.4.0, data 2026.12.27.2).
+- [x] Repository copy `PRIVACY.md` matches the page (v0.5.0, data 2026.12.27.3).
 - [x] **Even Hub ToS review notes (BYOK)**: the key is entered by the user, stays in host local storage on the device, is never sent to
       a developer server (there is no backend), only used as the header for the user's own provider request; `diag`/`phone-diag` errors
       are `REDACTED`-masked; no key or secret is bundled in the `.ehpk`. §6.3 third-party service providers: HeiGIT (ORS) and SK open API
@@ -52,8 +52,11 @@ Status: **v0.4.2 G2 build (Korea-first beta, B UI/UX + opt-in BYOK walking direc
       screen; it never exits.
 - [ ] **Permission denial path** — denying location shows “Location unavailable” with a retry hint and does not crash;
       double-tap still exits.
-- [ ] **Korea-first beta** — a location outside Korea, or one that cannot be confirmed as Korean, shows “Region not supported yet”;
-      there is no Busan Station default and no auto-expanded long-distance list.
+- [ ] **Worldwide (v0.5.0)** — a location outside Korea (e.g. Tokyo, Paris, Hong Kong) loads the local ODbL packs through the global
+      spatial index and shows the local list; there is no Busan Station default and no auto-expanded long-distance list. Overseas:
+      0 Seoul-layer and 0 roads requests; move screen shows the dot sketch + `No road sketch · straight guide`; ORS routes work,
+      TMAP shows `TMAP Korea only` + `Choose ORS or straight guide`. Border cities (Strasbourg FR+DE) load both packs. Ocean/desert →
+      “No toilets within 1.5 km”.
 - [ ] **Glasses rendering** — list rows (6 max), detail lines wrap within the G2 text budget (~13 CJK / 26 latin units
       per line, 999 UTF-8 bytes), no emoji, no clipped glyphs, detail credit lines visible
       (`© OpenStreetMap contributors (ODbL)` / `서울: 공공누리 제1유형`).
@@ -79,7 +82,7 @@ Status: **v0.4.2 G2 build (Korea-first beta, B UI/UX + opt-in BYOK walking direc
 
 ## E. Packaging and Beta slot
 
-- [x] Local package builds: `bash scripts/build_ehpk.sh` → `build/toilet-nav-v0.4.2.ehpk`
+- [x] Local package builds: `bash scripts/build_ehpk.sh` → `build/toilet-nav-v0.5.0.ehpk`
       (`evenhub pack app.json dist --sdk-ver 0.0.16`; no network call, manifest `min_app_version 2.2.10`).
 - [x] **Even Hub project created** — `https://hub.evenrealities.com/hub/com.cheumbu.toiletnav` (2026-12-27). Private builds
       `0.2.0` (glasses verified on device; phone WebView intentionally blank), `0.2.1` (phone diagnostic status page +
@@ -88,8 +91,12 @@ Status: **v0.4.2 G2 build (Korea-first beta, B UI/UX + opt-in BYOK walking direc
       (fixed high-contrast dark phone WebView for the diagnostic + routing settings screens; ORS `/geojson` request now sends
       `Accept: application/geo+json, application/json; charset=utf-8` after the real-device 406), and `0.4.2`
       (phone routing settings: green saved-key summary badge, per-radio `저장됨` tag, banner above the key input, dynamic placeholder,
-      delete disabled without a key).
+      delete disabled without a key), and `0.5.0` (worldwide 212 regions: global spatial index `geoindex.<sha12>.json.gz`, `koreaOnly`
+      gate removed, overseas dot sketch + ORS worldwide + TMAP Korea-only notice).
       Nothing promoted to Beta or submitted publicly.
+- [ ] **Real-device check of v0.5.0 (worldwide)** — at an overseas location the list shows local toilets; the move screen shows the
+      dot sketch + `No road sketch · straight guide`; with an ORS key the route works; with TMAP selected overseas the screen shows
+      `TMAP Korea only` without an API call.
 - [ ] **Real-device check of v0.4.2 (key-saved visibility)** — with a key saved, the phone settings top badge reads
       `✓ ORS 키 저장됨 (ey...****)` and the matching service radio shows `저장됨`; after delete the neutral `저장된 키 없음 · 직선 방향 모드`
       badge returns and `키 삭제` is disabled.
@@ -114,18 +121,19 @@ Status: **v0.4.2 G2 build (Korea-first beta, B UI/UX + opt-in BYOK walking direc
 
 - **Name:** 공공 화장실 내비
 - **Tagline:** 가까운 공공 화장실과 약도를 안경에서
-- **Short description (KO):** 한국 공공 화장실을 가까운 순으로 보여 주는 G2 앱. 운영시간 기반 상태·거리·방향·약도.
+- **Short description (KO):** 전 세계 212개 지역 공공 화장실을 가까운 순으로 보여 주는 G2 앱. 운영시간 기반 상태·거리·방향·약도(한국은 간선 도로 약도+서울 공공데이터).
   정확한 위치는 휴대폰 메모리에서만 사용하며 서버에 저장하지 않습니다. 계정·광고 없습니다.
-- **Short description (EN):** Nearest public toilets in Korea on your G2 glasses — hours-based status, distance, direction and a
-  small road sketch. Exact location stays in phone memory; no account, no ads.
-- **Long description (KO):** 가까운 공공 화장실을 목록·상세·이동 약도로 안내합니다. 운영 상태는 공개 일정을 계산한
-  ‘운영시간상 열림/닫힘’이며 실시간 개방 확인이 아닙니다. 휠체어 ‘제한 이용’, 고객 전용 시설, 요금 미확인을 구분해 표시합니다.
-  현재 위치가 한국으로 확인될 때만 검색하며, 해외에서는 ‘아직 지원 전인 지역’으로 안내합니다. 데이터:
+- **Short description (EN):** Nearest public toilets in 212 regions worldwide on your G2 glasses — hours-based status, distance, direction
+  and a small sketch (Korea: road sketch + Seoul public data). Exact location stays in phone memory; no account, no ads.
+- **Long description (KO):** 가까운 공공 화장실을 목록·상세·이동 약도로 안내합니다. 전 세계 212개 지역을 지원하고, 한국은 서울 공공데이터 상세와 간선 도로 약도를 더합니다.
+  운영 상태는 공개 일정을 계산한 ‘운영시간상 열림/닫힘’이며 실시간 개방 확인이 아닙니다. 휠체어 ‘제한 이용’, 고객 전용 시설, 요금 미확인을 구분해 표시합니다.
+  해외는 점 약도와 직선 안내이며, 본인 API 키(ORS)가 있으면 전 세계 실제 도보 경로를 안내합니다(TMAP은 한국 전용). 데이터:
   © OpenStreetMap contributors (ODbL 1.0) + 한국 공공데이터 + 서울시 상세(공공누리 제1유형, 분리 레이어).
-- **Long description (EN):** Find the nearest public toilets in Korea with a short list, a detail screen and a tiny road sketch on
-  Even Realities G2. Opening status is hours-based (not a live check); wheelchair limited, customer-only and unknown fee are
-  labelled honestly. Search runs only when the location is reliably in Korea; elsewhere the app says the region is not supported
-  yet. Data: © OpenStreetMap contributors (ODbL 1.0) + Korean public data + a separate Seoul layer (KOGL Type 1).
+- **Long description (EN):** Find the nearest public toilets in 212 regions worldwide with a short list, a detail screen and a tiny sketch on
+  Even Realities G2 (Korea adds the Seoul detail layer and a main-road sketch). Opening status is hours-based (not a live check);
+  wheelchair limited, customer-only and unknown fee are labelled honestly. Outside Korea the sketch is a dot map with a straight guide;
+  with your own ORS key real walking routes work worldwide (TMAP is Korea only). Data: © OpenStreetMap contributors (ODbL 1.0) +
+  Korean public data + a separate Seoul layer (KOGL Type 1).
 - **Data notice:** © OpenStreetMap contributors (ODbL 1.0) + 한국 공공데이터. 서울 상세는 공공누리 제1유형(출처표시) 분리 레이어.
   실시간 점유 정보는 제공하지 않으며, 운영시간은 게시된 일정 기준입니다.
 - **Privacy policy:** `https://cheumbu.github.io/toilet-nav/privacy.html`

@@ -106,7 +106,7 @@ describe('G2 빌드 분리 — 진입점이 companion/MapLibre 를 끌어오지 
       'https://apis.openapi.sk.com',
     ])
     expect(appJson.permissions.some((p: any) => JSON.stringify(p).includes('openfreemap'))).toBe(false)
-    expect(DATA_TAG).toBe('data-2026.12.27.2')
+    expect(DATA_TAG).toBe('data-2026.12.27.3')
   })
 })
 

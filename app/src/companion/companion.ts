@@ -4,14 +4,14 @@
  *  - 위치 없음 → 기본 지역(부산역)으로 대체하지 않고 "위치를 찾을 수 없음" + 재시도
  *  - 위치 갱신은 디바운스(100m 이상 이동 + 15초 간격) — 매 갱신마다 재요청하지 않는다
  *  - 요청 세대 번호로 늦게 온 옛 응답이 최신 화면을 덮지 않게
- *  - 한국 우선 베타: 한국 밖이면 "아직 지원 전인 지역" 안내
+ *  - v0.5.0 글로벌: 어느 좌표에서든 글로벌 공간 인덱스로 주변 팩을 찾는다(서울 레이어는 한국일 때만).
  */
 import { OPENFREEMAP_ORIGIN } from '../config.ts'
 import type { DisplayFacility } from '../core/dedupe.ts'
 import { arrivalState, formatDistance, haversineM, prefersImperial } from '../core/geo.ts'
 import { sortByDistance, type NearbyFacility } from '../core/pack.ts'
 import { buildSketchModel } from '../core/roads.ts'
-import { isKorea, type ToiletDataLoader } from '../data/loader.ts'
+import type { ToiletDataLoader } from '../data/loader.ts'
 import { detailStatusText, evaluationOf, facilityName, facilityTags, isExcludedAccess, shortStatus } from '../glasses/view.ts'
 import { formatClockInZone } from '../core/opening-hours.ts'
 import { SUPPORTED_LANGUAGES, resolveLanguage, t, type Lang } from '../i18n/index.ts'
@@ -73,7 +73,6 @@ export class CompanionApp {
   private mapController: PhoneMapController | null = null
   private loading = true
   private error: string | null = null
-  private unsupportedRegion = false
   private stopWatch: (() => void) | null = null
   private lastLoad: { latitude: number; longitude: number; at: number } | null = null
   private requestSeq = 0
@@ -128,7 +127,6 @@ export class CompanionApp {
   async locateAndLoad(prefetched?: GeoFix): Promise<void> {
     this.loading = true
     this.error = null
-    this.unsupportedRegion = false
     this.render()
     try {
       this.fix = prefetched ?? (await this.location.getOnce())
@@ -154,23 +152,11 @@ export class CompanionApp {
     this.render()
     const nowMs = Date.now()
     this.lastLoad = { latitude: fix.latitude, longitude: fix.longitude, at: nowMs }
-    if (!isKorea(fix.latitude, fix.longitude)) {
-      this.entries = []
-      this.unsupportedRegion = true
-      this.loading = false
-      this.render()
-      return
-    }
     try {
       const res = await this.loader.loadFacilitiesAround(fix.latitude, fix.longitude, { radiusM: 3000 })
       if (gen !== this.requestSeq) return // 늦게 온 옛 응답은 버린다
       this.region = res.region
-      if (res.region !== 'kr') {
-        this.entries = []
-        this.unsupportedRegion = true
-      } else {
-        this.entries = sortByDistance(res.facilities.filter((f) => !isExcludedAccess(f)), fix.latitude, fix.longitude, 3000).slice(0, 30)
-      }
+      this.entries = sortByDistance(res.facilities.filter((f) => !isExcludedAccess(f)), fix.latitude, fix.longitude, 3000).slice(0, 30)
     } catch (e) {
       this.entries = []
       this.error = e instanceof Error ? e.message : String(e)
@@ -269,9 +255,6 @@ export class CompanionApp {
     root.appendChild(header)
     if (this.loading) {
       root.appendChild(h('p', {}, this.tr('loading')))
-    } else if (this.unsupportedRegion) {
-      root.appendChild(h('p', {}, this.tr('koreaOnly')))
-      root.appendChild(h('button', { onclick: () => void this.locateAndLoad() }, this.tr('refresh')))
     } else if (this.error) {
       root.appendChild(h('p', {}, this.tr('loadError')))
       root.appendChild(h('p', { class: 'tn-hint' }, this.error))

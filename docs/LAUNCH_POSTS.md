@@ -1,9 +1,9 @@
 # Launch post drafts (English)
 
 Short drafts for the first public announcement. **Do not post yet** — the Even Hub beta build must exist and `<beta-link>` must
-be replaced with the real store/beta link first. The repository, Pages site and data tag `data-2026.12.27.2` are live.
+be replaced with the real store/beta link first. The repository, Pages site and data tag `data-2026.12.27.3` are live.
 
-Verified numbers used below (data version `2026.12.27.2`, app v0.2.0, Korea-first beta):
+Verified numbers used below (data version `2026.12.27.3`, app v0.5.0, worldwide 212 regions):
 
 | Fact | Value |
 |---|---|
@@ -15,14 +15,14 @@ Verified numbers used below (data version `2026.12.27.2`, app v0.2.0, Korea-firs
 | Opening hours coverage | **4.63%** ODbL worldwide · **20.0%** Korean ODbL · **94.0%** Seoul · **50.2%** Korea display set — the rest show “Hours unknown” |
 | Nameless facilities | **93.6%** worldwide (43.9% in the Korea display set) |
 | Languages | `en`, `ko`, `ja` (glasses UI + store) |
-| Scope | **Korea-first beta** — outside Korea the app says the region is not supported yet |
+| Scope | **Worldwide 212 regions** (v0.5.0) — global spatial index (0.25° cells → packs); Korea adds the Seoul layer and a main-road sketch |
 | Cost | $0 — GitHub Pages + jsDelivr fallback, GitHub Actions; no server, no DB, no accounts, no map API |
 
 ---
 
 ## 1. Even Realities official Discord (short)
 
-> **Toilet Nav — nearest public toilets on G2 (free, open source, no account, Korea-first beta)**
+> **Toilet Nav — nearest public toilets on G2 (free, open source, no account, worldwide 212 regions)**
 >
 > I built a small companion app for G2: the phone finds nearby public toilets and the glasses show a short list
 > (`120m · Hours-based open · Free`), distance/direction, and a tiny north-up road sketch. No account, no ads, and exact
@@ -32,7 +32,8 @@ Verified numbers used below (data version `2026.12.27.2`, app v0.2.0, Korea-firs
 > hours; 283k Korean main roads in 3.36 MB of lazy-loaded bundles. The data passes a coordinate/timezone gate
 > (9 source-typo records excluded in this build). Languages: English, Korean, Japanese.
 >
-> This first beta searches **Korea only**; outside Korea it says the region is not supported yet. I would love feedback
+> This build searches **212 regions worldwide** through a small global spatial index (0.25° cells → packs); Korea adds the Seoul
+> detail layer and a main-road sketch. I would love feedback
 > from G2 owners in Korea — especially the sketch image, the 5-minute lock-screen behaviour, and the location bridge on Android.
 > Beta: `<beta-link>` · Code (MIT): https://github.com/Cheumbu/toilet-nav · Privacy: https://cheumbu.github.io/toilet-nav/privacy.html
 >
@@ -41,7 +42,7 @@ Verified numbers used below (data version `2026.12.27.2`, app v0.2.0, Korea-firs
 
 ## 2. r/EvenRealities (Reddit)
 
-**Title:** Toilet Nav — free open-source public toilet finder for G2 (Korea-first beta: list, direction, tiny road sketch)
+**Title:** Toilet Nav — free open-source public toilet finder for G2 (worldwide: list, direction, tiny sketch)
 
 **Body:**
 
@@ -56,8 +57,9 @@ from every screen.
 - **Open data:** 533,304 facilities in the ODbL layer (OpenStreetMap `amenity=toilets`, 216 country areas queried), plus a
   **separate** Seoul layer of 4,579 facilities (KOGL Type 1 — its own files, never merged). Korean main roads (283,713 ways,
   122,093 km) ship as 87 lazy-loaded bundles, 3.36 MB gzipped. The Korea display set is 11,095 places.
-- **Korea-first beta:** the search activates only when the location is reliably in Korea. Elsewhere the app says the region is
-  not supported yet (global search index is a later phase).
+- **Worldwide (v0.5.0):** a global spatial index (0.25° cells → pack list, built from the actual pack tiles) finds nearby packs at any
+  coordinate, including both sides of a border; Korea keeps the Seoul layer and the main-road sketch, elsewhere the sketch is a dot map
+  (`No road sketch · straight guide`), ORS routes work worldwide and TMAP is Korea only.
 - **Honest labels:** wheelchair “limited” is shown as limited use; `access=customers` is customer-only; `private`/`no` are
   excluded; hours are “hours-based open/closed”, never “open right now”; no auto long-distance fallback within 1.5 km.
 - **3 languages:** English, Korean, Japanese.
@@ -89,12 +91,13 @@ What is in the box:
 - **Data:** 533,304 public toilets across 212 region codes (446 gzip packs, 13.38 MB) from OpenStreetMap's
   `amenity=toilets` (216 country areas queried) plus Korean public datasets with no usage restrictions — all under ODbL 1.0.
   A separate Seoul layer (4,579 facilities, KOGL Type 1) lives in its own files and manifest and is never merged into the
-  ODbL database; the app only groups the same toilet in memory when displaying. Data version 2026.12.27.2 excludes 9 source
+  ODbL database; the app only groups the same toilet in memory when displaying. Data version 2026.12.27.3 (packs unchanged from
+  2026.12.27.2) excludes 9 source
   records with impossible coordinates (source CSV typos) via a new coordinate/timezone gate.
 - **Road sketches:** 283,713 Korean main-road ways (122,093 km), Douglas-Peucker at 20 m, encoded as 1e-5° integer deltas
   into 0.05° tiles inside 0.5° bundles — 87 bundles, 3.36 MB gzipped, fetched lazily one bundle per tile.
-- **App:** Vite + TypeScript, Even Hub SDK bridge; the G2 package carries no map library. G2 build v0.2.0 is a Korea-first
-  beta: when the location is reliably in Korea it searches 11,095 places; elsewhere it says the region is not supported yet.
+- **App:** Vite + TypeScript, Even Hub SDK bridge; the G2 package carries no map library. G2 build v0.5.0 searches 212 regions
+  worldwide through the global spatial index (`odbl/geoindex.<sha12>.json.gz`); in Korea it searches 11,095 places with the road sketch.
   Languages: English, Korean, Japanese.
 - **Cost/privacy:** no server, no database, no account, no analytics. Static packs on GitHub Pages, jsDelivr fallback,
   GitHub Actions deploy. Exact location stays in phone memory; the privacy page lists every permission and every origin.

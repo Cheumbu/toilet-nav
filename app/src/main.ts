@@ -150,6 +150,7 @@ export async function bootG2(): Promise<void> {
         return {
           facilities: r.facilities,
           region: r.region,
+          regions: r.regions,
           layersLoaded: r.layersLoaded,
           sourcesUsed: r.sourcesUsed,
           errors: r.errors,

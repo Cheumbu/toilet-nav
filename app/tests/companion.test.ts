@@ -140,13 +140,16 @@ describe('CompanionApp (웹 동반 빌드) — 위치 없음/해외/서울 목�
     expect(root.textContent).not.toContain('부산역')
   })
 
-  it('한국 밖(파리) → "아직 지원 전인 지역" 안내, 로더 호출 0', async () => {
+  it('한국 밖(파리) → 로더를 호출해 현지 목록을 보여 준다 (v0.5.0 글로벌)', async () => {
     const root = new FakeNode('div')
-    const { loader, calls } = loaderStub(async () => ({ facilities: [], region: 'fr' }))
+    const paris = fac({ id: 'osm:w9', lat: 48.8566, lon: 2.3523, name: 'Paris toilet', timezone: 'Europe/Paris', opening_hours: null })
+    const { loader, calls } = loaderStub(async () => ({ facilities: [paris], region: 'fr' }))
     const app = new CompanionApp({ root: root as unknown as HTMLElement, loader, location: locProvider({ latitude: 48.8566, longitude: 2.3522 }), langTag: 'ko' })
     await app.start()
-    expect(calls).toHaveLength(0)
-    expect(root.textContent).toContain('아직 지원 전인 지역입니다')
+    expect(calls).toHaveLength(1)
+    expect(calls[0][0]).toBeCloseTo(48.8566, 3)
+    expect(root.textContent).toContain('Paris toilet')
+    expect(root.textContent).not.toContain('아직 지원 전인 지역입니다')
   })
 
   it('서울 위치 → 목록 렌더(거리·상태·이름·서울 배지), 행 탭 → 상세', async () => {

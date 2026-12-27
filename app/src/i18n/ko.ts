@@ -17,8 +17,6 @@ export const ko: Record<MessageKey, string> = {
   locationUnavailableSub: '탭: 다시 시도 · 더블탭: 종료',
   loadError: '불러오기 실패',
   loadErrorSub: '탭: 다시 시도 · 더블탭: 종료',
-  koreaOnly: '아직 지원 전인 지역입니다',
-  koreaOnlySub: '한국 우선 베타 · 탭: 다시 시도 · 더블탭: 종료',
   offlineNotice: '오프라인 · 저장된 데이터',
 
   statusOpen: '열림',
@@ -65,6 +63,7 @@ export const ko: Record<MessageKey, string> = {
   nearConfirm: '곧 도착 · 주변 확인',
   approaching: '이동 중',
   sketchDisclaimer: '약도 · 안내 아님',
+  sketchDisclaimerNoRoads: '도로 약도 없음 · 직선 안내',
 
   arrivedWord: '도착',
   lookAround: '주변 확인',
@@ -126,6 +125,8 @@ export const ko: Record<MessageKey, string> = {
   routeFbBadResponse: '경로 확인 불가',
   routeFbDailyCap: '오늘 호출 제한',
   routeFbManualLimit: '재탐색 한도 초과',
+  routeFbTmapAbroad: 'TMAP은 한국 전용',
+  routeTmapAbroadHint: 'ORS 선택 또는 직선 방향',
   hintMoveRoute: '탭: 뒤로 · 길게: 재탐색',
   hintMoveRouteStart: '탭: 뒤로 · 길게: 길 따라',
 }

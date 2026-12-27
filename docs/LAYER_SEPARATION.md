@@ -45,7 +45,7 @@ site/
 
 Run in CI against `site/`:
 
-| Check | Result on `2026.12.27.2` |
+| Check | Result on `2026.12.27.3` (packs unchanged from `2026.12.27.2`) |
 |---|---|
 | `odbl/**` after gunzip: occurrences of `pub:seoul-ssm:` / `pub:seoul-oa22586:` | **0** (1,093 files, 451 gzip) |
 | `public-seoul/**` after gunzip: `osm:` references | **0** (15 files, 6 gzip) |

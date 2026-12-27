@@ -1,5 +1,11 @@
 # toilet-nav app — Even Hub app (G2 glasses UI + source-only web companion)
 
+> **v0.5.0** opens the app worldwide: the `koreaOnly` gate and the per-country bbox table (`region-bboxes.ts`) are gone. A **global
+> spatial index** (`src/data/geoindex.ts`; `site/odbl/geoindex.<sha12>.json.gz`, 0.25° cells → nearby packs, built from the 0.05° pack
+> tiles) chooses the packs around any coordinate, across borders too. Korea keeps the Seoul layer, the road sketch and TMAP; elsewhere
+> the ODbL layer only + dot sketch (`No road sketch · straight guide`), ORS walking routes work worldwide and TMAP says `TMAP Korea only`
+> (`routeFbTmapAbroad` / `routeTmapAbroadHint`). `koreaOnly` i18n keys removed.
+>
 > **v0.4.2** makes the saved API-key state unmistakable on the phone routing settings: a green summary badge at the top of the card
 > (`✓ ORS 키 저장됨 (ey...****)` / neutral `저장된 키 없음 · 직선 방향 모드`), a small `저장됨` tag on each service radio that has a key,
 > a green banner directly above the key input plus a dynamic placeholder, and the delete button disabled when no key is saved.
@@ -46,7 +52,7 @@ app/
 ├── src/
 │   ├── main.ts                 G2 entry: bridge wait with retry (3 s × 4) → glasses plugin; retryable error screen
 │   ├── web.ts                  companion entry (imports maplibre-gl CSS + companion/) — build:web only
-│   ├── config.ts               data URLs (Cheumbu, toilet-nav, data-2026.12.27.2), timeouts, radii, constants
+│   ├── config.ts               data URLs (Cheumbu, toilet-nav, data-2026.12.27.3), KR_BBOX, timeouts, radii, constants
 │   ├── core/
 │   │   ├── geo.ts              Haversine, bearing, 8-way arrows, arrival thresholds (20–30 m, accuracy-aware), distance text (~ prefix ≥ 50 m accuracy), heading freshness (30 s)
 │   │   ├── name-key.ts         name normalisation (port of the Python merge.name_key)
@@ -58,8 +64,8 @@ app/
 │   ├── data/
 │   │   ├── sources.ts          GitHub Pages → jsDelivr fallback; per-host 4 s / total 15 s timeout, AbortController
 │   │   ├── cache.ts            IndexedDB per-layer cache (20 MB LRU; in-memory when IndexedDB is absent)
-│   │   ├── loader.ts           manifest → region index → nearby packs → display list / lazy roads; cache-first for hashed files, in-flight dedupe, SHA-256 prefix check, no automatic expansion beyond radius
-│   │   └── region-bboxes.ts    region lookup table generated from the odbl region indexes (scripts/gen_region_bboxes.py)
+│   │   ├── loader.ts           manifest → global geoindex (0.25° cell → packs) → nearby packs → display list / lazy roads; Seoul layer only in Korea; cache-first for hashed files, in-flight dedupe, SHA-256 prefix check, no automatic expansion beyond radius
+│   │   └── geoindex.ts         global spatial index parser + `selectGeoPacks` (cells → packs within the radius, sorted by bbox distance then smaller bbox area)
 │   ├── i18n/                   en, ko, ja — complete dictionaries (app.json declares the same 3); unsupported → en
 │   ├── glasses/
 │   │   ├── text-guard.ts       G2 text guard (999 UTF-8 byte cap, no emoji; 26-unit wrap = rollback path)
@@ -94,8 +100,9 @@ app/
   the start distance when ≥ 15 m, `Sketch · not directions`) · `hintMove` tc 1.
   Within 20–30 m → `Almost there · look around`; within 20 m → `Arrived` / `Look around`. Tap = back to detail.
   Road data unavailable → point sketch. Rollback flags: `largeArrow`, `headingUp`, `measuredTextLayout` (default true).
-- **Korea-first beta** — search runs only when the location is reliably in Korea; otherwise the app
-  shows `Not supported in your region yet` (no automatic overseas lookup, no default city).
+- **Worldwide (v0.5.0)** — the global spatial index picks nearby packs at every coordinate (border points load packs from
+  both countries). Overseas: ODbL layer only (0 Seoul-layer and 0 road requests), dot sketch with `No road sketch · straight guide`
+  (`sketchDisclaimerNoRoads`), ORS walking routes worldwide, TMAP Korea only (`TMAP Korea only` + `Choose ORS or straight guide`).
 - **No nearby facility within 1.5 km** → `No toilets within 1.5 km` with `Tap: search within 5 km`;
   expansion only happens on that tap.
 - The selected facility is pinned by its **id**, not by list index, so re-sorting while walking never
@@ -105,9 +112,8 @@ app/
 
 - Map: MapLibre GL JS + OpenFreeMap (`https://tiles.openfreemap.org`). On failure → self-generated
   road sketch (Canvas) → point sketch. The map container is created before MapLibre starts.
-- Location unavailable → `Location unavailable` + retry button (no default city). Outside Korea →
-  `Not supported in your region yet`. Location updates are debounced (≥ 100 m and ≥ 15 s); stale
-  responses are dropped by request generation number.
+- Location unavailable → `Location unavailable` + retry button (no default city). Worldwide search (v0.5.0; Seoul layer only
+  when in Korea). Location updates are debounced (≥ 100 m and ≥ 15 s); stale responses are dropped by request generation number.
 
 ## Languages
 
@@ -122,9 +128,9 @@ app/
 | `app.json package_id` | `com.cheumbu.toiletnav` | `scripts/configure_owner.py --package-id <your.bundle.id>` |
 | `app.json network.whitelist` | `https://cheumbu.github.io`, `https://cdn.jsdelivr.net` | `scripts/configure_owner.py --owner <name>` |
 | `src/config.ts PUBLIC_OWNER` / `PUBLIC_REPO` | `Cheumbu` / `toilet-nav` | same command |
-| `src/config.ts DATA_TAG` | `data-2026.12.27.2` | same command with `--data-tag data-YYYY.MM.DD` |
+| `src/config.ts DATA_TAG` | `data-2026.12.27.3` | same command with `--data-tag data-YYYY.MM.DD` |
 
-`data-2026.12.27.1` stays published and immutable; corrections go to a new tag.
+`data-2026.12.27.1` and `data-2026.12.27.2` stay published and immutable; new data goes to a new tag (`data-2026.12.27.3`).
 
 ## Not verified yet (needs real hardware)
 

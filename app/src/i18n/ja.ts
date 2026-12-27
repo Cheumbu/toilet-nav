@@ -17,8 +17,6 @@ export const ja: Record<MessageKey, string> = {
   locationUnavailableSub: 'タップ: 再試行 · ダブルタップ: 終了',
   loadError: '読み込み失敗',
   loadErrorSub: 'タップ: 再試行 · ダブルタップ: 終了',
-  koreaOnly: '未対応の地域です',
-  koreaOnlySub: '韓国先行ベータ · タップ: 再試行 · ダブルタップ: 終了',
   offlineNotice: 'オフライン · 保存データ',
 
   statusOpen: '営業中',
@@ -65,6 +63,7 @@ export const ja: Record<MessageKey, string> = {
   nearConfirm: 'まもなく到着 · 周囲を確認',
   approaching: '移動中',
   sketchDisclaimer: '略図 · 道案内ではありません',
+  sketchDisclaimerNoRoads: '道路略図なし · 直線案内',
 
   arrivedWord: '到着',
   lookAround: '周囲を確認',
@@ -126,6 +125,8 @@ export const ja: Record<MessageKey, string> = {
   routeFbBadResponse: 'ルート確認不可',
   routeFbDailyCap: '本日の上限',
   routeFbManualLimit: '再検索の上限',
+  routeFbTmapAbroad: 'TMAPは韓国専用',
+  routeTmapAbroadHint: 'ORS選択または直線案内',
   hintMoveRoute: 'タップ: 戻る · 長押し: 再検索',
   hintMoveRouteStart: 'タップ: 戻る · 長押し: ルート案内',
 }

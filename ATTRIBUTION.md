@@ -3,7 +3,7 @@
 Toilet Nav is an unofficial, non-commercial open-source project. It is **not
 affiliated with, sponsored by, or endorsed by** Even Realities, OpenStreetMap,
 Seoul Metropolitan Government, or any data provider listed below.
-Data version: `2026.12.27.2`.
+Data version: `2026.12.27.3` (global spatial index added; packs unchanged from `2026.12.27.2`).
 
 ## Where attribution appears in the app
 
@@ -21,7 +21,7 @@ Data version: `2026.12.27.2`.
 © OpenStreetMap contributors — Open Database License (ODbL) 1.0
 https://www.openstreetmap.org/copyright
 ```
-The ODbL database (packs, indexes, manifests under `odbl/`) is available at
+The ODbL database (packs, indexes, the global spatial index `geoindex.<sha12>.json.gz`, manifests under `odbl/`) is available at
 `https://cheumbu.github.io/toilet-nav/odbl/` and released under the ODbL 1.0 (Share-Alike).
 The road-sketch packs under `roads/kr/` carry the same terms.
 

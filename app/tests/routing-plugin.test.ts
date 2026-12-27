@@ -128,6 +128,11 @@ interface SetupOpts {
   timeoutMs?: number
   routeImpl?: (req: RouteRequest, signal: AbortSignal, key: string) => Promise<RouteResult>
   initialLocation?: any
+  /** v0.5.0 글로벌 테스트 — 기본 [F1]·kr */
+  facilities?: DisplayFacility[]
+  region?: string
+  /** 기본 ROADS · null 이면 해외처럼 도로 없음 */
+  roads?: RoadLine[] | null
 }
 
 async function setup(opts: SetupOpts = {}) {
@@ -160,8 +165,8 @@ async function setup(opts: SetupOpts = {}) {
   const plugin = new ToiletGlassesPlugin({
     bridge: fb.bridge,
     initialLocation: opts.initialLocation ?? { latitude: BASE.lat, longitude: BASE.lon, heading: 0, timestamp: NOW0 },
-    loadFacilities: async () => ({ facilities: [F1], region: 'kr' }),
-    loadRoadLines: async () => ROADS,
+    loadFacilities: async () => ({ facilities: opts.facilities ?? [F1], region: opts.region ?? 'kr', regions: [opts.region ?? 'kr'] }),
+    loadRoadLines: async () => (opts.roads === undefined ? ROADS : opts.roads),
     lang: opts.lang ?? 'ko',
     now,
     unlockDelayMs: 1,
@@ -548,6 +553,52 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     expect(s.calls[0].key).toBe('tmap-key-55667788')
     const info = textOf(s.plugin.buildSpec(), 'bodyInfo').split('\n')
     expect(info[1]).toBe('TMAP 보행자')
+  })
+
+  it('해외 위치 + TMAP 선택 → 호출 0회, `TMAP은 한국 전용`·`직선 방향` + `ORS 선택 또는 직선 방향` 안내', async () => {
+    const paris = fac({ id: 'osm:w9', lat: 48.8566, lon: 2.3527, name: 'Paris toilet', timezone: 'Europe/Paris', opening_hours: null })
+    const s = await setup({
+      provider: 'tmap', key: 'tmap-key-55667788',
+      initialLocation: { latitude: 48.8566, longitude: 2.3522, heading: 0, timestamp: NOW0 },
+      facilities: [paris], region: 'fr', roads: null,
+    })
+    await toMove(s.plugin)
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    expect(res).toBe('route_failed')
+    expect(s.calls).toHaveLength(0) // TMAP 은 한국 전용 — 해외에서는 호출하지 않는다
+    expect(s.plugin.snapshot().moveMode).toBe('straight')
+    expect(s.plugin.snapshot().routeStatus).toBe('fallback')
+    expect(s.plugin.snapshot().routeFallbackKind).toBe('tmap_abroad')
+    let spec = s.plugin.buildSpec()
+    expect(textOf(spec, 'dirState')).toBe('TMAP은 한국 전용\n직선 방향으로 전환')
+    expect(textOf(spec, 'hintMove')).toBe('ORS 선택 또는 직선 방향')
+    expect(textOf(spec, 'bodyInfo')).toContain('도로 약도 없음 · 직선 안내')
+    expect(s.plugin.snapshot().sketchMode).toBe('dots')
+    expectValidPage(s.plugin)
+    // 6초 뒤에도 한국 전용 안내 유지, 둘째 줄은 `직선 방향` 배지
+    s.advance(7000)
+    await s.plugin.renderPage()
+    spec = s.plugin.buildSpec()
+    expect(textOf(spec, 'dirState')).toBe('TMAP은 한국 전용\n직선 방향')
+  })
+
+  it('해외 위치 + ORS 키 → 길 따라 실제 도보 경로가 그대로 작동한다', async () => {
+    const paris = fac({ id: 'osm:w9', lat: 48.8566, lon: 2.3527, name: 'Paris toilet', timezone: 'Europe/Paris', opening_hours: null })
+    const s = await setup({
+      provider: 'ors', key: 'eyPARISKEY1234567890',
+      initialLocation: { latitude: 48.8566, longitude: 2.3522, heading: 0, timestamp: NOW0 },
+      facilities: [paris], region: 'fr', roads: null,
+    })
+    await toMove(s.plugin)
+    expect(textOf(s.plugin.buildSpec(), 'bodyInfo')).toContain('도로 약도 없음 · 직선 안내')
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    expect(res).toBe('routed')
+    expect(s.calls).toHaveLength(1)
+    expect(s.calls[0].provider).toBe('ors')
+    expect(s.calls[0].req.origin[0]).toBeCloseTo(2.3522, 3)
+    const spec = s.plugin.buildSpec()
+    expect(textOf(spec, 'dirState')).toBe('길 따라\n경로 추적')
+    expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM 도보경로')
   })
 
   it('첫 요청이 실패해 폴백된 뒤에도 다시 길게 눌러 재시도할 수 있다(쿨다운 뒤)', async () => {
