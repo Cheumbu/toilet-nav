@@ -19,7 +19,7 @@ datasets whose terms have no additional restrictions (see §3).
   of this database, you must also offer that adapted database under the ODbL 1.0.
 - **Produced Works:** Apps and screens that display this data must credit
   `© OpenStreetMap contributors` (ODbL) as described in `ATTRIBUTION.md`.
-- **Database download:** `https://<owner>.github.io/<repo>/odbl/manifest.json` (and the
+- **Database download:** `https://cheumbu.github.io/toilet-nav/odbl/manifest.json` (and the
   same files under the `data-<version>` tag / releases). Rebuild instructions are in `docs/PIPELINE.md`.
 
 ## 2. Seoul municipal layer (`public-seoul/`) — separate layer
@@ -79,4 +79,4 @@ Data is provided "as is" without warranty of any kind. Opening hours coverage
 is incomplete, real-time occupancy is unknown, and the glasses sketch map is
 not navigation. See `README.md` and `PRIVACY.md`.
 
-Questions about data licenses: open an issue at `https://github.com/<owner>/<repo>/issues`.
+Questions about data licenses: open an issue at `https://github.com/Cheumbu/toilet-nav/issues`.

@@ -1,7 +1,7 @@
 /**
  * App configuration — public deployment values are placeholders until the public
- * repository owner is confirmed. Run `python3 scripts/configure_owner.py --owner <owner>`
- * at the repository root to substitute `<owner>`, `<repo>`, `<data_tag>` and the package id.
+ * repository owner is confirmed. Run `python3 scripts/configure_owner.py --owner Cheumbu`
+ * at the repository root to substitute `Cheumbu`, `toilet-nav`, `data-2026.12.27.1` and the package id.
  *
  * - `PUBLIC_OWNER` / `PUBLIC_REPO` build the GitHub Pages data base URL.
  * - `DATA_TAG` is the git tag (or branch) holding the published data on jsDelivr
@@ -9,13 +9,15 @@
  */
 import type { LayerId } from './data/types.ts'
 
-export const PUBLIC_OWNER = '<owner>'
-export const PUBLIC_REPO = '<repo>'
+export const PUBLIC_OWNER = 'Cheumbu'
+export const PUBLIC_REPO = 'toilet-nav'
 /** Data tag for the jsDelivr mirror (set by scripts/configure_owner.py --data-tag). */
-export const DATA_TAG = '<data_tag>'
+export const DATA_TAG = 'data-2026.12.27.1'
 
+/** GitHub Pages host — DNS hostnames are lowercase (https://cheumbu.github.io) */
+export const PAGES_HOST = `${PUBLIC_OWNER.toLowerCase()}.github.io`
 /** Primary data source (1st): GitHub Pages project site */
-export const PAGES_DATA_BASE = `https://${PUBLIC_OWNER}.github.io/${PUBLIC_REPO}`
+export const PAGES_DATA_BASE = `https://${PAGES_HOST}/${PUBLIC_REPO}`
 /** Fallback (2nd): jsDelivr mirror of the same data tag (plain GET, no custom headers) */
 export const JSDELIVR_DATA_BASE = `https://cdn.jsdelivr.net/gh/${PUBLIC_OWNER}/${PUBLIC_REPO}@${DATA_TAG}`
 

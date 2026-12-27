@@ -1,5 +1,5 @@
 {
-  "package_id": "com.example.toiletnav",
+  "package_id": "com.cheumbu.toiletnav",
   "edition": "202601",
   "name": "공공 화장실 내비",
   "tagline": "가까운 공공 화장실과 약도를 안경에서",
@@ -12,7 +12,7 @@
       "name": "network",
       "desc": "Downloads toilet packs, the Seoul layer and road-sketch packs from GitHub Pages (jsDelivr fallback) and phone-map tiles from OpenFreeMap (tiles.openfreemap.org).",
       "whitelist": [
-        "https://<owner>.github.io",
+        "https://cheumbu.github.io",
         "https://tiles.openfreemap.org",
         "https://cdn.jsdelivr.net"
       ]

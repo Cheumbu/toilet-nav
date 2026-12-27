@@ -22,7 +22,7 @@ pipeline are. Per-layer attribution texts are also embedded in each manifest and
     licenses screen with the full notices and links; phone map corner `© OpenStreetMap contributors`.
   - Recommended full text: `화장실 위치·개방시간 데이터: © OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright). 한국 공공데이터: 행정안전부, 서울특별시, 서울교통공사, 제주특별자치도 제주시, 부산광역시(동래구·갈맷길).`
 - **Share-Alike:** the ODbL layer (`site/odbl/**` and `site/roads/kr/**`) is an **Adapted Database** of OpenStreetMap.
-  It is published under ODbL 1.0 at `https://<owner>.github.io/<repo>/odbl/` (manifest at `odbl/manifest.json`) and in
+  It is published under ODbL 1.0 at `https://cheumbu.github.io/toilet-nav/odbl/` (manifest at `odbl/manifest.json`) and in
   this repository, together with the pipeline that rebuilds it.
 - Produced Works (the app screens) show the attribution above; anyone who modifies and redistributes the database must
   keep the same ODbL terms.

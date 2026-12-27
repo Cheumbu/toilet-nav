@@ -33,6 +33,6 @@ First public staging tree. Not yet deployed; all URLs use placeholders until the
 
 ### Tooling
 
-- `scripts/configure_owner.py`: one-pass substitution of `<owner>`, `<repo>`, `<data_tag>` and the Even Hub package id, with `--dry-run` and `--check`.
+- `scripts/configure_owner.py`: one-pass substitution of `Cheumbu`, `toilet-nav`, `data-2026.12.27.1` and the Even Hub package id, with `--dry-run` and `--check`.
 - `scripts/build_ehpk.sh`: local `.ehpk` packaging with the Even Hub CLI (`--sdk-ver 0.0.16`).
 - `scripts/audit_public_repo.py`: scans tracked text files and published packs for secrets, personal data and banned paths.

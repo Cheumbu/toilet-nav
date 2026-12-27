@@ -31,7 +31,7 @@ REGION_INDEX_TARGET_BYTES = 10 * 1024  # 지역 인덱스 ≤10KB 목표
 KEEP_VERSIONS = 2
 
 # 공통
-SITE_URL = "https://<owner>.github.io/<repo>"  # public data base URL (set by scripts/configure_owner.py)
+SITE_URL = "https://cheumbu.github.io/toilet-nav"  # public data base URL (set by scripts/configure_owner.py)
 ODBL_ATTRIBUTION = "© OpenStreetMap contributors (ODbL 1.0)"
 USER_AGENT = "toilet-nav-build/0.1 (one-off OSM extract; G2 public toilet app data pipeline)"
 

@@ -4,7 +4,7 @@
 - App: Toilet Nav (공공 화장실 내비) — an unofficial, non-commercial open-source
   companion app for Even Realities G2 smart glasses. Not affiliated with or
   endorsed by Even Realities or any government body.
-- Contact: open an issue at https://github.com/<owner>/<repo>/issues
+- Contact: open an issue at https://github.com/Cheumbu/toilet-nav/issues
 
 ## 1. Summary
 
@@ -36,7 +36,7 @@ this information.
 
 | Host (origin) | Purpose | Provider / location | Their policy |
 |---|---|---|---|
-| `https://<owner>.github.io` | Toilet dataset packs, manifests, indexes, privacy & attribution pages | GitHub, Inc. (GitHub Pages) — IP addresses of visitors are logged for security purposes | GitHub Privacy Statement |
+| `https://cheumbu.github.io` | Toilet dataset packs, manifests, indexes, privacy & attribution pages | GitHub, Inc. (GitHub Pages) — IP addresses of visitors are logged for security purposes | GitHub Privacy Statement |
 | `https://cdn.jsdelivr.net` (optional fallback mirror) | Same static dataset files | jsDelivr (Volentio JSD Limited, UK; CDN via Cloudflare/Fastly) | jsDelivr Terms & Privacy Policy |
 | `https://tiles.openfreemap.org` | Vector map style, tiles, glyphs, sprites for the phone map | OpenFreeMap (Hungary / EU) | OpenFreeMap terms & privacy notice |
 
@@ -74,7 +74,7 @@ this information.
 - You can view, change or delete local settings/cache in the app's storage
   settings or by uninstalling the app.
 - You can revoke the location permission in Android/iOS settings at any time.
-- For questions or requests about this policy: open an issue at https://github.com/<owner>/<repo>/issues.
+- For questions or requests about this policy: open an issue at https://github.com/Cheumbu/toilet-nav/issues.
 
 ## 7. Children
 

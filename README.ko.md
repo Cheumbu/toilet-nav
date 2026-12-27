@@ -1,6 +1,6 @@
 # Toilet Nav — Even Realities G2 공공 화장실 내비
 
-[English README](README.md) · 저장소: `https://github.com/<owner>/<repo>` · 사이트: `https://<owner>.github.io/<repo>/`
+[English README](README.md) · 저장소: `https://github.com/Cheumbu/toilet-nav` · 사이트: `https://cheumbu.github.io/toilet-nav/`
 
 > **비공식 오픈소스 프로젝트.** Even Realities, OpenStreetMap, 서울특별시, 어느 공공데이터 제공기관과도 제휴·후원·보증 관계가 없습니다.
 > 아직 공개 전 단계(v0.1.0)의 스테이징 저장소입니다.
@@ -64,7 +64,7 @@ python3 scripts/configure_owner.py --owner <github-owner> --repo toilet-nav \
     --package-id <com.your.bundle.id> --data-tag data-2026.12.27.1 --dry-run
 ```
 
-`<owner>`·`<repo>`·`<data_tag>`·`com.example.toiletnav` 패키지 ID를 한 번에 치환합니다. 자세한 공개 절차는
+`Cheumbu`·`toilet-nav`·`data-2026.12.27.1`·`com.cheumbu.toiletnav` 패키지 ID를 한 번에 치환합니다. 자세한 공개 절차는
 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), Even Hub 심사 항목은 [`docs/EVEN_HUB_SUBMISSION_CHECKLIST.md`](docs/EVEN_HUB_SUBMISSION_CHECKLIST.md).
 
 ## 라이선스

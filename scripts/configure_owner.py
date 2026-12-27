@@ -121,6 +121,8 @@ def main(argv=None) -> int:
         ("&lt;repo&gt;", args.repo),
         ("&lt;data_tag&gt;", args.data_tag),
         ("com.example.toiletnav", args.package_id),
+        # DNS hostnames are lowercase: GitHub owner "Cheumbu" -> https://cheumbu.github.io
+        (f"{args.owner}.github.io", f"{args.owner.lower()}.github.io"),
     ]
 
     counts = {k: 0 for k, _ in replacements}

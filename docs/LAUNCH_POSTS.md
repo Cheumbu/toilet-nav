@@ -1,7 +1,7 @@
 # Launch post drafts (English)
 
 Short drafts for the first public announcement. **Do not post yet** — the public owner, Pages URL and the Even Hub beta
-build must exist first. Replace `<owner>`, `<repo>`, `<beta-link>` and the date from this staging tree; after
+build must exist first. Replace `Cheumbu`, `toilet-nav`, `<beta-link>` and the date from this staging tree; after
 `scripts/configure_owner.py` those placeholders become real URLs.
 
 Verified numbers used below (data version `2026.12.27.1`):
@@ -32,7 +32,7 @@ Verified numbers used below (data version `2026.12.27.1`):
 >
 > It is a beta build right now and I would love feedback from G2 owners — especially the sketch image, the 5-minute
 > lock screen behaviour, and the location bridge on Android.
-> Beta: `<beta-link>` · Code (MIT): https://github.com/<owner>/<repo> · Privacy: https://<owner>.github.io/<repo>/privacy.html
+> Beta: `<beta-link>` · Code (MIT): https://github.com/Cheumbu/toilet-nav · Privacy: https://cheumbu.github.io/toilet-nav/privacy.html
 >
 > Honest limits: opening hours are only known for ~5% of toilets worldwide (the rest show “Hours unknown”), there is no
 > real-time occupancy data, and the sketch is a sketch — not turn-by-turn navigation.
@@ -62,7 +62,7 @@ Honest limitations: opening hours are known for only ~5.4% of facilities worldwi
 back to a point sketch); the sketch is not turn-by-turn navigation.
 
 It's in beta, and I would really appreciate testers with a G2:
-beta `<beta-link>` · source https://github.com/<owner>/<repo> · privacy https://<owner>.github.io/<repo>/privacy.html
+beta `<beta-link>` · source https://github.com/Cheumbu/toilet-nav · privacy https://cheumbu.github.io/toilet-nav/privacy.html
 
 Feedback especially welcome on: sketch readability on the glasses, the lock-screen 5-minute test, and whether the
 Android location bridge behaves on your phone.
@@ -97,7 +97,7 @@ Honest limitations I care about being upfront on: opening hours are known for on
 road sketch is Korea-only and is not navigation.
 
 It's in beta for G2 owners now: `<beta-link>`. Source is MIT (data licensed separately: ODbL 1.0 / KOGL Type 1) at
-https://github.com/<owner>/<repo>. I'd love feedback on the data model, the pack format, and what a global road-sketch
+https://github.com/Cheumbu/toilet-nav. I'd love feedback on the data model, the pack format, and what a global road-sketch
 tier would need to look like.
 
 ---
@@ -109,5 +109,5 @@ tier would need to look like.
 - Never include personal data (e-mail address, phone number, home area) or private agent/internal names in posts.
 - Keep the numbers as measured; if data is rebuilt, update the version and the counts from
   `site/*/manifest.json` and `reports/roads_kr_report.json` before posting.
-- HN asks for a link post: submit the site URL (`https://<owner>.github.io/<repo>/`) with the title above and paste the
+- HN asks for a link post: submit the site URL (`https://cheumbu.github.io/toilet-nav/`) with the title above and paste the
   body as the first comment.

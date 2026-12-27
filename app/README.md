@@ -29,7 +29,7 @@ app/
 ├── index.html                  entry HTML (companion UI shell)
 ├── src/
 │   ├── main.ts                 Even Hub bridge present → glasses plugin; otherwise → companion
-│   ├── config.ts               data URLs — placeholders <owner>, <repo>, <data_tag> (scripts/configure_owner.py)
+│   ├── config.ts               data URLs — placeholders Cheumbu, toilet-nav, data-2026.12.27.1 (scripts/configure_owner.py)
 │   ├── core/
 │   │   ├── geo.ts              Haversine, bearing, 8-way arrows, arrival thresholds (20–30 m), distance text
 │   │   ├── name-key.ts         name normalisation (port of the Python merge.name_key)
@@ -95,10 +95,10 @@ app/
 
 | Where | Value | What to do |
 |---|---|---|
-| `app.json package_id` | `com.example.toiletnav` | `scripts/configure_owner.py --package-id <your.bundle.id>` |
-| `app.json network.whitelist` | `https://<owner>.github.io` | `scripts/configure_owner.py --owner <name>` |
-| `src/config.ts PUBLIC_OWNER` / `PUBLIC_REPO` | `<owner>` / `<repo>` | same command |
-| `src/config.ts DATA_TAG` | `<data_tag>` | same command with `--data-tag data-YYYY.MM.DD` (or the data version, e.g. `data-2026.12.27.1`) |
+| `app.json package_id` | `com.cheumbu.toiletnav` | `scripts/configure_owner.py --package-id <your.bundle.id>` |
+| `app.json network.whitelist` | `https://cheumbu.github.io` | `scripts/configure_owner.py --owner <name>` |
+| `src/config.ts PUBLIC_OWNER` / `PUBLIC_REPO` | `Cheumbu` / `toilet-nav` | same command |
+| `src/config.ts DATA_TAG` | `data-2026.12.27.1` | same command with `--data-tag data-YYYY.MM.DD` (or the data version, e.g. `data-2026.12.27.1`) |
 
 ## Not verified yet (needs real hardware)
 

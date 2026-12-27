@@ -18,15 +18,15 @@ OpenFreeMap is free and keyless.
 
 ## 1. Substitute the placeholders (one command)
 
-The repository contains four placeholders: `<owner>`, `<repo>`, `<data_tag>` and the package id `com.example.toiletnav`.
+The repository contains four placeholders: `Cheumbu`, `toilet-nav`, `data-2026.12.27.1` and the package id `com.cheumbu.toiletnav`.
 
 ```bash
 # preview: validates arguments, lists every replacement, writes nothing
-python3 scripts/configure_owner.py --owner <owner> --repo toilet-nav \
+python3 scripts/configure_owner.py --owner Cheumbu --repo toilet-nav \
     --package-id <com.your.bundle.id> --data-tag data-2026.12.27.1 --dry-run
 
 # apply
-python3 scripts/configure_owner.py --owner <owner> --repo toilet-nav \
+python3 scripts/configure_owner.py --owner Cheumbu --repo toilet-nav \
     --package-id <com.your.bundle.id> --data-tag data-2026.12.27.1
 
 # verify: 0 placeholders remain
@@ -52,10 +52,10 @@ Confirm `app/tests/app-config.test.ts` passes with the new owner/package id (it 
 
 ## 3. Create the public repository and push
 
-Create an **empty** public repository `<owner>/<repo>` on GitHub (no README, no .gitignore, no license), then:
+Create an **empty** public repository `Cheumbu/toilet-nav` on GitHub (no README, no .gitignore, no license), then:
 
 ```bash
-git remote add origin https://github.com/<owner>/<repo>.git
+git remote add origin https://github.com/Cheumbu/toilet-nav.git
 git push -u origin main
 ```
 
@@ -69,10 +69,10 @@ The staged repository already has a clean single-commit history with a neutral a
    `.github/workflows/deploy-pages.yml` uploads `site/` with `actions/upload-pages-artifact` and deploys with
    `actions/deploy-pages`.
 3. Check:
-   - `https://<owner>.github.io/<repo>/` — landing page
-   - `https://<owner>.github.io/<repo>/privacy.html` — privacy policy (needed for the Even Hub listing)
-   - `https://<owner>.github.io/<repo>/attribution.html` — data licenses
-   - `https://<owner>.github.io/<repo>/odbl/manifest.json`, `/public-seoul/manifest.json`, `/roads/kr/manifest.json`
+   - `https://cheumbu.github.io/toilet-nav/` — landing page
+   - `https://cheumbu.github.io/toilet-nav/privacy.html` — privacy policy (needed for the Even Hub listing)
+   - `https://cheumbu.github.io/toilet-nav/attribution.html` — data licenses
+   - `https://cheumbu.github.io/toilet-nav/odbl/manifest.json`, `/public-seoul/manifest.json`, `/roads/kr/manifest.json`
    - Response header `Access-Control-Allow-Origin: *` (GitHub Pages sends it) — required by the Even Hub WebView.
 4. `ci.yml` runs on every push/PR: Python tests, layer-separation check, repo audit, app type-check/tests/build.
 
@@ -84,7 +84,7 @@ Notes:
 
 ## 5. jsDelivr fallback mirror (optional but recommended)
 
-The app falls back to `https://cdn.jsdelivr.net/gh/<owner>/<repo>@<data_tag>/…` when GitHub Pages fails.
+The app falls back to `https://cdn.jsdelivr.net/gh/Cheumbu/toilet-nav@data-2026.12.27.1/…` when GitHub Pages fails.
 jsDelivr serves the repository content at the tag path, so the tag's **root** must be the contents of `site/`
 (`odbl/`, `public-seoul/`, `roads/`), not `site/…`. Create an orphan tag whose tree is the `site` subtree:
 
@@ -94,7 +94,7 @@ git tag -a "$TAG" -m "Data $TAG" "$(git commit-tree "$(git rev-parse main:site)"
 git push origin "$TAG"
 ```
 
-Check `https://cdn.jsdelivr.net/gh/<owner>/<repo>@data-2026.12.27.1/odbl/manifest.json` (HTTP 200, `access-control-allow-origin: *`).
+Check `https://cdn.jsdelivr.net/gh/Cheumbu/toilet-nav@data-2026.12.27.1/odbl/manifest.json` (HTTP 200, `access-control-allow-origin: *`).
 The same tag is a convenient archive of the exact published data. If `DATA_TAG` in `app/src/config.ts` differs, re-run
 `configure_owner.py --data-tag <tag>` and rebuild the app.
 
@@ -121,7 +121,7 @@ Upload and promote (one-time, by a person):
 
 ## 7. Pre-release checklist (confirm before pressing publish)
 
-- [ ] `<owner>` chosen and `configure_owner.py --check` reports 0 placeholders.
+- [ ] `Cheumbu` chosen and `configure_owner.py --check` reports 0 placeholders.
 - [ ] Seoul KOGL notice: publication year and author copied verbatim from the Seoul dataset pages into
       `ATTRIBUTION.md`, `site/attribution.html`, `src/toiletnav/layers.py` (the manifest attribution) and rebuild
       `public-seoul` if changed. (Not present in the bulk files; currently `〈작성연도〉`.)

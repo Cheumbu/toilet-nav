@@ -18,7 +18,7 @@ Seoul Metropolitan Government, or any data provider listed below.
 https://www.openstreetmap.org/copyright
 ```
 The ODbL database (packs, indexes, manifests under `odbl/`) is available at
-`https://<owner>.github.io/<repo>/odbl/` and released under the ODbL 1.0 (Share-Alike).
+`https://cheumbu.github.io/toilet-nav/odbl/` and released under the ODbL 1.0 (Share-Alike).
 
 ## Public datasets with no usage restrictions (ODbL layer)
 

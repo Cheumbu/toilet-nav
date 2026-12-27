@@ -9,7 +9,7 @@ Status: **local-only preparation**. No Even Hub project, upload, beta promotion 
       `name` at max 20.
 - [x] **Name does not contain “Even”** — checked case-insensitively by `app/tests/app-config.test.ts`.
 - [x] **Tagline ≤ 50 characters** — `가까운 공공 화장실과 약도를 안경에서` (18 characters).
-- [x] **Package id format** — `com.example.toiletnav` placeholder matches `^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$`;
+- [x] **Package id format** — `com.cheumbu.toiletnav` placeholder matches `^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$`;
       replace it with the real owner id via `scripts/configure_owner.py --package-id …` before upload.
 - [x] **`edition` 202601, `entrypoint` index.html, `min_sdk_version` 0.0.16, `min_app_version` 2.5.0**
       (the CLI's floor for SDK 0.0.16 is 2.2.10; a higher declared value is kept).
@@ -18,7 +18,7 @@ Status: **local-only preparation**. No Even Hub project, upload, beta promotion 
 - [ ] **Every permission is declared with a clear description (max 300 characters)** — done in `app.json`; review the
       wording on the listing screen.
 - [ ] **All network origins are declared, origin-only (no paths, no wildcards)**:
-      - `https://<owner>.github.io` (GitHub Pages: packs, manifests, privacy/attribution pages)
+      - `https://cheumbu.github.io` (GitHub Pages: packs, manifests, privacy/attribution pages)
       - `https://tiles.openfreemap.org` (phone map style, tiles, glyphs, sprites)
       - `https://cdn.jsdelivr.net` (fallback mirror of the same static packs)
       - [ ] Confirm no other host is requested at runtime (dev tools network log on device).
@@ -26,7 +26,7 @@ Status: **local-only preparation**. No Even Hub project, upload, beta promotion 
 
 ## B. Privacy policy URL (listing requirement)
 
-- [ ] `https://<owner>.github.io/<repo>/privacy.html` is publicly reachable (HTTP 200) **after** Pages is enabled.
+- [ ] `https://cheumbu.github.io/toilet-nav/privacy.html` is publicly reachable (HTTP 200) **after** Pages is enabled.
 - [x] Privacy page lists: no account; location processed in phone memory only; nothing stored on a server;
       `localStorage` + IndexedDB cache; **both permissions** (location, network) and what happens if location is denied;
       **all three origins** with purpose, provider, country and international-transfer note; retention/deletion; children;
@@ -82,4 +82,4 @@ Status: **local-only preparation**. No Even Hub project, upload, beta promotion 
   위치는 휴대폰 메모리에서만 사용하며 서버에 저장하지 않습니다. 계정·광고 없습니다.
 - **Data notice:** © OpenStreetMap contributors (ODbL 1.0) + 한국 공공데이터. 서울 상세는 공공누리 제1유형(출처표시) 분리 레이어.
   실시간 점유 정보는 제공하지 않으며, 운영시간은 게시된 일정 기준입니다.
-- **Privacy policy:** `https://<owner>.github.io/<repo>/privacy.html`
+- **Privacy policy:** `https://cheumbu.github.io/toilet-nav/privacy.html`

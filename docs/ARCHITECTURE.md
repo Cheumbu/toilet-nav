@@ -138,7 +138,7 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
 - Location and heading are used in memory only; nothing is written to disk.
 - Settings live in `localStorage`; packs live in IndexedDB (20 MB LRU cap).
 - Network origins (also listed in `app.json` `network.whitelist` and `PRIVACY.md` / `site/privacy.html`):
-  - `https://<owner>.github.io` — static data and policy pages (GitHub Pages)
+  - `https://cheumbu.github.io` — static data and policy pages (GitHub Pages)
   - `https://cdn.jsdelivr.net` — optional fallback mirror of the same files
   - `https://tiles.openfreemap.org` — phone map style, tiles, glyphs, sprites
 - Requests are plain `GET` without custom headers (no CORS preflight; GitHub Pages does not handle `OPTIONS` well).

@@ -295,7 +295,7 @@ def check_boundary(dist_root: Path, layer: str, facilities_path: Path) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dist", default=str(ROOT / "site"), help="published site root (default: <repo>/site)")
+    ap.add_argument("--dist", default=str(ROOT / "site"), help="published site root (default: toilet-nav/site)")
     ap.add_argument("--report", default=str(config.REPORTS / "layer_separation_verification.json"))
     args = ap.parse_args(argv)
 

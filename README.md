@@ -1,6 +1,6 @@
 # Toilet Nav — nearest public toilets on Even Realities G2
 
-[한국어 README](README.ko.md) · Source: `https://github.com/<owner>/<repo>` · Site: `https://<owner>.github.io/<repo>/`
+[한국어 README](README.ko.md) · Source: `https://github.com/Cheumbu/toilet-nav` · Site: `https://cheumbu.github.io/toilet-nav/`
 
 > **Unofficial community project.** Not affiliated with or endorsed by Even Realities, OpenStreetMap, Seoul Metropolitan Government,
 > or any data provider. Not yet published — this tree is the pre-release staging repository (v0.1.0).
@@ -108,7 +108,7 @@ toilet-nav/
 ├── scripts/
 │   ├── verify_layer_separation.py   cross-layer audit of site/ (CI)
 │   ├── audit_public_repo.py         secret / personal-data / banned-path audit (CI)
-│   ├── configure_owner.py           one-pass substitution of <owner> <repo> <data_tag> package id
+│   ├── configure_owner.py           one-pass substitution of Cheumbu toilet-nav data-2026.12.27.1 package id
 │   ├── build_ehpk.sh                local .ehpk packaging via Even Hub CLI
 │   └── gen_region_bboxes.py         regenerates app/src/data/region-bboxes.ts from site/odbl
 ├── pipeline/adapters/template/      specification + template for new country data adapters
@@ -166,7 +166,7 @@ See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for repository creation, Pages se
 
 See [`PRIVACY.md`](PRIVACY.md) and the hosted [`privacy.html`](site/privacy.html).
 Short version: **location stays on the device; no account; no tracking;** requests go only to the static data host(s)
-(`https://<owner>.github.io`, fallback `https://cdn.jsdelivr.net`) and `https://tiles.openfreemap.org`.
+(`https://cheumbu.github.io`, fallback `https://cdn.jsdelivr.net`) and `https://tiles.openfreemap.org`.
 
 ## Contributing
 
