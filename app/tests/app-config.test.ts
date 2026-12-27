@@ -35,21 +35,27 @@ describe('app.json manifest (Even Hub)', () => {
     expect(appJson.supported_languages).toEqual([...I18N_LANG])
   })
 
-  it('version 0.3.0, min_app_version 2.2.10 (the floor for the APIs used)', () => {
-    expect(appJson.version).toBe('0.3.0')
+  it('version 0.4.0, min_app_version 2.2.10 (the floor for the APIs used)', () => {
+    expect(appJson.version).toBe('0.4.0')
     expect(appJson.min_app_version).toBe('2.2.10')
     const pkg = JSON.parse(readFileSync(`${root}/package.json`, 'utf-8'))
     expect(pkg.version).toBe(appJson.version)
   })
 
-  it('network whitelist lists exactly two origins — GitHub Pages and jsDelivr (no tile provider in the G2 build)', () => {
+  it('network whitelist lists exactly four origins — GitHub Pages, jsDelivr, HeiGIT (ORS) and SK open API (TMAP)', () => {
     const net = appJson.permissions.find((p: any) => p.name === 'network')
     expect(net).toBeTruthy()
     expect(net.whitelist).toEqual([
       `https://${PUBLIC_OWNER.toLowerCase()}.github.io`,
       'https://cdn.jsdelivr.net',
+      'https://api.heigit.org',
+      'https://apis.openapi.sk.com',
     ])
-    for (const w of net.whitelist) expect(w.startsWith('https://')).toBe(true)
+    for (const w of net.whitelist) {
+      expect(w.startsWith('https://')).toBe(true)
+      // origin-only (no path, no wildcard)
+      expect(w).toMatch(/^https:\/\/[^/]+$/)
+    }
     expect(net.whitelist.some((w: string) => w.includes('*'))).toBe(false)
     expect(JSON.stringify(net)).not.toContain('openfreemap')
   })
@@ -58,6 +64,21 @@ describe('app.json manifest (Even Hub)', () => {
     const loc = appJson.permissions.find((p: any) => p.name === 'location')
     expect(loc).toBeTruthy()
     expect(loc.desc.length).toBeGreaterThan(10)
+  })
+
+  it('every permission description is 1–300 characters and honestly mentions the opt-in route transfer', () => {
+    for (const p of appJson.permissions as Array<{ name: string; desc: string }>) {
+      expect(p.desc.length, p.name).toBeGreaterThanOrEqual(1)
+      expect(p.desc.length, p.name).toBeLessThanOrEqual(300)
+    }
+    const loc = appJson.permissions.find((p: any) => p.name === 'location')
+    const net = appJson.permissions.find((p: any) => p.name === 'network')
+    // v0.4.0 — "never sent to a server" is no longer unconditionally true; wording must be conditional on BYOK.
+    expect(loc.desc).not.toMatch(/never stored or sent to a server/i)
+    expect(loc.desc).toMatch(/own key|BYOK/i)
+    expect(loc.desc).toMatch(/routing provider/i)
+    expect(net.desc).toMatch(/own API key/i)
+    expect(net.desc).toMatch(/HeiGIT|TMAP/i)
   })
 })
 

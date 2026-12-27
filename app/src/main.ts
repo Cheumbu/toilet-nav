@@ -11,6 +11,8 @@
 import { waitForEvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { APP_VERSION } from './config.ts'
 import { prefersImperial } from './core/geo.ts'
+import { RoutingManager } from './core/routing/manager.ts'
+import { RoutingSettingsStore } from './core/routing/settings.ts'
 import { createLayerCache } from './data/cache.ts'
 import { ToiletDataLoader } from './data/loader.ts'
 import { errorText, type DiagSnapshot } from './diag.ts'
@@ -78,11 +80,22 @@ export async function bootG2(): Promise<void> {
     diagView?.update(state)
   }
 
+  // v0.4.0 BYOK 도보 경로 — 설정 저장소·관리자를 먼저 만들고 브리지 획득 뒤 host 저장소를 붙인다.
+  const routingSettings = new RoutingSettingsStore(null)
+  const routingManager = new RoutingManager({ settings: routingSettings })
+  const uiLang = typeof navigator !== 'undefined' ? navigator.language : 'en'
+
   if (root) {
     diagView = mountPhoneDiag(root, {
       onRetry: () => {
         if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') window.location.reload()
         else void bootG2()
+      },
+      routing: {
+        settings: routingSettings,
+        manager: routingManager,
+        lang: uiLang,
+        onChanged: () => diagView?.refreshRouting(),
       },
     })
   }
@@ -109,13 +122,25 @@ export async function bootG2(): Promise<void> {
   state.bridge.status = 'ok'
   publish()
 
+  // Even Hub host-backed localStorage 에 붙여 저장된 키·동의·사용량을 읽는다(키는 기기에만).
+  routingSettings.attachStorage(bridge as unknown as { setLocalStorage?(k: string, v: string): Promise<boolean>; getLocalStorage?(k: string): Promise<string> })
+  try {
+    await routingSettings.load()
+  } catch (e) {
+    state.bootErrors.push(`routing: ${errorText(e)}`)
+    publish()
+  }
+  diagView?.refreshRouting()
+
   try {
     const loader = new ToiletDataLoader({ cache: createLayerCache() })
-    const langTag = typeof navigator !== 'undefined' ? navigator.language : 'en'
+    const langTag = uiLang
     const plugin = new ToiletGlassesPlugin({
       bridge,
       lang: langTag,
       imperial: prefersImperial(langTag),
+      routingSettings,
+      routingManager,
       onDiag: (d) => {
         state.plugin = d
         publish()

@@ -1,5 +1,94 @@
 # Changelog
 
+## [0.4.0] — 2026-12-27 (data `2026.12.27.2`) — BYOK walking directions (ORS/HeiGIT + TMAP), opt-in
+
+Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0, v0.2.1 and v0.3.0 stay in the project). Approved B plan
+from the 2026-12-27 four-agent BYOK routing review. **Default mode (no API key) is the same v0.3.0 direct-direction guide —
+0 route API calls, 0 cost.** The developer bundles no key, runs no server and uses no shared free routing server.
+
+### Routing layer (`src/core/routing/`)
+
+- `types.ts` — `ProviderId = 'ors' | 'tmap'`, `ManeuverType` (depart · straight · left · right · slight/sharp left/right ·
+  uturn · roundabout · stairs · crossing · arrive · **unknown**), `RouteStep` (distance, duration, maneuverType,
+  instruction{ko,en,ja}, roadName?, geometryIndex?, location?), `RouteResult`, `RoutingProvider`, `RoutingErrorKind`.
+- `maneuver.ts` — own ko/en/ja instruction generator (`50m 후 우회전` / `Turn right in 50m` / `50m先を右折`, imminent
+  `곧 우회전`, `직진 120m`, `도착 · 주변 확인`). **Unknown codes are `unknown` (`경로 확인` / `Check route` / `経路を確認`)
+  and are never collapsed into `straight`.** Copy is trimmed to the 156 px direction column.
+- `ors.ts` — `https://api.heigit.org/openrouteservice/v2/directions/foot-walking/geojson` only (the old
+  `api.openrouteservice.org` is 410-gone), key in the `Authorization` header, JSON POST, GeoJSON `LineString` +
+  `steps[].type` normalisation (`way_points[0]` → `geometryIndex`; official type table 0–13; anything else `unknown`).
+- `tmap.ts` — `https://apis.openapi.sk.com/tmap/routes/pedestrian?version=1`, key in the `appKey` header, GeoJSON
+  `LineString` + `Point.turnType` normalisation (documented pedestrian codes 11·12·13·14·16–19·43·44·51–53·125–127·
+  200/201/203·211–217·233; others `unknown`), `WGS84GEO`, Point↔LineString matched by **cumulative distance + coordinate
+  proximity** (not array order), `totalDistance`/`totalTime` read from the first Point(SP) feature.
+- `settings.ts` — `bridge.setLocalStorage` / `getLocalStorage` first (`Promise<boolean>` checked; memory fallback only when
+  the host API is absent or fails). Provider, per-provider key, one-time consent flag and daily counter are separate
+  `tn.routing.v1.*` entries; **the daily counter stores only `{date, count}` — no coordinates, no key**. Key display is
+  masked (`ey...****`); **Delete key** overwrites the stored value with an empty string immediately.
+- `manager.ts` — one call per explicit request, duplicate blocked while in flight, session cache ≤ 5 min (same facility,
+  provider, origin within 25 m **and** within 60 m of the cached route), minimum 30 s between requests, manual reroute max
+  3 per trip, app-side daily cap 50, 6 s timeout, no automatic retry, no automatic provider switch. `requestId` +
+  `destinationId` + `AbortController` discard late responses from a previous destination. Fallback kinds: `no_key`,
+  `offline`, `timeout`, `rate_limited` (429), `forbidden` (403 — includes ORS daily quota), `unauthorized` (401),
+  `network_error`, `bad_response`, `off_route`, `daily_cap` (plus internal `busy`/`cooldown`/`manual_limit`/`cancelled`).
+  `testKey` sends one request to **fixed public coordinates** (Seoul City Hall area, never the user's location) and counts
+  against the daily budget.
+- `tracker.ts` — 1 s location updates are used for **local tracking only** (no API calls): nearest projection onto the
+  route, passed/ahead split, next manoeuvre + distance-to-turn, **arrival by remaining route distance** (20 m arrived /
+  30 m near; never claims the entrance; straight-line 20 m can be 60 m along the route), deviation when 30 m+ off route for
+  10 s.
+- `redact.ts` + `diag.ts` — global `REDACTED` masking of known keys, `Authorization` / `appKey` / `x-api-key` headers,
+  `key=` / `access_token=` / `apiKey=` / `api_key=` / `appKey=` parameters and JWT-shaped tokens in error text, collected
+  diagnostics and the copied report.
+
+### Glasses 576×288 screens (`src/glasses/`)
+
+- Same 8 containers (2 images + 6 text, explicit `zOrderIndex`, single capture on `dirState`, 20,736 B sketch buffer
+  unchanged). **Walking-route mode (`길 따라` / `Follow route` / `ルート案内`)**: dial shows the **next-turn arrow** and
+  distance to the turn (`50m`), ◆ when arrived by route distance; `dirWord` = `50m 후 우회전` / `곧 우회전` / `직진 120m` /
+  `도착 · 주변 확인`; `dirState` = badge + `경로 추적` / `경로 이탈 · 재탐색` / `재탐색 중…`; `bodyInfo` = remaining walking
+  distance & ETA + source (`ORS · OSM 도보경로` / `TMAP 보행자`); `hintMove` = `탭: 뒤로 · 길게: 재탐색`.
+- `sketch.ts` / `buildRouteSketchModel` — heading-up route sketch on the same 288×144 buffer: roads dimmed (brightness 3–4,
+  1–2 px), **ahead route 14 · 3 px**, passed route 6 · 2 px, next-turn ring, ◎ / ◆ markers (no dotted straight line in
+  route mode).
+- **Fallback / no key** — the v0.3.0 direct screen is kept unchanged for users without a key. With a key configured the
+  straight screen shows the `직선 방향` badge and `탭: 뒤로 · 길게: 길 따라`; on failure the reason plus
+  `직선 방향으로 전환` is shown for 6 s, then the `직선 방향` badge. First call shows `경로 서비스로 좌표 전송 중…`.
+- Gestures preserved: **double-tap exits from every screen**, tap = back on the move screen, long-press = list on the detail
+  screen; on the move screen **long-press** now starts a walking route (explicit tap only, 1 call) or requests a manual
+  reroute in route mode.
+- `plugin.ts` uses the shared `RoutingSettingsStore` / `RoutingManager`, so keys saved or deleted in the phone settings take
+  effect immediately; route failure details are recorded redacted.
+
+### Phone settings screen (`src/phone-routing-settings.ts`, `phone-diag.ts`, `main.ts`)
+
+- 3-step onboarding under the diagnostic page (collapsed inside the page, no popup, never forced): ① choose service —
+  `ORS / HeiGIT` (worldwide · no card · 2,000/day) or `TMAP` (Korea only · no card · 1,000/day) with a direct sign-up link
+  (`account.heigit.org/signup` · `openapi.sk.com/user/signUp`; the app never creates keys) ② paste the key
+  (`type="password"`, masked) + "키는 이 기기에만 저장되고 개발자 서버로 가지 않아요." + one-time coordinate-transfer consent
+  ③ **Test key** (one explicit request, counts toward the daily budget) · **Save** · **Delete key** + usage `N / 50` and the
+  masked saved key. Korean, English and Japanese labels.
+
+### Manifest, privacy, docs
+
+- `app.json` version `0.4.0`; network whitelist adds only `https://api.heigit.org` and `https://apis.openapi.sk.com`
+  (4 origins total, origin-only); `network` and `location` descriptions rewritten to state conditionally that coordinates go to
+  the chosen routing provider only when the user enables BYOK with their own key and starts a route (247 / 262 chars ≤ 300).
+- `PRIVACY.md`, `site/privacy.html`, `site/attribution.html`, `site/index.html` updated: default mode 0 transfers, opt-in
+  BYOK direct transfer, on-device key storage/deletion, international transfer (HeiGIT — Germany), no developer server,
+  provider origins & attribution. Data tag `data-2026.12.27.2` unchanged.
+- `README.md`, `README.ko.md`, `docs/EVEN_HUB_SUBMISSION_CHECKLIST.md` updated for v0.4.0.
+
+### Tests
+
+- New: `routing-maneuver` (10), `routing-ors` (8), `routing-tmap` (8), `routing-tracker` (9), `routing-manager` (16),
+  `routing-settings` (7), `routing-redact` (8), `routing-plugin` (16), `routing-view` (4), `phone-routing-settings` (10).
+  Updated: `app-config` (version 0.4.0 · 4 origins · desc ≤ 300), `bridge` (whitelist), `diag` (APP_VERSION 0.4.0).
+  **31 files / 312 tests** (was 21 files / 215 tests).
+- Preview PNGs from the real `buildSpec()` and pixel renderers: `reports/preview-v040/route-follow-ors.png`,
+  `route-fallback.png`, `00-v040-contact-sheet.png` (+ captioned variants; kept outside the repository).
+
+
 ## [0.3.0] — 2026-12-27 (data `2026.12.27.2`) — B안 UI/UX · 방향 안내 개선 (move dial · heading-up sketch · measured text)
 
 Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0 and v0.2.1 stay in the project). Approved B plan from the

@@ -1,0 +1,343 @@
+/**
+ * Routing Manager(v0.4.0) — 호출 정책·예산·캐시·늦은 응답 차단(회의록 B-5~B-7).
+ *
+ * 정책(앱 자체 상한):
+ *  - 요청은 사용자가 `도보 경로`(안경 이동 화면 길게 누르기)를 명시적으로 눌렀을 때만 1회.
+ *  - 진행 중 중복 차단 · 캐시 최대 5분(동일 시설·provider·출발지 25m 내 + 기존 경로에 60m 내 연결).
+ *  - 최소 간격 30초 · 수동 재계산 여정당 최대 3회 · 앱 자체 일일 상한 50회 · 타임아웃 6초.
+ *  - 실패 자동 재시도 없음 · 다른 provider 자동 전환 없음.
+ *  - requestId·destinationId·AbortController 로 목적지를 바꾼 뒤 늦게 온 이전 응답을 버린다.
+ *  - 좌표·키는 저장하지 않는다(설정 저장소에는 날짜·횟수만).
+ */
+import {
+  ROUTE_CACHE_ORIGIN_RADIUS_M,
+  ROUTE_CACHE_TTL_MS,
+  ROUTE_DAILY_CAP,
+  ROUTE_MAX_MANUAL_REROUTES,
+  ROUTE_MIN_INTERVAL_MS,
+  ROUTE_TIMEOUT_MS,
+} from '../../config.ts'
+import { haversineM } from '../geo.ts'
+import { fetchOrsRoute, orsProvider } from './ors.ts'
+import { fetchTmapRoute, tmapProvider } from './tmap.ts'
+import type { RoutingSettingsStore } from './settings.ts'
+import { coordsToTrackPoints, cumulativeDistances, projectOnPolyline, type TrackPoint } from './tracker.ts'
+import {
+  RoutingError,
+  type Coord,
+  type ProviderId,
+  type RouteResult,
+  type RoutingErrorKind,
+  type RoutingProvider,
+} from './types.ts'
+import { redactSecrets } from './redact.ts'
+
+export type RouteRejectKind = 'busy' | 'cooldown' | 'manual_limit' | 'cancelled'
+export type RouteFailureKind = RoutingErrorKind | RouteRejectKind
+
+export type RouteOutcome =
+  | { ok: true; result: RouteResult; cached: boolean; requestId: number }
+  | { ok: false; kind: RouteFailureKind; requestId: number; status?: number; detail?: string }
+
+export interface RouteInput {
+  origin: Coord
+  destination: Coord
+  destinationId: string
+}
+
+export interface RoutingManagerDeps {
+  settings: RoutingSettingsStore
+  providers?: Partial<Record<ProviderId, RoutingProvider>>
+  fetchImpl?: typeof fetch
+  now?: () => Date
+  timeoutMs?: number
+  dailyCap?: number
+  minIntervalMs?: number
+  maxManualReroutes?: number
+  cacheTtlMs?: number
+  cacheOriginRadiusM?: number
+  /** 오프라인 판정(기본 navigator.onLine === false) */
+  online?: () => boolean
+}
+
+/** 키 테스트 전용 고정 좌표(서울시청 부근 약 130m) — 사용자 위치를 보내지 않는다. */
+export const KEY_TEST_REQUEST = {
+  origin: [126.978, 37.5665] as Coord,
+  destination: [126.9788, 37.5675] as Coord,
+}
+
+/** 캐시된 경로에 이만큼(m) 안에서 연결되면 같은 경로로 본다 */
+export const ROUTE_CACHE_CONNECT_M = 60
+
+interface CacheEntry {
+  result: RouteResult
+  provider: ProviderId
+  keyId: string
+  destinationId: string
+  destination: Coord
+  origin: Coord
+  fetchedAt: number
+  points: TrackPoint[]
+  cum: number[]
+}
+
+function keyIdOf(key: string | null): string {
+  if (!key) return ''
+  return `${key.length}:${key.slice(-4)}`
+}
+
+function defaultOnline(): boolean {
+  if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') return navigator.onLine
+  return true
+}
+
+export class RoutingManager {
+  private settings: RoutingSettingsStore
+  private providers: Record<ProviderId, RoutingProvider>
+  private now: () => Date
+  private timeoutMs: number
+  private dailyCap: number
+  private minIntervalMs: number
+  private maxManualReroutes: number
+  private cacheTtlMs: number
+  private cacheOriginRadiusM: number
+  private onlineFn: () => boolean
+
+  private lastRequestAt: number | null = null
+  private activeRequestId = 0
+  private activeController: AbortController | null = null
+  private inFlight = false
+  private cache: CacheEntry | null = null
+  private tripDestinationId: string | null = null
+  private manualReroutes = 0
+
+  constructor(deps: RoutingManagerDeps) {
+    this.settings = deps.settings
+    const fetchImpl = deps.fetchImpl
+    const now = deps.now ?? (() => new Date())
+    this.providers = {
+      ors:
+        deps.providers?.ors ??
+        (fetchImpl
+          ? { ...orsProvider, fetchRoute: (req, signal, key) => fetchOrsRoute(req, key, { signal, fetchImpl, now }) }
+          : orsProvider),
+      tmap:
+        deps.providers?.tmap ??
+        (fetchImpl
+          ? { ...tmapProvider, fetchRoute: (req, signal, key) => fetchTmapRoute(req, key, { signal, fetchImpl, now }) }
+          : tmapProvider),
+    }
+    this.now = now
+    this.now = deps.now ?? (() => new Date())
+    this.timeoutMs = deps.timeoutMs ?? ROUTE_TIMEOUT_MS
+    this.dailyCap = deps.dailyCap ?? ROUTE_DAILY_CAP
+    this.minIntervalMs = deps.minIntervalMs ?? ROUTE_MIN_INTERVAL_MS
+    this.maxManualReroutes = deps.maxManualReroutes ?? ROUTE_MAX_MANUAL_REROUTES
+    this.cacheTtlMs = deps.cacheTtlMs ?? ROUTE_CACHE_TTL_MS
+    this.cacheOriginRadiusM = deps.cacheOriginRadiusM ?? ROUTE_CACHE_ORIGIN_RADIUS_M
+    this.onlineFn = deps.online ?? defaultOnline
+  }
+
+  getDailyUsage(): { date: string; count: number; cap: number } {
+    const u = this.settings.getDailyUsage()
+    return { ...u, cap: this.dailyCap }
+  }
+
+  isBusy(): boolean {
+    return this.inFlight
+  }
+
+  manualReroutesUsed(): number {
+    return this.manualReroutes
+  }
+
+  cachedRoute(): RouteResult | null {
+    return this.cache?.result ?? null
+  }
+
+  /** 새 여정(같은 시설이면 유지) — 수동 재계산 횟수 초기화. */
+  beginTrip(destinationId: string): void {
+    if (this.tripDestinationId !== destinationId) {
+      this.tripDestinationId = destinationId
+      this.manualReroutes = 0
+    }
+    this.cancelRoute()
+  }
+
+  endTrip(): void {
+    this.tripDestinationId = null
+    this.manualReroutes = 0
+    this.cancelRoute()
+  }
+
+  /** 진행 중인 요청 취소 — 늦게 온 응답은 requestId 불일치로 버린다. */
+  cancelRoute(): void {
+    this.activeRequestId++
+    if (this.activeController) {
+      try {
+        this.activeController.abort()
+      } catch {
+        /* ignore */
+      }
+      this.activeController = null
+    }
+    this.inFlight = false
+  }
+
+  invalidateCache(): void {
+    this.cache = null
+  }
+
+  private cacheMatches(input: RouteInput, provider: ProviderId, keyId: string): boolean {
+    const c = this.cache
+    if (!c) return false
+    if (c.provider !== provider || c.keyId !== keyId || c.destinationId !== input.destinationId) return false
+    const age = this.now().getTime() - c.fetchedAt
+    if (age < 0 || age > this.cacheTtlMs) return false
+    if (haversineM(c.destination[1], c.destination[0], input.destination[1], input.destination[0]) > 5) return false
+    if (haversineM(c.origin[1], c.origin[0], input.origin[1], input.origin[0]) > this.cacheOriginRadiusM) return false
+    // 기존 경로에 합리적으로 연결되는 위치인가(반대편 도로·건물 안 오인 방지)
+    const proj = projectOnPolyline(c.points, c.cum, { lat: input.origin[1], lon: input.origin[0] })
+    return proj.crossTrackM <= ROUTE_CACHE_CONNECT_M
+  }
+
+  /**
+   * 도보 경로 1회 요청. 실패 자동 재시도·다른 provider 전환 없음.
+   * 반환 kind 가 'busy' | 'cooldown' | 'manual_limit' | 'cancelled' 인 것은 호출 없이 거절한 경우다.
+   */
+  async requestRoute(input: RouteInput, opts: { reason?: 'initial' | 'reroute' } = {}): Promise<RouteOutcome> {
+    const requestId = this.activeRequestId + 1
+    if (this.inFlight) return { ok: false, kind: 'busy', requestId: this.activeRequestId }
+    const reason = opts.reason ?? 'initial'
+
+    if (this.tripDestinationId !== input.destinationId) {
+      this.tripDestinationId = input.destinationId
+      this.manualReroutes = 0
+    }
+    if (reason === 'reroute') {
+      if (this.manualReroutes >= this.maxManualReroutes) {
+        return { ok: false, kind: 'manual_limit', requestId: this.activeRequestId }
+      }
+      this.manualReroutes++
+    }
+
+    const provider = this.settings.provider
+    const key = this.settings.getKey(provider)
+    if (!key) return { ok: false, kind: 'no_key', requestId: this.activeRequestId }
+    if (this.onlineFn() === false) return { ok: false, kind: 'offline', requestId: this.activeRequestId }
+
+    const usage = this.settings.getDailyUsage()
+    if (usage.count >= this.dailyCap) return { ok: false, kind: 'daily_cap', requestId: this.activeRequestId }
+
+    const keyId = keyIdOf(key)
+    if (this.cacheMatches(input, provider, keyId)) {
+      return { ok: true, result: this.cache!.result, cached: true, requestId: this.activeRequestId }
+    }
+
+    const nowMs = this.now().getTime()
+    if (this.lastRequestAt != null && nowMs - this.lastRequestAt < this.minIntervalMs) {
+      return { ok: false, kind: 'cooldown', requestId: this.activeRequestId }
+    }
+
+    this.inFlight = true
+    const rid = ++this.activeRequestId
+    this.lastRequestAt = nowMs
+    await this.settings.incrementDaily()
+
+    const ctrl = new AbortController()
+    this.activeController = ctrl
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      try {
+        ctrl.abort()
+      } catch {
+        /* ignore */
+      }
+    }, this.timeoutMs)
+    try {
+      const result = await this.providers[provider].fetchRoute(
+        { origin: input.origin, destination: input.destination },
+        ctrl.signal,
+        key,
+      )
+      if (rid !== this.activeRequestId) return { ok: false, kind: 'cancelled', requestId: rid }
+      if (!result || !Array.isArray(result.polyline) || result.polyline.length < 2) {
+        return { ok: false, kind: 'bad_response', requestId: rid }
+      }
+      const points = coordsToTrackPoints(result.polyline)
+      this.cache = {
+        result,
+        provider,
+        keyId,
+        destinationId: input.destinationId,
+        destination: input.destination,
+        origin: input.origin,
+        fetchedAt: this.now().getTime(),
+        points,
+        cum: cumulativeDistances(points),
+      }
+      return { ok: true, result, cached: false, requestId: rid }
+    } catch (e) {
+      if (rid !== this.activeRequestId) return { ok: false, kind: 'cancelled', requestId: rid }
+      if (timedOut) return { ok: false, kind: 'timeout', requestId: rid, detail: `timeout ${this.timeoutMs}ms` }
+      const detail = redactSecrets(e instanceof Error ? e.message || e.name : String(e), [key])
+      if (e instanceof RoutingError) return { ok: false, kind: e.kind, requestId: rid, status: e.status, detail }
+      const name = (e as { name?: string } | null)?.name
+      if (name === 'AbortError') return { ok: false, kind: 'cancelled', requestId: rid }
+      return { ok: false, kind: 'network_error', requestId: rid, detail }
+    } finally {
+      clearTimeout(timer)
+      if (this.activeController === ctrl) this.activeController = null
+      this.inFlight = false
+    }
+  }
+
+  /**
+   * `키 테스트` — 명시적 탭 1회. 고정 좌표로만 요청하고(사용자 위치 미전송) 호출 예산(일일 50)에 포함한다.
+   * 캐시·최소 간격과 분리, 진행 중 요청이 있으면 busy.
+   */
+  async testKey(provider: ProviderId, rawKey: string): Promise<RouteOutcome> {
+    const key = String(rawKey ?? '').trim()
+    if (!key) return { ok: false, kind: 'no_key', requestId: this.activeRequestId }
+    if (this.inFlight) return { ok: false, kind: 'busy', requestId: this.activeRequestId }
+    if (this.onlineFn() === false) return { ok: false, kind: 'offline', requestId: this.activeRequestId }
+    if (this.settings.getDailyUsage().count >= this.dailyCap) return { ok: false, kind: 'daily_cap', requestId: this.activeRequestId }
+
+    this.inFlight = true
+    const rid = ++this.activeRequestId
+    await this.settings.incrementDaily()
+    const ctrl = new AbortController()
+    this.activeController = ctrl
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      try {
+        ctrl.abort()
+      } catch {
+        /* ignore */
+      }
+    }, this.timeoutMs)
+    try {
+      const result = await this.providers[provider].fetchRoute(
+        { origin: KEY_TEST_REQUEST.origin, destination: KEY_TEST_REQUEST.destination },
+        ctrl.signal,
+        key,
+      )
+      if (rid !== this.activeRequestId) return { ok: false, kind: 'cancelled', requestId: rid }
+      return { ok: true, result, cached: false, requestId: rid }
+    } catch (e) {
+      if (rid !== this.activeRequestId) return { ok: false, kind: 'cancelled', requestId: rid }
+      if (timedOut) return { ok: false, kind: 'timeout', requestId: rid, detail: `timeout ${this.timeoutMs}ms` }
+      const detail = redactSecrets(e instanceof Error ? e.message || e.name : String(e), [key])
+      if (e instanceof RoutingError) return { ok: false, kind: e.kind, requestId: rid, status: e.status, detail }
+      const name = (e as { name?: string } | null)?.name
+      if (name === 'AbortError') return { ok: false, kind: 'cancelled', requestId: rid }
+      return { ok: false, kind: 'network_error', requestId: rid, detail }
+    } finally {
+      clearTimeout(timer)
+      if (this.activeController === ctrl) this.activeController = null
+      this.inFlight = false
+    }
+  }
+}

@@ -14,14 +14,19 @@ import {
   type DiagStatus,
   type DiagStep,
 } from './diag.ts'
+import { mountPhoneRoutingSettings, type PhoneRoutingDeps, type PhoneRoutingView } from './phone-routing-settings.ts'
 
 export interface PhoneDiagOptions {
   onRetry: () => void
+  /** v0.4.0 BYOK 도보 경로 — 폰 설정 3단계 온보딩(선택). 없으면 진단 화면만. */
+  routing?: PhoneRoutingDeps
 }
 
 export interface PhoneDiagView {
   root: HTMLElement
   update(snapshot: DiagSnapshot): void
+  /** 설정 저장소가 바뀐 뒤 도보 경로 설정 섹션을 다시 그린다. */
+  refreshRouting(): void
   destroy(): void
 }
 
@@ -105,7 +110,15 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
 
   const footer = el('footer', 'tn-diag-foot', '')
 
-  wrap.append(header, list, actions, errorsBox, footer)
+  const routingWrap = opts.routing ? el('div', 'tn-routing-wrap') : null
+  let routingView: PhoneRoutingView | null = null
+
+  wrap.append(header, list, actions, errorsBox)
+  if (routingWrap) {
+    wrap.appendChild(routingWrap)
+    routingView = mountPhoneRoutingSettings(routingWrap, opts.routing!)
+  }
+  wrap.appendChild(footer)
   root.appendChild(wrap)
 
   retryBtn.addEventListener('click', () => opts.onRetry())
@@ -179,8 +192,12 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
   return {
     root,
     update,
+    refreshRouting() {
+      routingView?.refresh()
+    },
     destroy() {
       if (copiedTimer) clearTimeout(copiedTimer)
+      routingView?.destroy()
       wrap.remove()
     },
   }

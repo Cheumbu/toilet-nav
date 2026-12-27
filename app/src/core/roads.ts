@@ -8,7 +8,8 @@
  *  - class: 1 motorway · 2 trunk · 3 primary · 4 secondary · 5 tertiary · 11~15 각 _link
  */
 import { haversineM, normalizeDeg } from './geo.ts'
-import { SKETCH_SPAN_MAX_M, SKETCH_SPAN_MIN_M } from '../config.ts'
+import { SKETCH_SPAN_MAX_M, SKETCH_SPAN_MIN_M, ROUTE_SKETCH_SPAN_MAX_M, ROUTE_SKETCH_SPAN_MIN_M } from '../config.ts'
+import type { RouteTracker, TrackerState } from './routing/tracker.ts'
 
 export const ROAD_TILE_DEG = 0.05
 export const ROAD_BUNDLE_DEG = 0.5
@@ -135,6 +136,15 @@ export interface SketchLine {
   px: Array<[number, number]>
 }
 
+export interface SketchRouteOverlay {
+  /** 지나온 경로(현재 위치 투영점까지) — 밝기 6 · 2px */
+  passed: Array<[number, number]>
+  /** 앞으로 갈 경로 — 밝기 14 · 3px */
+  ahead: Array<[number, number]>
+  /** 다음 회전 지점(화면 좌표) — 선택 표시 */
+  nextTurn: [number, number] | null
+}
+
 export interface SketchModel {
   mode: 'roads' | 'dots'
   width: number
@@ -151,6 +161,8 @@ export interface SketchModel {
   /** 북쪽이 화면에서 가리키는 상대 방향(도, 0=위·시계 방향). north-up 이면 0 */
   northDeg?: number
   reason?: string
+  /** v0.4.0 도보 경로 모드 — 실제 경로 폴리라인(지나온/남은) 합성용 */
+  route?: SketchRouteOverlay
 }
 
 export interface SketchOpts {
@@ -246,4 +258,103 @@ export function buildSketchModel(opts: SketchOpts): SketchModel {
 /** 화면 밖으로 크게 벗어난 표식은 그리지 않기 위한 거리(m) */
 export function distanceFromCenterM(lat: number, lon: number, center: { lat: number; lon: number }): number {
   return haversineM(center.lat, center.lon, lat, lon)
+}
+
+// --------------------------------------------------------------------------- v0.4.0 도보 경로 약도
+
+/** 도보 경로 모드 약도 표시 폭(m) — 현재~다음 회전 중심, 150~600m(50m 단위) */
+export function routeSketchSpanForDistance(distanceM: number): number {
+  const d = Number.isFinite(distanceM) && distanceM > 0 ? distanceM : 0
+  const raw = Math.max(ROUTE_SKETCH_SPAN_MIN_M, Math.min(ROUTE_SKETCH_SPAN_MAX_M, Math.max(120, d * 2.2)))
+  return Math.round(raw / 50) * 50
+}
+
+export interface RouteSketchOpts {
+  center: { lat: number; lon: number }
+  target?: { lat: number; lon: number } | null
+  lines?: RoadLine[] | null
+  width?: number
+  height?: number
+  spanM?: number
+  headingDeg?: number | null
+  tracker: RouteTracker
+  state: TrackerState
+}
+
+/** 도보 경로 약도 모델 — 간선도로(희미하게) + 지나온/남은 경로 + 다음 회전 지점 + ◎/◆ */
+export function buildRouteSketchModel(opts: RouteSketchOpts): SketchModel {
+  const width = opts.width ?? 288
+  const height = opts.height ?? 144
+  const spanM = opts.spanM ?? routeSketchSpanForDistance(opts.state.distanceToNextStepM)
+  const mPerPx = spanM / width
+  // '현재 위치~다음 회전'이 한 화면에 들어오도록 두 지점의 중간을 화면 중심으로 잡는다.
+  const nextLoc = opts.state.nextStep?.location
+  const viewCenter = nextLoc
+    ? { lat: (opts.center.lat + nextLoc[1]) / 2, lon: (opts.center.lon + nextLoc[0]) / 2 }
+    : { lat: opts.center.lat, lon: opts.center.lon }
+  const ky = 110540
+  const kx = Math.cos((viewCenter.lat * Math.PI) / 180) * 111320
+  const hasHeading = opts.headingDeg != null && Number.isFinite(opts.headingDeg)
+  const theta = hasHeading ? ((opts.headingDeg as number) * Math.PI) / 180 : null
+  const cx = width / 2
+  const cy = height / 2
+  const proj = (lat: number, lon: number): [number, number] => {
+    let x = cx + ((lon - viewCenter.lon) * kx) / mPerPx
+    let y = cy - ((lat - viewCenter.lat) * ky) / mPerPx
+    if (theta != null) {
+      const dx = x - cx
+      const dy = y - cy
+      const r = Math.hypot(dx, dy)
+      const b = Math.atan2(dx, -dy) - theta
+      x = cx + r * Math.sin(b)
+      y = cy - r * Math.cos(b)
+    }
+    return [Math.round(x * 10) / 10, Math.round(y * 10) / 10]
+  }
+  const margin = 12
+  const hasLines = Array.isArray(opts.lines) && opts.lines.length > 0
+  const lines: SketchLine[] = []
+  if (hasLines) {
+    for (const ln of opts.lines!) {
+      let minX = Infinity
+      let maxX = -Infinity
+      let minY = Infinity
+      let maxY = -Infinity
+      const px: Array<[number, number]> = []
+      for (const [la, lo] of ln.points) {
+        const [x, y] = proj(la, lo)
+        px.push([x, y])
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+      }
+      if (maxX < -margin || minX > width + margin || maxY < -margin || minY > height + margin) continue
+      lines.push({ classCode: ln.classCode, px })
+    }
+  }
+  const pts = opts.tracker.points
+  const seg = Math.max(0, Math.min(opts.state.segIndex, Math.max(0, pts.length - 2)))
+  const passedPts = [...pts.slice(0, seg + 1), opts.state.snapped]
+  const aheadPts = [opts.state.snapped, ...pts.slice(seg + 1)]
+  const toPx = (arr: Array<{ lat: number; lon: number }>): Array<[number, number]> => arr.map((p) => proj(p.lat, p.lon))
+  let nextTurn: [number, number] | null = null
+  if (opts.state.nextStep?.location) {
+    nextTurn = proj(opts.state.nextStep.location[1], opts.state.nextStep.location[0])
+  }
+  const mode: SketchModel['mode'] = lines.length > 0 ? 'roads' : 'dots'
+  return {
+    mode,
+    width,
+    height,
+    spanM,
+    mPerPx,
+    lines,
+    target: opts.target ? proj(opts.target.lat, opts.target.lon) : null,
+    self: proj(opts.center.lat, opts.center.lon),
+    headingDeg: hasHeading ? normalizeDeg(opts.headingDeg as number) : null,
+    northDeg: hasHeading ? normalizeDeg(-(opts.headingDeg as number)) : 0,
+    route: { passed: toPx(passedPts), ahead: toPx(aheadPts), nextTurn },
+    reason: mode === 'dots' ? (hasLines ? 'no-lines-in-view' : 'roads-unavailable') : undefined,
+  }
 }

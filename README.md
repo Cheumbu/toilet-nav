@@ -3,14 +3,16 @@
 [한국어 README](README.ko.md) · Source: `https://github.com/Cheumbu/toilet-nav` · Site: `https://cheumbu.github.io/toilet-nav/`
 
 > **Unofficial community project.** Not affiliated with or endorsed by Even Realities, OpenStreetMap, Seoul Metropolitan Government,
-> or any data provider. **Korea-first beta build (v0.3.0, data `2026.12.27.2`) — public repository and Pages, plus private
-> (not public) Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 for testing on the author's own glasses.**
+> HeiGIT / openrouteservice, SK open API or any data provider. **Korea-first beta build (v0.4.0, data `2026.12.27.2`) — public repository and Pages, plus private
+> (not public) Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 for testing on the author's own glasses.**
 
 **Toilet Nav** is a free, open-source companion app for Even Realities G2 smart glasses.
 The phone does the computing (through the Even Hub bridge); the glasses show a short list, distance and direction, and a tiny road sketch.
-No account, no ads, and **your exact location is never sent to or stored on a server**.
+No account, no ads, and **in the default mode (no API key) your exact location is never sent to or stored on a server**.
+The optional **walking-directions mode is BYOK** (bring your own key): if you save your own ORS/HeiGIT or TMAP key, start and end coordinates go
+**directly from your phone to that provider only when you start a route** — no developer server, no bundled key, no shared free routing server.
 
-## What it does (v0.3.0 G2 build · B UI/UX)
+## What it does (v0.4.0 G2 build · B UI/UX + BYOK walking directions)
 
 1. **Nearest public toilets first** — sorted from the phone's location in Korea. Opening status is *hours-based*:
    derived from each facility's published schedule in its own timezone — *Hours-based open* / *Hours-based closed* /
@@ -32,7 +34,21 @@ No account, no ads, and **your exact location is never sent to or stored on a se
 5. **3 languages** — English, Korean and Japanese (glasses UI, store description). The phone language selects the language.
 6. **Web companion (source only, not in the G2 package)** — a separate Vite build (`npm run build:web`) keeps the
    MapLibre GL JS + OpenFreeMap phone map for a later phase; it is not shipped in the v0.2.1 `.ehpk`.
-7. **Phone diagnostic page (v0.2.1)** — the glasses are drawn through the bridge, so the phone WebView shows a status page
+7. **Optional walking directions — BYOK (v0.4.0)** — the default guide (no key) is the same v0.3.0 straight-direction screen and makes
+   **0 route API calls**. If you open the phone routing settings and save **your own** key for **ORS / HeiGIT** (worldwide · no card ·
+   2,000/day · `api.heigit.org`) or **TMAP** (Korea only · no card · 1,000/day · `apis.openapi.sk.com`), then **long-press on the glasses
+   move screen** to request a real walking route (explicit action only). The glasses switch to **`길 따라` / `Follow route`** mode:
+   next-turn arrow dial + distance to the turn, `50m 후 우회전` instruction, heading-up route sketch (ahead route 14 · 3 px, passed
+   route 6 · 2 px on the same 288×144 buffer), remaining walking distance + ETA + source (`ORS · OSM 도보경로` / `TMAP 보행자`).
+   Arrival is judged by **remaining route distance** (20 m / 30 m, never claims the entrance). Failure falls back immediately to the
+   direct screen with a short reason (`연결 실패·직선`, `키 확인 필요`, …) and `직선 방향으로 전환`. Policy: one call per request,
+   duplicate blocked, session cache ≤ 5 min, 30 s minimum interval, 3 manual reroutes per trip, app daily cap 50, 6 s timeout,
+   no automatic retry, no automatic provider switch, 1 s location updates used for local tracking only. The key stays on the device
+   (Even Hub host local storage), is shown masked (`ey...****`), redacted in all error/diagnostic text (`REDACTED`) and can be deleted
+   instantly with **Delete key**. The phone settings screen has 3 steps — choose service, paste key + one-time coordinate-consent,
+   Test key / Save / Delete key with `N / 50` daily usage; nothing is sent without the key and consent, and no popup is forced on
+   users without a key.
+8. **Phone diagnostic page (v0.2.1)** — the glasses are drawn through the bridge, so the phone WebView shows a status page
    instead of a blank screen: bridge, glasses startup page, location, data, current glasses screen, events, and any error
    message verbatim. **Move screen follow (v0.3.0):** redraws every ~8 m walked (accumulated from the last rendered position)
    or when the smoothed heading turns ≥ 15°; only changed text uses `textContainerUpgrade`, a changed arrow step queues the dial
@@ -103,7 +119,7 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
 | Toilet + road packs | Static files on **GitHub Pages** (`site/`, ~18 MB of a 1 GB site allowance); **jsDelivr** mirrors the same bytes as a fallback. No server, no database, no Cron. |
 | CI / deploy | **GitHub Actions** (tests + Pages artifact upload). |
 | Data updates | Python pipeline in `src/toiletnav/` rebuilds packs from official sources (Overpass API, data.go.kr, Seoul open data). |
-| Client | No accounts, no analytics, no paid map APIs. The G2 build contacts only GitHub Pages and jsDelivr. |
+| Client | No accounts, no analytics, no developer server. Default mode contacts only GitHub Pages and jsDelivr (0 route API calls). Optional BYOK walking directions use your own free provider key (ORS/HeiGIT or TMAP) sent directly from your phone. |
 
 ## Honest limitations
 
@@ -111,7 +127,13 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
   94.0% of the Seoul layer, **50.2% of the Korea display set** (5,572 / 11,095). Everything else shows “Hours unknown”.
   Status is hours-based; there is no real-time occupancy or fault data.
 - **93.6% of facilities have no name** (503,520 / 537,883; Korea display set 43.9%), so list rows rely on distance, direction and tags.
-- The glasses sketch is **not turn-by-turn navigation**; distances are straight-line; road sketches exist for Korea only.
+- The default glasses sketch is **not turn-by-turn navigation**; distances are straight-line; road sketches exist for Korea only.
+  Optional BYOK walking routes come from your chosen provider (ORS/HeiGIT or TMAP) under its terms and are shown in the session only
+  (never merged into the data packs); a route does not guarantee a specific entrance or a safe crossing.
+- **BYOK is not "unconditional free"** — it uses quota of your own provider account (ORS daily reset is a rolling 24 h from the first
+  request; TMAP shares the 1,000/day quota with other route products of the key). The app's own cap of 50 calls/day is separate.
+- **Not yet verified with a real provider key on a device:** real ORS/TMAP WebView calls, lock-screen route requests, on-glasses
+  `길 따라` rendering, fallback paths and key deletion.
 - Some datasets are stale or incomplete; providers disclaim accuracy and continuity.
 - **Korea-first beta:** outside Korea the app says the region is not supported yet (global search index is a later phase).
 - **Not yet verified on hardware:** Even Hub WebView location bridge, 4-bit sketch upload, G2 glyph wrapping, lock-screen

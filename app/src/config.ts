@@ -102,7 +102,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.3.0'
+export const APP_VERSION = '0.4.0'
 
 /**
  * Move-screen follow (v0.2.1): redraw after about this much walking (~8 m), or when the
@@ -112,8 +112,36 @@ export const APP_VERSION = '0.3.0'
 export const MOVE_REDRAW_DISTANCE_M = 8
 export const HEADING_REDRAW_DEG = 15
 
-/** A heading older than this is treated as stale and the arrow falls back to north-up (absolute). */
+/** A route older than this is treated as stale and the arrow falls back to north-up (absolute). */
 export const HEADING_MAX_AGE_MS = 30_000
+
+// --------------------------------------------------------------------------- v0.4.0 BYOK 도보 경로
+/** API 요청 타임아웃(ms) */
+export const ROUTE_TIMEOUT_MS = 6000
+/** 앱 자체 일일 호출 상한 */
+export const ROUTE_DAILY_CAP = 50
+/** 요청 최소 간격(ms) */
+export const ROUTE_MIN_INTERVAL_MS = 30_000
+/** 세션 메모리 캐시 유효시간(ms) */
+export const ROUTE_CACHE_TTL_MS = 5 * 60_000
+/** 캐시 재사용: 같은 출발지로 보는 반경(m) */
+export const ROUTE_CACHE_ORIGIN_RADIUS_M = 25
+/** 수동 재계산 여정당 최대 횟수 */
+export const ROUTE_MAX_MANUAL_REROUTES = 3
+/** 경로 이탈 판정: 경로에서 벗어난 거리(m) · 지속 시간(ms) */
+export const ROUTE_DEVIATION_M = 30
+export const ROUTE_DEVIATION_HOLD_MS = 10_000
+/** 도보 경로 모드 약도 표시 폭(m) 범위 */
+export const ROUTE_SKETCH_SPAN_MIN_M = 150
+export const ROUTE_SKETCH_SPAN_MAX_M = 600
+/** 폴백 뒤 `직선 방향으로 전환` 문구를 잠깐 보여 주는 시간(ms) */
+export const ROUTE_FALLBACK_SWITCH_MS = 6000
+
+/** BYOK 발급 링크(앱은 키를 대신 만들지 않는다 — 사용자가 계정 페이지에서 발급) */
+export const ORS_SIGNUP_URL = 'https://account.heigit.org/signup'
+export const ORS_DASHBOARD_URL = 'https://account.heigit.org'
+export const TMAP_SIGNUP_URL = 'https://openapi.sk.com/user/signUp'
+export const TMAP_PORTAL_URL = 'https://openapi.sk.com/'
 
 /** Accuracy above this gets an "~" prefix on distances. */
 export const APPROX_DISTANCE_ACCURACY_M = 50

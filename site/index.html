@@ -52,7 +52,9 @@
   <section class="card">
     <p><strong>Toilet Nav</strong> is a free, open-source companion app for Even Realities G2 smart glasses.
     The phone does the computing (through the Even Hub bridge); the glasses show a short list, distance and direction, and a tiny road sketch.
-    No account, no ads, and <strong>your exact location is never sent to or stored on a server</strong>.</p>
+    No account, no ads. <strong>By default (no API key) your exact location is never sent to or stored on a server</strong>; the optional
+    walking-directions mode (BYOK — your own ORS/HeiGIT or TMAP key) sends start and end coordinates directly to your chosen provider only
+    when you start a route.</p>
     <ul>
       <li><strong>Nearest first</strong> — sorted from the phone's location, with opening status derived from each facility's published schedule
       in its own timezone (<em>hours-based open</em> / <em>hours-based closed</em> / <em>hours unknown</em>).</li>
@@ -135,10 +137,13 @@
   </div>
 
   <h2>Privacy</h2>
-  <p>Exact location is processed in the phone's memory to sort nearby toilets and is <strong>never sent to or stored on any server</strong>.
-  There is no account, no analytics and no tracking. Requests go only to this site (<code>https://cheumbu.github.io</code>) and
+  <p>In the default mode exact location is processed in the phone's memory to sort nearby toilets and is <strong>never sent to or stored on any server</strong>.
+  There is no account, no analytics and no tracking. Static files come only from this site (<code>https://cheumbu.github.io</code>) and
   the fallback mirror <code>https://cdn.jsdelivr.net</code>; the data host receives your IP address and the requested region pack path
-  (a region code such as <code>kr</code>, not your exact position). The v0.2.0 G2 build does not request any map tile provider.
+  (a region code such as <code>kr</code>, not your exact position). If you enable optional walking directions with your own API key,
+  start and destination coordinates go directly from your phone to your chosen provider (<code>https://api.heigit.org</code> or
+  <code>https://apis.openapi.sk.com</code>) only when you start a route; the key stays on your device and can be deleted at any time.
+  The G2 build does not request any map tile provider.
   Read the full <a href="privacy.html">Privacy Policy</a>.</p>
 
   <h2>Source and contributing</h2>

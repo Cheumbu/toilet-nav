@@ -154,7 +154,7 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
 
 - No account, login, analytics or tracking SDK.
 - Location and heading are used in memory only; nothing is written to disk.
-- No `localStorage` settings; packs live in IndexedDB (20 MB LRU cap).
+- Packs live in IndexedDB (20 MB LRU cap). v0.4.0 stores only optional BYOK routing settings (provider, user key, consent flag, daily `{date,count}` counter) in the Even Hub host local storage (`tn.routing.v1.*`); no other settings are stored. All route API calls go directly from the phone to the provider chosen by the user (no developer server).
 - Network origins of the G2 build (also listed in `app.json` `network.whitelist` and `PRIVACY.md` / `site/privacy.html`):
   - `https://cheumbu.github.io` — static data (GitHub Pages)
   - `https://cdn.jsdelivr.net` — fallback mirror of the same files

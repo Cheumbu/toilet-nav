@@ -1,5 +1,9 @@
 # toilet-nav app — Even Hub app (G2 glasses UI + source-only web companion)
 
+> **v0.4.0** adds opt-in BYOK walking directions (`src/core/routing/`, `src/phone-routing-settings.ts`): ORS/HeiGIT + TMAP adapters,
+> route tracker, Routing Manager (cache / cooldown / daily cap / fallback), redacted diagnostics, 3-step phone settings
+> (provider → key + consent → test / save / delete). Default mode with no key is unchanged (0 route API calls).
+
 One Vite + TypeScript project. **The Even Hub package (`npm run build` → `dist/`) contains only the
 G2 glasses entry** (`src/main.ts`: SDK + plugin + data loader). The phone companion UI, MapLibre GL JS
 and OpenFreeMap live in a **separate source-only build** (`npm run build:web` → `dist-web/`, entry
@@ -56,7 +60,7 @@ app/
 │   │   ├── dial.ts             132×144 move dial — 16-direction pixel arrow mask cache (AA) + pixel distance text (9,504 B)
 │   │   ├── view.ts             list (5 rows) / detail (≤ 8 lines) / move (relative 8-sector words, progress bar) models
 │   │   ├── sketch.ts           288×144 4-bit sketch renderer: heading-up rotation, segment clipping, ◎/◆ 13 px markers, dotted line, north arrow, packer
-│   │   └── plugin.ts           Even Hub plugin (v0.3.0 B plan): heading EMA/hysteresis, container split, image queue; double-tap exits (1) on every screen
+│   │   └── plugin.ts           Even Hub plugin (v0.3.0 B plan + v0.4.0 BYOK walking route): heading EMA/hysteresis, container split, image queue; double-tap exits (1) on every screen
 │   └── companion/              (build:web only)
 │       ├── location.ts         getAppLocation / startAppLocationUpdates + navigator.geolocation fallback (memory only)
 │       ├── map.ts              MapLibre GL JS + OpenFreeMap → road sketch → point sketch fallback chain

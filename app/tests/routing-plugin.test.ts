@@ -1,0 +1,574 @@
+import { describe, expect, it } from 'vitest'
+import { validateEvenHubPageContainer } from '@evenrealities/even_hub_sdk'
+import type { DisplayFacility } from '../src/core/dedupe.ts'
+import type { RoadLine } from '../src/core/roads.ts'
+import { RoutingManager } from '../src/core/routing/manager.ts'
+import { RoutingSettingsStore, createMemoryRoutingStorage } from '../src/core/routing/settings.ts'
+import { RoutingError, type Coord, type ProviderId, type RouteRequest, type RouteResult, type RoutingProvider } from '../src/core/routing/types.ts'
+import { REDACTED } from '../src/core/routing/redact.ts'
+import {
+  ToiletGlassesPlugin,
+  toPagePayload,
+  toSdkPage,
+  type GlassesBridgeLike,
+  type PageSpec,
+  type PluginEventResult,
+} from '../src/glasses/plugin.ts'
+
+const NOW0 = new Date('2026-12-27T16:00:00+09:00').getTime()
+const BASE = { lat: 35.1152, lon: 129.0422 } // 부산역
+const CLICK = 0
+const DOUBLE = 3
+const LONG_PRESS = 9
+
+function offset(lat: number, lon: number, eastM: number, northM: number): Coord {
+  const la = lat + northM / 110540
+  const lo = lon + eastM / (Math.cos((lat * Math.PI) / 180) * 111320)
+  return [lo, la]
+}
+
+const F1_COORD = offset(BASE.lat, BASE.lon, 80, 40)
+
+function fac(over: Partial<DisplayFacility> & { id: string; lat: number; lon: number }): DisplayFacility {
+  return {
+    name: '부산역 화장실', access: 'public', opening_hours: '24/7', timezone: 'Asia/Seoul', fee: 'no', wheelchair: 'yes',
+    changing_table: null, source_refs: [over.id], source_updated_at: null, location_confidence: 0.9,
+    layer: 'odbl', ...over,
+  } as DisplayFacility
+}
+
+const F1 = fac({ id: 'osm:n1', lat: F1_COORD[1], lon: F1_COORD[0] })
+const ROADS: RoadLine[] = [{ classCode: 3, points: [[35.1152, 129.0422], [35.1156, 129.044]] }]
+
+/** 요청 출발지 기준 동 50m → 북 40m → 동 30m (총 120m, 예상 90초) 가상 경로 */
+function syntheticRoute(req: RouteRequest, provider: ProviderId = 'ors'): RouteResult {
+  const lat = req.origin[1]
+  const lon = req.origin[0]
+  const p0 = req.origin
+  const p1 = offset(lat, lon, 50, 0)
+  const p2 = offset(lat, lon, 50, 40)
+  const p3 = offset(lat, lon, 80, 40)
+  return {
+    provider,
+    distance: 120,
+    duration: 90,
+    polyline: [p0, p1, p2, p3],
+    steps: [
+      { distance: 50, duration: 37, maneuverType: 'depart', instruction: { ko: '직진', en: 'Go', ja: '直進' }, geometryIndex: 0, location: p0 },
+      { distance: 40, duration: 30, maneuverType: 'right', instruction: { ko: '40m 후 우회전', en: 'Turn right in 40m', ja: '40m先を右折' }, geometryIndex: 1, location: p1 },
+      { distance: 30, duration: 23, maneuverType: 'left', instruction: { ko: '30m 후 좌회전', en: 'Turn left in 30m', ja: '30m先を左折' }, geometryIndex: 2, location: p2 },
+      { distance: 0, duration: 0, maneuverType: 'arrive', instruction: { ko: '도착 · 주변 확인', en: 'Arrived · look around', ja: '到着 · 周りを確認' }, geometryIndex: 3, location: p3 },
+    ],
+    fetchedAt: 1,
+    origin: req.origin,
+    destination: req.destination,
+    attribution: provider === 'tmap' ? 'TMAP 보행자' : 'ORS · OSM 도보경로',
+  }
+}
+
+function fakeBridge(initialLocation: any = null) {
+  const calls = { create: [] as any[], rebuild: [] as any[], upgrade: [] as any[], image: [] as any[], shutdown: [] as number[] }
+  const listeners: Array<(e: any) => void> = []
+  let locCb: ((l: any) => void) | null = null
+  const bridge: GlassesBridgeLike = {
+    async createStartUpPageContainer(c: unknown) {
+      calls.create.push(c)
+      return 0
+    },
+    async rebuildPageContainer(c: unknown) {
+      calls.rebuild.push(c)
+      return true
+    },
+    async textContainerUpgrade(c: unknown) {
+      calls.upgrade.push(c)
+      return true
+    },
+    async updateImageRawData(d: unknown) {
+      calls.image.push(d)
+      return 0
+    },
+    onEvenHubEvent(cb: (e: any) => void) {
+      listeners.push(cb)
+      return () => {
+        const i = listeners.indexOf(cb)
+        if (i >= 0) listeners.splice(i, 1)
+      }
+    },
+    async shutDownPageContainer(mode?: number) {
+      calls.shutdown.push(mode ?? 0)
+      return true
+    },
+    async getAppLocation() {
+      return initialLocation
+    },
+    async startAppLocationUpdates() {
+      return true
+    },
+    async stopAppLocationUpdates() {
+      return true
+    },
+    onAppLocationChanged(cb: (l: any) => void) {
+      locCb = cb
+      return () => {
+        locCb = null
+      }
+    },
+  }
+  return { bridge, calls, emit: (ev: any) => listeners.forEach((l) => l(ev)), loc: (l: any) => locCb?.(l) }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const textOf = (spec: PageSpec, name: string): string => spec.texts.find((x) => x.name === name)?.content ?? ''
+
+interface SetupOpts {
+  lang?: string
+  provider?: ProviderId
+  key?: string | null
+  consent?: boolean
+  timeoutMs?: number
+  routeImpl?: (req: RouteRequest, signal: AbortSignal, key: string) => Promise<RouteResult>
+  initialLocation?: any
+}
+
+async function setup(opts: SetupOpts = {}) {
+  let nowMs = NOW0
+  const now = () => new Date(nowMs)
+  const store = new RoutingSettingsStore(createMemoryRoutingStorage(), { now })
+  await store.load()
+  const provider = opts.provider ?? 'ors'
+  await store.setProvider(provider)
+  if (opts.key !== null) await store.setKey(provider, opts.key ?? 'eyTESTKEY1234567890')
+  if (opts.consent !== false) await store.setConsent()
+
+  const calls: Array<{ req: RouteRequest; key: string; signal: AbortSignal; provider: ProviderId }> = []
+  const impl = opts.routeImpl ?? (async (req: RouteRequest) => syntheticRoute(req, provider))
+  const mk = (id: ProviderId): RoutingProvider => ({
+    id,
+    attribution: id === 'tmap' ? 'TMAP 보행자' : 'ORS · OSM 도보경로',
+    fetchRoute: (req, signal, key) => {
+      calls.push({ req, key, signal, provider: id })
+      return impl(req, signal, key)
+    },
+  })
+  const manager = new RoutingManager({
+    settings: store,
+    providers: { ors: mk('ors'), tmap: mk('tmap') },
+    now,
+    timeoutMs: opts.timeoutMs,
+  })
+  const fb = fakeBridge()
+  const plugin = new ToiletGlassesPlugin({
+    bridge: fb.bridge,
+    initialLocation: opts.initialLocation ?? { latitude: BASE.lat, longitude: BASE.lon, heading: 0, timestamp: NOW0 },
+    loadFacilities: async () => ({ facilities: [F1], region: 'kr' }),
+    loadRoadLines: async () => ROADS,
+    lang: opts.lang ?? 'ko',
+    now,
+    unlockDelayMs: 1,
+    imageMinIntervalMs: 0,
+    routingSettings: store,
+    routingManager: manager,
+  })
+  await plugin.start()
+  await sleep(5)
+  return {
+    fb,
+    plugin,
+    store,
+    manager,
+    calls,
+    advance(ms: number) {
+      nowMs += ms
+      // heading 타임스탬프도 함께 늘려 신선도 유지
+    },
+    nowMs: () => nowMs,
+  }
+}
+
+async function toMove(plugin: ToiletGlassesPlugin): Promise<void> {
+  await plugin.handleEvent({ listEvent: { currentSelectItemIndex: 0, eventType: CLICK } })
+  await sleep(3)
+  await plugin.handleEvent({ sysEvent: { eventType: CLICK } })
+  await sleep(3)
+}
+
+function expectValidPage(plugin: ToiletGlassesPlugin): void {
+  const spec = plugin.buildSpec()
+  const page = toSdkPage(spec)
+  expect(validateEvenHubPageContainer(toPagePayload(page))).toEqual({ valid: true })
+  for (const t of page.textObject as any[]) {
+    expect(t.xPosition).toBeGreaterThanOrEqual(0)
+    expect(t.xPosition + t.width).toBeLessThanOrEqual(576)
+    expect(t.yPosition + t.height).toBeLessThanOrEqual(288)
+  }
+}
+
+describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
+  it('키가 없으면 이동 화면은 v0.3.0 그대로 — 길게 눌러도 호출 0회 + `폰에서 키 설정` 한 줄', async () => {
+    const s = await setup({ key: null })
+    await toMove(s.plugin)
+    let spec = s.plugin.buildSpec()
+    expect(textOf(spec, 'dirState')).toBe('이동 중')
+    expect(textOf(spec, 'hintMove')).toBe('탭: 뒤로 · 더블탭: 종료')
+    expect(s.plugin.snapshot().routingAvailable).toBe(false)
+
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    expect(res).toBe('route_failed')
+    expect(s.calls).toHaveLength(0)
+    spec = s.plugin.buildSpec()
+    expect(s.plugin.snapshot().moveMode).toBe('straight')
+    expect(s.plugin.snapshot().routeStatus).toBe('fallback')
+    expect(s.plugin.snapshot().routeFallbackKind).toBe('no_key')
+    expect(textOf(spec, 'dirState')).toBe('폰에서 키 설정\n직선 방향으로 전환')
+    expect(textOf(spec, 'hintMove')).toBe('탭: 뒤로 · 더블탭: 종료') // 키 없는 사용자: 기본 모드 그대로
+    expectValidPage(s.plugin)
+  })
+
+  it('키가 있는데 동의가 없으면 보내지 않는다 — no_key 폴백과 같은 안내', async () => {
+    const s = await setup({ consent: false })
+    await toMove(s.plugin)
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    expect(res).toBe('route_failed')
+    expect(s.calls).toHaveLength(0)
+    expect(s.plugin.snapshot().routeFallbackKind).toBe('no_key')
+  })
+
+  it('키가 설정된 직선 이동 화면 — `직선 방향` 배지 + 길게: 길 따라 안내', async () => {
+    const s = await setup()
+    await toMove(s.plugin)
+    const spec = s.plugin.buildSpec()
+    expect(s.plugin.snapshot().routingAvailable).toBe(true)
+    expect(textOf(spec, 'dirState')).toBe('직선 방향\n이동 중')
+    expect(textOf(spec, 'hintMove')).toBe('탭: 뒤로 · 길게: 길 따라')
+    expectValidPage(s.plugin)
+  })
+
+  it('길게 누르기 → 첫 호출 안내(`경로 서비스로 좌표 전송 중…`) → 도보 경로 모드(50m 후 우회전 · 길 따라 · 경로 추적 · 남은 거리·출처)', async () => {
+    let release!: (r: RouteResult) => void
+    const s = await setup()
+    s.manager.getDailyUsage()
+    // provider 가 응답하기 전까지 붙잡아 두는 요청
+    let first = true
+    const pendingImpl = (req: RouteRequest) => {
+      if (first) {
+        first = false
+        return new Promise<RouteResult>((resolve) => {
+          release = () => resolve(syntheticRoute(req))
+        })
+      }
+      return Promise.resolve(syntheticRoute(req))
+    }
+    const s2 = await setup({ routeImpl: pendingImpl })
+    await toMove(s2.plugin)
+    const p = s2.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    await sleep(5)
+    // 요청 중 화면 — 첫 호출 고지 한 줄
+    expect(s2.plugin.snapshot().routeStatus).toBe('requesting')
+    let spec = s2.plugin.buildSpec()
+    expect(textOf(spec, 'dirState')).toBe('길 따라\n경로 요청 중…')
+    expect(textOf(spec, 'bodyInfo').split('\n')[0]).toBe('경로 서비스로 좌표 전송 중…')
+    expect(textOf(spec, 'hintMove')).toBe('탭: 뒤로 · 길게: 재탐색')
+    expectValidPage(s2.plugin)
+
+    release(syntheticRoute({ origin: [BASE.lon, BASE.lat], destination: [F1.lon, F1.lat] }))
+    const res = await p
+    expect(res).toBe('routed')
+    expect(s2.calls).toHaveLength(1)
+    expect(s2.calls[0].req.origin).toEqual([BASE.lon, BASE.lat])
+    expect(s2.calls[0].req.destination).toEqual([F1.lon, F1.lat])
+    expect(s2.calls[0].key).toBe('eyTESTKEY1234567890')
+
+    spec = s2.plugin.buildSpec()
+    expect(s2.plugin.snapshot().moveMode).toBe('route')
+    expect(s2.plugin.snapshot().routeStatus).toBe('active')
+    expect(s2.plugin.snapshot().routeNextManeuver).toBe('right')
+    expect(s2.plugin.snapshot().routeDistanceToNextM).toBeCloseTo(50, 0)
+    expect(textOf(spec, 'dirWord')).toBe('50m 후 우회전')
+    expect(textOf(spec, 'dirState')).toBe('길 따라\n경로 추적')
+    expect(textOf(spec, 'dirBasis')).toBe('진행 방향')
+    expect(textOf(spec, 'bodyName')).toBe('부산역 화장실')
+    const info = textOf(spec, 'bodyInfo').split('\n')
+    expect(info[0]).toBe('남은 120m · 약 2분')
+    expect(info[1]).toBe('ORS · OSM 도보경로')
+    expect(textOf(spec, 'hintMove')).toBe('탭: 뒤로 · 길게: 재탐색')
+    // 다이얼: 다음 회전(우회전 90°) + 50m
+    const dialModel = (s2.plugin as any).dialModel
+    expect(dialModel).toMatchObject({ mode: 'arrow', arrowDeg: 90, distanceText: '50m' })
+    expectValidPage(s2.plugin)
+
+    // 실제 픽셀 — 도보 경로 약도: 앞으로 갈 경로(밝기 14) 픽셀이 있고, 크기는 288×144 그대로
+    const imgs = s2.plugin.previewImages()
+    const sketch = imgs.find((i) => i.name === 'sketch')!
+    expect(sketch.w).toBe(288)
+    expect(sketch.h).toBe(144)
+    expect(sketch.pixels.filter((v) => v === 14).length).toBeGreaterThan(20)
+    expect(sketch.pixels.filter((v) => v === 15).length).toBeGreaterThan(0) // ◎/◆ 표식
+    expect(imgs.find((i) => i.name === 'dial')!.pixels.some((v) => v === 15)).toBe(true)
+    expect(s2.calls).toHaveLength(1) // s(별도 인스턴스) 호출 없음
+    expect(s.calls).toHaveLength(0)
+  })
+
+  it('길 따라 추적 — 1초 위치 갱신은 API 호출 0회, 남은 거리·다음 회전이 바뀐다', async () => {
+    const s = await setup()
+    await toMove(s.plugin)
+    expect(await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })).toBe('routed')
+    expect(s.calls).toHaveLength(1)
+
+    // 동 20m(경로 20m 지점)로 이동
+    s.advance(2000)
+    s.fb.loc({ latitude: BASE.lat, longitude: offset(BASE.lat, BASE.lon, 20, 0)[0], heading: 90, timestamp: s.nowMs() })
+    await sleep(15)
+    expect(s.calls).toHaveLength(1) // API 호출 없음
+    let spec = s.plugin.buildSpec()
+    expect(s.plugin.snapshot().routeDistanceToNextM).toBeCloseTo(30, 0)
+    expect(textOf(spec, 'dirWord')).toBe('30m 후 우회전')
+    expect(textOf(spec, 'bodyInfo').split('\n')[0]).toBe('남은 100m · 약 1분')
+    expect((s.plugin as any).dialModel.distanceText).toBe('30m')
+
+    // 첫 회전(동 50m) 을 지나 북 10m: along 60m → 다음은 좌회전(90m) 30m 앞
+    s.advance(2000)
+    const p60 = offset(BASE.lat, BASE.lon, 50, 10)
+    s.fb.loc({ latitude: p60[1], longitude: p60[0], heading: 0, timestamp: s.nowMs() })
+    await sleep(15)
+    spec = s.plugin.buildSpec()
+    expect(s.plugin.snapshot().routeNextManeuver).toBe('left')
+    expect(textOf(spec, 'dirWord')).toBe('30m 후 좌회전')
+    expect((s.plugin as any).dialModel).toMatchObject({ mode: 'arrow', arrowDeg: 270, distanceText: '30m' })
+    expect(s.calls).toHaveLength(1)
+    expectValidPage(s.plugin)
+  })
+
+  it('도착 판정은 경로 남은 거리 기준 — 남은 15m 에서 ◆ · 도착 · 주변 확인', async () => {
+    const s = await setup()
+    await toMove(s.plugin)
+    await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    // along 105m (동 50 → 북 40 → 동 15)
+    const p = offset(BASE.lat, BASE.lon, 65, 40)
+    s.advance(5000)
+    s.fb.loc({ latitude: p[1], longitude: p[0], heading: 90, timestamp: s.nowMs() })
+    await sleep(15)
+    const spec = s.plugin.buildSpec()
+    expect(s.plugin.snapshot().routeArrived).toBe(true)
+    expect(s.plugin.snapshot().dialMode).toBe('target')
+    expect(textOf(spec, 'dirWord')).toBe('도착 · 주변 확인')
+    expect(textOf(spec, 'dirState')).toBe('길 따라\n경로 추적')
+    expect(textOf(spec, 'bodyInfo').split('\n')[0]).toBe('도착 · 주변 확인')
+    expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM 도보경로')
+    expect(s.calls).toHaveLength(1)
+    expectValidPage(s.plugin)
+  })
+
+  it('경로 이탈 — 30m 밖 10초 지속이면 `경로 이탈 · 재탐색`, 길게 누르면 수동 재탐색(호출 1회 추가)', async () => {
+    const s = await setup()
+    await toMove(s.plugin)
+    await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    expect(s.calls).toHaveLength(1)
+    // 경로에서 북쪽 45m 떨어진 지점
+    const off = offset(BASE.lat, BASE.lon, 10, 45)
+    s.advance(1000)
+    s.fb.loc({ latitude: off[1], longitude: off[0], heading: 0, timestamp: s.nowMs() })
+    await sleep(15)
+    expect(s.plugin.snapshot().routeOffRoute).toBe(false)
+    expect(textOf(s.plugin.buildSpec(), 'dirState')).toBe('길 따라\n경로 추적')
+    s.advance(10_000)
+    s.fb.loc({ latitude: off[1], longitude: off[0] + 1e-6, heading: 0, timestamp: s.nowMs() })
+    await sleep(15)
+    expect(s.plugin.snapshot().routeOffRoute).toBe(true)
+    expect(textOf(s.plugin.buildSpec(), 'dirState')).toBe('길 따라\n경로 이탈 · 재탐색')
+    expect(s.calls).toHaveLength(1) // 자동 재탐색 없음
+
+    // 최소 간격 30초 뒤 길게 누르기 → 수동 재탐색 1회
+    s.advance(31_000)
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    expect(res).toBe('routed')
+    expect(s.calls).toHaveLength(2)
+    expect(s.calls[1].req.origin[1]).toBeCloseTo(off[1], 5) // 현재 위치 기준
+    expect(s.plugin.snapshot().routeOffRoute).toBe(false)
+    expectValidPage(s.plugin)
+  })
+
+  it('수동 재탐색은 여정당 3회 — 4번째는 호출 없이 폴백(`재탐색 한도 초과`)', async () => {
+    const s = await setup()
+    await toMove(s.plugin)
+    await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    expect(s.calls).toHaveLength(1)
+    for (let i = 1; i <= 3; i++) {
+      // 35m 씩 이동(캐시 25m 밖) + 31초 뒤 수동 재탐색
+      const p = offset(BASE.lat, BASE.lon, 35 * i, 0)
+      s.fb.loc({ latitude: p[1], longitude: p[0], heading: 90, timestamp: s.nowMs() })
+      await sleep(12)
+      s.advance(31_000)
+      const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+      expect(res).toBe('routed')
+      expect(s.calls).toHaveLength(1 + i)
+      expect(s.manager.manualReroutesUsed()).toBe(i)
+    }
+    const p4 = offset(BASE.lat, BASE.lon, 140, 0)
+    s.fb.loc({ latitude: p4[1], longitude: p4[0], heading: 90, timestamp: s.nowMs() })
+    await sleep(12)
+    s.advance(31_000)
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    expect(res).toBe('route_failed')
+    expect(s.calls).toHaveLength(4) // 호출 없음
+    expect(s.plugin.snapshot().moveMode).toBe('straight')
+    expect(s.plugin.snapshot().routeFallbackKind).toBe('manual_limit')
+    expect(textOf(s.plugin.buildSpec(), 'dirState')).toBe('재탐색 한도 초과\n직선 방향으로 전환')
+  })
+
+  it('실패 → 즉시 직선 폴백 — `연결 실패 · 직선 방향` + 6초 `직선 방향으로 전환` 뒤 `직선 방향` 배지', async () => {
+    const s = await setup({
+      routeImpl: async () => {
+        throw new RoutingError('network_error', 'offline-ish')
+      },
+    })
+    await toMove(s.plugin)
+    // 이동 시작 거리 >15m 이므로 진행 막대가 있는 v0.3.0 직선 화면
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    expect(res).toBe('route_failed')
+    expect(s.calls).toHaveLength(1) // 재시도 없음
+    expect(s.plugin.snapshot().moveMode).toBe('straight')
+    let spec = s.plugin.buildSpec()
+    expect(textOf(spec, 'dirState')).toBe('연결 실패·직선\n직선 방향으로 전환')
+    const info = textOf(spec, 'bodyInfo').split('\n')
+    expect(info[0]).toBe('운영시간상 열림') // 직선 모드 하단 정보 그대로
+    expect(info.at(-1)).toBe('약도 · 안내 아님')
+    expect(textOf(spec, 'hintMove')).toBe('탭: 뒤로 · 길게: 길 따라')
+    expect(s.plugin.snapshot().dialMode).toBe('arrow')
+    expectValidPage(s.plugin)
+
+    // 6초 뒤 다시 그리면 `직선 방향` 배지로
+    s.advance(6500)
+    const p = offset(BASE.lat, BASE.lon, 10, 0)
+    s.fb.loc({ latitude: p[1], longitude: p[0], heading: 0, timestamp: s.nowMs() })
+    await sleep(15)
+    spec = s.plugin.buildSpec()
+    expect(textOf(spec, 'dirState')).toBe('연결 실패·직선\n직선 방향')
+    expect(s.calls).toHaveLength(1)
+  })
+
+  it('실패 종류별 폴백 문구 — 타임아웃·키오류·호출제한·일일상한·응답이상', async () => {
+    const cases: Array<[any, string]> = [
+      [new RoutingError('timeout', 'slow'), '경로 요청 실패\n직선 방향으로 전환'],
+      [new RoutingError('unauthorized', 'bad', 401), '키 확인 필요\n직선 방향으로 전환'],
+      [new RoutingError('forbidden', 'no', 403), '경로 이용 불가\n직선 방향으로 전환'],
+      [new RoutingError('rate_limited', '429', 429), '호출 제한·직선\n직선 방향으로 전환'],
+      [new RoutingError('bad_response', 'bad'), '경로 확인 불가\n직선 방향으로 전환'],
+    ]
+    for (const [err, expected] of cases) {
+      const s = await setup({ routeImpl: async () => { throw err } })
+      await toMove(s.plugin)
+      await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+      expect(textOf(s.plugin.buildSpec(), 'dirState'), (err as RoutingError).kind).toBe(expected)
+    }
+  })
+
+  it('진행 중에 키를 삭제하면 즉시 차단 — 다음 길게 누르기는 호출 없이 `폰에서 키 설정`', async () => {
+    const s = await setup()
+    await toMove(s.plugin)
+    await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    expect(s.calls).toHaveLength(1)
+    await s.store.deleteKey('ors')
+    s.advance(31_000)
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    expect(res).toBe('route_failed')
+    expect(s.calls).toHaveLength(1)
+    expect(s.plugin.snapshot().routeFallbackKind).toBe('no_key')
+    expect(textOf(s.plugin.buildSpec(), 'dirState')).toBe('폰에서 키 설정\n직선 방향으로 전환')
+  })
+
+  it('기존 조작 유지 — 길 따라 모드에서도 탭=뒤로(상세) · 길게(상세)=목록 · 더블탭=종료', async () => {
+    const s = await setup()
+    await toMove(s.plugin)
+    await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    expect(s.plugin.snapshot().moveMode).toBe('route')
+
+    // 더블탭 → 종료(exitMode 1)
+    expect(await s.plugin.handleEvent({ textEvent: { eventType: DOUBLE } })).toBe('exited')
+    expect(s.fb.calls.shutdown).toEqual([1])
+
+    // 탭 → 상세로 뒤로, 도보 경로 상태 초기화
+    const s2 = await setup()
+    await toMove(s2.plugin)
+    await s2.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    expect(await s2.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('back')
+    expect(s2.plugin.snapshot().view).toBe('detail')
+    expect(s2.plugin.snapshot().moveMode).toBe('straight')
+    expect(s2.plugin.snapshot().routeStatus).toBe('idle')
+    // 상세 길게 → 목록 (화면 전환 직후 unlock 대기)
+    await sleep(5)
+    expect(await s2.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })).toBe('back')
+    expect(s2.plugin.snapshot().view).toBe('list')
+  })
+
+  it('오류·진단 문자열에 API 키가 남지 않는다 — REDACTED', async () => {
+    const key = 'eySUPERSECRETKEY99887766'
+    const s = await setup({
+      key,
+      routeImpl: async () => {
+        throw new Error(`Authorization: ${key} appKey=${key} ?key=${key}`)
+      },
+    })
+    await toMove(s.plugin)
+    await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    const diag = s.plugin.getDiagnostics()
+    const joined = diag.errors.join('\n')
+    expect(joined).not.toContain(key)
+    expect(joined).toContain(REDACTED)
+  })
+
+  it('영어·일본어 도보 경로 문구 — Follow route / Turn right in 50m / ルート案内 / 50m先を右折', async () => {
+    const en = await setup({ lang: 'en' })
+    await toMove(en.plugin)
+    await en.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    let spec = en.plugin.buildSpec()
+    expect(textOf(spec, 'dirWord')).toBe('Turn right in 50m')
+    expect(textOf(spec, 'dirState')).toBe('Follow route\nTracking route')
+    expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM walk route')
+    expect(textOf(spec, 'hintMove')).toBe('Tap: back · Hold: reroute')
+    expectValidPage(en.plugin)
+
+    const ja = await setup({ lang: 'ja' })
+    await toMove(ja.plugin)
+    await ja.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    spec = ja.plugin.buildSpec()
+    expect(textOf(spec, 'dirWord')).toBe('50m先を右折')
+    expect(textOf(spec, 'dirState')).toBe('ルート案内\nルート追跡')
+    expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM 徒歩ルート')
+    expect(textOf(spec, 'hintMove')).toBe('タップ: 戻る · 長押し: 再検索')
+    expectValidPage(ja.plugin)
+  })
+
+  it('TMAP 을 고르면 TMAP 보행자 어댑터로 요청하고 출처도 `TMAP 보행자`', async () => {
+    const s = await setup({ provider: 'tmap', key: 'tmap-key-55667788' })
+    await toMove(s.plugin)
+    const res = await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })
+    expect(res).toBe('routed')
+    expect(s.calls).toHaveLength(1)
+    expect(s.calls[0].provider).toBe('tmap')
+    expect(s.calls[0].key).toBe('tmap-key-55667788')
+    const info = textOf(s.plugin.buildSpec(), 'bodyInfo').split('\n')
+    expect(info[1]).toBe('TMAP 보행자')
+  })
+
+  it('첫 요청이 실패해 폴백된 뒤에도 다시 길게 눌러 재시도할 수 있다(쿨다운 뒤)', async () => {
+    let fail = true
+    const s = await setup({
+      routeImpl: async (req) => {
+        if (fail) throw new RoutingError('timeout', 'slow')
+        return syntheticRoute(req)
+      },
+    })
+    await toMove(s.plugin)
+    expect(await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })).toBe('route_failed')
+    expect(s.plugin.snapshot().routeStatus).toBe('fallback')
+    fail = false
+    // 30초 안에는 쿨다운으로 호출 없음 — 직선 폴백 화면 유지
+    expect(await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })).toBe('ignored')
+    expect(s.calls).toHaveLength(1)
+    s.advance(31_000)
+    expect(await s.plugin.handleEvent({ textEvent: { eventType: LONG_PRESS } })).toBe('routed')
+    expect(s.calls).toHaveLength(2)
+    expect(s.plugin.snapshot().moveMode).toBe('route')
+    expect(s.plugin.snapshot().routeFallbackKind).toBeNull()
+  })
+})

@@ -115,13 +115,22 @@ function drawRing(px: Uint8Array, w: number, h: number, cx: number, cy: number, 
 }
 
 /** 내 위치 표식 ◎ — 13×13px (고리 + 중심점) */
-function drawSelfMarker(px: Uint8Array, w: number, h: number, cx: number, cy: number): void {
+function drawSelfMarker(px: Uint8Array, w: number, h: number, cx: number, cy: number, forceLevel = 0): void {
   const r = MARKER_RADIUS_PX
   for (let dy = -r; dy <= r; dy++) {
     for (let dx = -r; dx <= r; dx++) {
       const d = Math.hypot(dx, dy)
-      if (d >= r - 1.2 && d <= r + 0.2) setPx(px, w, h, cx + dx, cy + dy, 12)
-      else if (d <= 2.2) setPx(px, w, h, cx + dx, cy + dy, 14)
+      const xi = Math.round(cx + dx)
+      const yi = Math.round(cy + dy)
+      if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue
+      const i = yi * w + xi
+      if (d >= r - 1.2 && d <= r + 0.2) {
+        if (forceLevel > 0) px[i] = forceLevel
+        else setPx(px, w, h, xi, yi, 12)
+      } else if (d <= 2.2) {
+        if (forceLevel > 0) px[i] = forceLevel
+        else setPx(px, w, h, xi, yi, 14)
+      }
     }
   }
 }
@@ -197,10 +206,14 @@ export function renderSketchGray4(model: SketchModel, width = SKETCH_WIDTH, heig
   const px = new Uint8Array(width * height)
   const cx = width / 2
   const cy = height / 2
+  const route = model.route
   if (model.mode === 'roads') {
     for (const ln of model.lines) {
-      const v = SKETCH_LEVELS[ln.classCode] ?? 6
-      const thick = ln.classCode <= 3 || ln.classCode === 12 ? 2 : 1
+      // v0.4.0 도보 경로 모드: 간선도로는 희미하게(밝기 3~4 · 1~2px)로 낮춘다
+      const baseV = SKETCH_LEVELS[ln.classCode] ?? 6
+      const baseT = ln.classCode <= 3 || ln.classCode === 12 ? 2 : 1
+      const v = route ? (ln.classCode <= 3 ? 4 : 3) : baseV
+      const thick = route ? (ln.classCode <= 3 ? 2 : 1) : baseT
       for (let i = 0; i < ln.px.length - 1; i++) {
         const a = ln.px[i]
         const b = ln.px[i + 1]
@@ -211,16 +224,36 @@ export function renderSketchGray4(model: SketchModel, width = SKETCH_WIDTH, heig
     // 점 약도 fallback: 반경 링 + 목표까지 점선
     drawRing(px, width, height, cx, cy, Math.min(width, height) / 2 - 6, 4, 1)
   }
+  if (route) {
+    // 지나온 경로(밝기 6 · 2px) → 앞으로 갈 경로(밝기 14 · 3px)
+    for (let i = 0; i < route.passed.length - 1; i++) {
+      const a = route.passed[i]
+      const b = route.passed[i + 1]
+      drawClippedLine(px, width, height, a[0], a[1], b[0], b[1], 6, 2)
+    }
+    for (let i = 0; i < route.ahead.length - 1; i++) {
+      const a = route.ahead[i]
+      const b = route.ahead[i + 1]
+      drawClippedLine(px, width, height, a[0], a[1], b[0], b[1], 14, 3)
+    }
+    if (route.nextTurn) {
+      drawRing(px, width, height, route.nextTurn[0], route.nextTurn[1], 3, 15, 1)
+    }
+  }
   let tx: number | null = null
   let ty: number | null = null
   if (model.target) {
     const [clampedX, clampedY] = clampToView(model.target[0], model.target[1], width, height, cx, cy)
     tx = clampedX
     ty = clampedY
-    drawDotted(px, width, height, cx, cy, tx, ty, 8, 6)
+    // 도보 경로 모드에서는 실제 경로선이 있으므로 직선 점선 참고선을 그리지 않는다
+    if (!route) drawDotted(px, width, height, cx, cy, tx, ty, 8, 6)
   }
   if (tx != null && ty != null) drawDiamond(px, width, height, tx, ty, 15)
-  if (model.self) drawSelfMarker(px, width, height, cx, cy)
+  if (model.self) {
+    // 도보 경로 모드는 ◎ 가 화면 중심이 아닐 수 있다(현재 위치~다음 회전 중간 중심) — 모델 좌표를 그대로 그린다.
+    drawSelfMarker(px, width, height, model.self[0], model.self[1], route ? 15 : 0)
+  }
   drawNorthArrow(px, width, height, cx, cy, model.northDeg ?? 0, 12)
   return px
 }

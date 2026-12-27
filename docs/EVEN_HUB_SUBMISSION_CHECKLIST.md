@@ -1,6 +1,6 @@
 # Even Hub submission checklist — Toilet Nav (공공 화장실 내비)
 
-Status: **v0.3.0 G2 build (Korea-first beta, B UI/UX) — private Even Hub builds 0.2.0, 0.2.1 and 0.3.0 uploaded to project
+Status: **v0.4.0 G2 build (Korea-first beta, B UI/UX + opt-in BYOK walking directions) — private Even Hub builds 0.2.0, 0.2.1, 0.3.0 and 0.4.0 uploaded to project
 `com.cheumbu.toiletnav` (Private only; no Beta promotion, no Public submission).** `[x]` = verified on the local build / config;
 `[ ]` = must be done or verified on a real device or by a person before submitting.
 
@@ -12,26 +12,34 @@ Status: **v0.3.0 G2 build (Korea-first beta, B UI/UX) — private Even Hub build
 - [x] **Package id format** — `com.cheumbu.toiletnav` (real owner id, configured; matches `^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$`).
 - [x] **`edition` 202601, `entrypoint` index.html, `min_sdk_version` 0.0.16, `min_app_version` 2.2.10** — lowered to the CLI's
       floor for SDK 0.0.16 (was 2.5.0, which blocked app 2.2.10–2.4.x).
-- [x] **Version 0.3.0** (`app.json` · `package.json` · `src/config.ts` `APP_VERSION`).
+- [x] **Version 0.4.0** (`app.json` · `package.json` · `src/config.ts` `APP_VERSION`).
 - [x] **`supported_languages`** lists the three complete languages only: `en, ko, ja` (English, Korean, Japanese).
-- [x] **Every permission is declared with a clear description (max 300 characters)** — network + location; wording describes
-      what v0.2.0 actually does (no phone-map tiles).
-- [x] **All network origins are declared, origin-only (no paths, no wildcards)** — exactly two:
+- [x] **Every permission is declared with a clear description (1–300 characters)** — network (247) + location (262); wording states
+      conditionally that coordinates go to the chosen routing provider only when the user enables BYOK with their own key and starts a route.
+- [x] **All network origins are declared, origin-only (no paths, no wildcards)** — exactly four:
       - `https://cheumbu.github.io` (GitHub Pages: packs, manifests)
       - `https://cdn.jsdelivr.net` (fallback mirror of the same static packs)
+      - `https://api.heigit.org` (ORS / HeiGIT foot-walking — only when the user saves their own ORS key and starts a route)
+      - `https://apis.openapi.sk.com` (TMAP pedestrian — only when the user saves their own TMAP key and starts a route)
       - `tiles.openfreemap.org` is **removed** — the G2 build does not include MapLibre or request map tiles.
       - [ ] Confirm no other host is requested at runtime (dev tools network log on device).
-- [x] **Location permission description** states memory-only use and no server storage.
+- [x] **Location permission description** states memory-only use by default and the conditional opt-in transfer (no longer claims "never sent to a server").
 
 ## B. Privacy policy URL (listing requirement)
 
 - [ ] `https://cheumbu.github.io/toilet-nav/privacy.html` is publicly reachable (HTTP 200).
-- [x] Privacy page lists: no account; exact location processed in phone memory only; nothing stored on a server; **that the data
-      host receives IP address and the requested region pack path (region code, not exact position)**; IndexedDB cache (20 MB);
-      **no `localStorage` settings, no manual region picker**; **both permissions** (location, network) and what happens if location
-      is denied (retry, no default city); **both origins** with purpose, provider, country and international-transfer note;
-      retention/deletion; children; changes; contact via GitHub Issues; effective date 2026-12-27.
-- [x] Repository copy `PRIVACY.md` matches the page (v0.2.0, data 2026.12.27.2).
+- [x] Privacy page lists: no account; default mode location processed in phone memory only with 0 route API calls; **opt-in BYOK** —
+      key stored on-device (Even Hub host localStorage, masked `ey...****`, immediate Delete key), start/destination coordinates sent
+      directly to the chosen provider only on explicit route request (no developer server); data host receives IP address and the
+      requested region pack path (region code, not exact position); IndexedDB cache (20 MB); daily counter `{date, count}` only;
+      **both permissions** (location, network) and what happens if location is denied (retry, no default city); **all four origins**
+      with purpose, data sent, provider, country and international-transfer note (incl. HeiGIT — Germany); retention/deletion;
+      children; changes; contact via GitHub Issues; effective date 2026-12-27 (v0.4.0).
+- [x] Repository copy `PRIVACY.md` matches the page (v0.4.0, data 2026.12.27.2).
+- [x] **Even Hub ToS review notes (BYOK)**: the key is entered by the user, stays in host local storage on the device, is never sent to
+      a developer server (there is no backend), only used as the header for the user's own provider request; `diag`/`phone-diag` errors
+      are `REDACTED`-masked; no key or secret is bundled in the `.ehpk`. §6.3 third-party service providers: HeiGIT (ORS) and SK open API
+      (TMAP) — service name, origin, purpose (walking route only when the user supplies a key) and data sent (start/end coordinates).
 - [ ] Put the same URL into the Even Hub store listing and app description.
 
 ## C. Device behaviour (review tests)
@@ -63,7 +71,7 @@ Status: **v0.3.0 G2 build (Korea-first beta, B UI/UX) — private Even Hub build
 ## D. Privacy / safety checks
 
 - [x] No account, login, ads, analytics or tracking SDK in the app bundle.
-- [x] No MapLibre / map-tile code in the G2 build (`app/dist` has no maplibre chunk; whitelist has 2 origins).
+- [x] No MapLibre / map-tile code in the G2 build (`app/dist` has no maplibre chunk; whitelist has 4 origins = 2 static + 2 opt-in routing).
 - [x] No API keys or secrets in the `.ehpk` (public-repo audit passes).
 - [x] No real-time occupancy claims; “Hours-based open/closed” and “Hours unknown” shown where opening hours are not known.
 - [x] Attribution visible in the app: glasses detail credit lines + layer badge; web companion footer (source only).
@@ -71,13 +79,18 @@ Status: **v0.3.0 G2 build (Korea-first beta, B UI/UX) — private Even Hub build
 
 ## E. Packaging and Beta slot
 
-- [x] Local package builds: `bash scripts/build_ehpk.sh` → `build/toilet-nav-v0.3.0.ehpk`
+- [x] Local package builds: `bash scripts/build_ehpk.sh` → `build/toilet-nav-v0.4.0.ehpk`
       (`evenhub pack app.json dist --sdk-ver 0.0.16`; no network call, manifest `min_app_version 2.2.10`).
 - [x] **Even Hub project created** — `https://hub.evenrealities.com/hub/com.cheumbu.toiletnav` (2026-12-27). Private builds
       `0.2.0` (glasses verified on device; phone WebView intentionally blank), `0.2.1` (phone diagnostic status page +
-      move-screen follow) and `0.3.0` (B plan: large arrow dial, heading-up sketch, measured-width layout). Nothing promoted
-      to Beta or submitted publicly.
-- [ ] **Real-device check of v0.3.0** — large arrow + sketch latency over BLE (two 4-bit images: dial 9.5 KB + sketch
+      move-screen follow), `0.3.0` (B plan: large arrow dial, heading-up sketch, measured-width layout) and `0.4.0`
+      (BYOK walking directions: ORS/HeiGIT + TMAP adapters, route tracking, phone 3-step settings, redaction).
+      Nothing promoted to Beta or submitted publicly.
+- [ ] **Real-device check of v0.4.0 (BYOK)** — with a real ORS key and a real TMAP key: save key + consent in the phone settings,
+      long-press the move screen → `길 따라` screen (next-turn dial, `50m 후 우회전`, route sketch), 1 s location updates make 0 API calls,
+      lock the phone during a route request and after 2 min idle, fallback paths (no key, offline, 401, 403, 429, timeout), arrival by
+      route distance (`도착 · 주변 확인`, ◆), manual reroute (max 3), Delete key → immediate block and storage cleared.
+- [ ] **Real-device check of v0.3.0 screens** — large arrow + sketch latency over BLE (two 4-bit images: dial 9.5 KB + sketch
       20.7 KB), heading stability while standing/slow walking, list 5 rows & detail 8 lines on the glasses, double-tap exit
       and long-press back during the move screen.
 - [ ] **Beta slot** — one beta build per app: Builds tab → `Private` tag → `Beta` → **Promote to Beta**

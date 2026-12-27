@@ -1,0 +1,265 @@
+/**
+ * BYOK 라우팅 설정 저장(v0.4.0) — 키·provider·1회 동의·일일 호출 카운터.
+ *
+ * - 우선 Even Hub `bridge.setLocalStorage` / `getLocalStorage`(host-backed, Promise<boolean> 반환 확인).
+ *   미지원 환경(테스트·브라우저)만 메모리 fallback. setLocalStorage 가 false 를 주면 저장 실패로 보고한다.
+ * - **키는 이 기기의 host 저장소에만** 둔다 — 개발자 서버로 보내지 않는다. 화면에는 `ey...****` 로만 표시.
+ * - 일일 카운터는 `{date, count}` 만 저장한다 — **좌표·키를 넣지 않는다**. 날짜(로컬 YYYY-MM-DD)가 바뀌면 0부터.
+ * - 키 삭제는 즉시 빈 문자열로 덮어쓴다.
+ */
+import { ROUTE_DAILY_CAP } from '../../config.ts'
+import type { ProviderId } from './types.ts'
+
+export interface RoutingStorageLike {
+  /** 진단·스냅샷 표시용(메모리 저장소면 'memory') */
+  kind?: 'memory' | 'host'
+  setLocalStorage?(key: string, value: string): Promise<boolean>
+  getLocalStorage?(key: string): Promise<string>
+}
+
+export const ROUTING_STORAGE_KEYS = {
+  provider: 'tn.routing.v1.provider',
+  key: (p: ProviderId) => `tn.routing.v1.key.${p}`,
+  consent: 'tn.routing.v1.consent',
+  daily: 'tn.routing.v1.daily',
+} as const
+
+export function maskKey(key: string | null | undefined): string {
+  const s = (key ?? '').trim()
+  if (!s) return ''
+  if (s.length <= 4) return '****'
+  return `${s.slice(0, 2)}...****`
+}
+
+export function localDateKey(d: Date): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+export interface RoutingSettingsSnapshot {
+  provider: ProviderId
+  hasKey: Record<ProviderId, boolean>
+  maskedKey: Record<ProviderId, string>
+  consent: boolean
+  dailyDate: string
+  dailyCount: number
+  dailyCap: number
+  storage: 'host' | 'memory' | 'failed'
+}
+
+export interface RoutingSettingsOpts {
+  now?: () => Date
+}
+
+/** 메모리 저장소(테스트·host 미지원 환경) */
+export function createMemoryRoutingStorage(): RoutingStorageLike & { dump(): Record<string, string> } {
+  const map = new Map<string, string>()
+  return {
+    kind: 'memory' as const,
+    async setLocalStorage(key: string, value: string) {
+      map.set(key, value)
+      return true
+    },
+    async getLocalStorage(key: string) {
+      return map.get(key) ?? ''
+    },
+    dump() {
+      return Object.fromEntries(map.entries())
+    },
+  }
+}
+
+export class RoutingSettingsStore {
+  private storage: RoutingStorageLike | null
+  private now: () => Date
+  private mem = new Map<string, string>()
+  private state: RoutingSettingsSnapshot = {
+    provider: 'ors',
+    hasKey: { ors: false, tmap: false },
+    maskedKey: { ors: '', tmap: '' },
+    consent: false,
+    dailyDate: '',
+    dailyCount: 0,
+    dailyCap: ROUTE_DAILY_CAP,
+    storage: 'memory',
+  }
+  private keys: Partial<Record<ProviderId, string>> = {}
+  private hostWriteFailed = false
+
+  constructor(storage?: RoutingStorageLike | null, opts: RoutingSettingsOpts = {}) {
+    this.storage = storage ?? null
+    this.now = opts.now ?? (() => new Date())
+  }
+
+  /** 브리지 획득 뒤 host 저장소를 붙인다(main.ts). */
+  attachStorage(storage: RoutingStorageLike | null): void {
+    this.storage = storage
+  }
+
+  private hasHost(): boolean {
+    return !!(
+      this.storage &&
+      typeof this.storage.getLocalStorage === 'function' &&
+      typeof this.storage.setLocalStorage === 'function'
+    )
+  }
+
+  private async read(key: string): Promise<string> {
+    if (this.hasHost()) {
+      try {
+        const v = await this.storage!.getLocalStorage!(key)
+        return typeof v === 'string' ? v : ''
+      } catch {
+        /* host 읽기 실패 → 메모리 값 */
+      }
+    }
+    return this.mem.get(key) ?? ''
+  }
+
+  private async write(key: string, value: string): Promise<boolean> {
+    if (this.hasHost()) {
+      try {
+        const ok = await this.storage!.setLocalStorage!(key, value)
+        if (ok === false) {
+          this.hostWriteFailed = true
+          return false
+        }
+      } catch {
+        this.hostWriteFailed = true
+        return false
+      }
+    }
+    this.mem.set(key, value)
+    return true
+  }
+
+  /** host 저장소에서 설정을 읽어 메모리 상태로 올린다. */
+  async load(): Promise<void> {
+    this.hostWriteFailed = false
+    const providerRaw = (await this.read(ROUTING_STORAGE_KEYS.provider)).trim()
+    const provider: ProviderId = providerRaw === 'tmap' ? 'tmap' : 'ors'
+    const orsKey = (await this.read(ROUTING_STORAGE_KEYS.key('ors'))).trim()
+    const tmapKey = (await this.read(ROUTING_STORAGE_KEYS.key('tmap'))).trim()
+    const consentRaw = (await this.read(ROUTING_STORAGE_KEYS.consent)).trim()
+    const dailyRaw = await this.read(ROUTING_STORAGE_KEYS.daily)
+    let dailyDate = ''
+    let dailyCount = 0
+    try {
+      const parsed = dailyRaw ? JSON.parse(dailyRaw) : null
+      if (parsed && typeof parsed.date === 'string' && Number.isFinite(Number(parsed.count))) {
+        dailyDate = parsed.date
+        dailyCount = Math.max(0, Math.floor(Number(parsed.count)))
+      }
+    } catch {
+      /* 망가진 카운터는 0으로 */
+    }
+    const today = localDateKey(this.now())
+    if (dailyDate !== today) {
+      dailyDate = today
+      dailyCount = 0
+    }
+    this.keys = {}
+    if (orsKey) this.keys.ors = orsKey
+    if (tmapKey) this.keys.tmap = tmapKey
+    this.state = {
+      provider,
+      hasKey: { ors: !!orsKey, tmap: !!tmapKey },
+      maskedKey: { ors: maskKey(orsKey), tmap: maskKey(tmapKey) },
+      consent: consentRaw === '1' || consentRaw.startsWith('2'),
+      dailyDate,
+      dailyCount,
+      dailyCap: ROUTE_DAILY_CAP,
+      storage: this.hasHost() ? 'host' : 'memory',
+    }
+  }
+
+  get provider(): ProviderId {
+    return this.state.provider
+  }
+
+  hasKey(provider: ProviderId): boolean {
+    return !!this.keys[provider]
+  }
+
+  /** 요청 헤더에 쓸 때만 쓰는 내부 getter — 화면·로그에 넘기지 않는다. */
+  getKey(provider: ProviderId): string | null {
+    return this.keys[provider] ?? null
+  }
+
+  maskedKey(provider: ProviderId): string {
+    return maskKey(this.keys[provider])
+  }
+
+  hasConsent(): boolean {
+    return this.state.consent
+  }
+
+  async setProvider(provider: ProviderId): Promise<boolean> {
+    const ok = await this.write(ROUTING_STORAGE_KEYS.provider, provider)
+    if (ok) this.state.provider = provider
+    return ok
+  }
+
+  /** 1회 좌표 전송 동의 기록. */
+  async setConsent(): Promise<boolean> {
+    const ok = await this.write(ROUTING_STORAGE_KEYS.consent, '1')
+    if (ok) this.state.consent = true
+    return ok
+  }
+
+  async setKey(provider: ProviderId, rawKey: string): Promise<boolean> {
+    const key = String(rawKey ?? '').trim()
+    if (!key) return false
+    const ok = await this.write(ROUTING_STORAGE_KEYS.key(provider), key)
+    if (!ok) return false
+    this.keys[provider] = key
+    this.state.hasKey[provider] = true
+    this.state.maskedKey[provider] = maskKey(key)
+    return true
+  }
+
+  /** 키 즉시 삭제 — 저장소 값을 빈 문자열로 덮어쓴다. */
+  async deleteKey(provider: ProviderId): Promise<boolean> {
+    const ok = await this.write(ROUTING_STORAGE_KEYS.key(provider), '')
+    if (!ok) return false
+    delete this.keys[provider]
+    this.state.hasKey[provider] = false
+    this.state.maskedKey[provider] = ''
+    return true
+  }
+
+  /** 오늘 날짜 기준 일일 사용량(날짜가 바뀌면 0). */
+  getDailyUsage(): { date: string; count: number; cap: number } {
+    const today = localDateKey(this.now())
+    if (this.state.dailyDate !== today) {
+      this.state.dailyDate = today
+      this.state.dailyCount = 0
+    }
+    return { date: today, count: this.state.dailyCount, cap: this.state.dailyCap }
+  }
+
+  /** 호출 1회 기록 — 날짜·숫자만 저장(좌표·키 없음). 새 카운트를 돌려준다. */
+  async incrementDaily(): Promise<number> {
+    const usage = this.getDailyUsage()
+    const next = usage.count + 1
+    this.state.dailyCount = next
+    this.state.dailyDate = usage.date
+    await this.write(ROUTING_STORAGE_KEYS.daily, JSON.stringify({ date: usage.date, count: next }))
+    return next
+  }
+
+  snapshot(): RoutingSettingsSnapshot {
+    const usage = this.getDailyUsage()
+    return {
+      ...this.state,
+      hasKey: { ...this.state.hasKey },
+      maskedKey: { ...this.state.maskedKey },
+      dailyDate: usage.date,
+      dailyCount: usage.count,
+      dailyCap: usage.cap,
+      storage: this.storage?.kind === 'memory' ? 'memory' : this.hasHost() ? (this.hostWriteFailed ? 'failed' : 'host') : 'memory',
+    }
+  }
+}

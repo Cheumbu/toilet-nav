@@ -120,6 +120,12 @@ https://www.openstreetmap.org/copyright</pre>
   <h2>4. Third-party services and libraries</h2>
   <ul>
     <li><strong>Even Hub SDK</strong> — subject to Even Realities' own terms (the G2 app ships only this dependency).</li>
+    <li><strong>Optional walking directions (BYOK, v0.4.0 — only if you save your own API key and start a route)</strong>:
+      <strong>ORS / HeiGIT</strong> — <a href="https://openrouteservice.org/">openrouteservice.org</a> / <a href="https://heigit.org/">HeiGIT gGmbH</a>
+      (foot-walking routes via <code>https://api.heigit.org</code>; route data © OpenStreetMap contributors, ODbL) and
+      <strong>TMAP</strong> — SK open API (<a href="https://openapi.sk.com/">openapi.sk.com</a>, pedestrian routes via
+      <code>https://apis.openapi.sk.com</code>). Route responses are shown only in the session — not stored, not merged into the static data packs.
+      The app bundles no developer key and creates no keys on the user's behalf.</li>
     <li><strong>Web companion build only</strong> (kept in the source tree, <em>not included in the v0.2.0 G2 package</em>):
       <strong>OpenFreeMap</strong> — <a href="https://openfreemap.org">openfreemap.org</a> (map style, tiles, glyphs, sprites;
       data © OpenStreetMap contributors, ODbL; OpenMapTiles schema) and <strong>MapLibre GL JS</strong> — BSD-3-Clause
@@ -132,7 +138,8 @@ https://www.openstreetmap.org/copyright</pre>
 
   <footer>
     Data is provided “as is” without warranty of any kind. Opening hours coverage is incomplete, real-time occupancy is unknown,
-    and the glasses sketch map is not navigation. See <a href="index.html">the home page</a> and the <a href="privacy.html">Privacy Policy</a>.
+    and the glasses sketch map is not navigation (optional third-party walking routes are provided by your chosen provider under its terms).
+    See <a href="index.html">the home page</a> and the <a href="privacy.html">Privacy Policy</a>.
   </footer>
 </main>
 </body>

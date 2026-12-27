@@ -51,11 +51,23 @@ import { createPluginDiag, errorText, osEventLabel, type PluginDiag } from '../d
 import type { DisplayFacility } from '../core/dedupe.ts'
 import { bearingDeg, haversineM, headingIsFresh, smoothHeading } from '../core/geo.ts'
 import { sortByDistance, type NearbyFacility } from '../core/pack.ts'
-import { buildSketchModel, sketchSpanForDistance, type RoadLine, type SketchModel } from '../core/roads.ts'
+import { buildRouteSketchModel, buildSketchModel, routeSketchSpanForDistance, sketchSpanForDistance, type RoadLine, type SketchModel } from '../core/roads.ts'
+import { RoutingManager } from '../core/routing/manager.ts'
+import { redactSecrets } from '../core/routing/redact.ts'
+import { RoutingSettingsStore } from '../core/routing/settings.ts'
+import { RouteTracker, type TrackerState } from '../core/routing/tracker.ts'
+import type { ProviderId, RouteResult } from '../core/routing/types.ts'
 import { glassesLanguage, t, type MessageKey } from '../i18n/index.ts'
 import { isKorea } from '../data/loader.ts'
 import { dialModelKey, dialRawBytes, renderDialGray4, type DialModel } from './dial.ts'
 import { fitLinePx, wrapTextPx } from './metrics.ts'
+import {
+  attributionKey,
+  buildRouteMoveTexts,
+  straightBadgeStateLines,
+  straightFallbackStateLines,
+  straightRequestingStateLines,
+} from './route-view.ts'
 import { renderSketchGray4, sketchRawBytes } from './sketch.ts'
 import { guardText } from './text-guard.ts'
 import {
@@ -91,6 +103,9 @@ export interface GlassesBridgeLike {
   startAppLocationUpdates?(options?: unknown): Promise<boolean>
   stopAppLocationUpdates?(): Promise<boolean>
   onAppLocationChanged?(cb: (loc: AppLocationLike) => void): () => void
+  /** v0.4.0 BYOK — Even Hub host-backed localStorage */
+  setLocalStorage?(key: string, value: string): Promise<boolean>
+  getLocalStorage?(key: string): Promise<string>
 }
 
 export interface LoadedFacilities {
@@ -133,10 +148,14 @@ export interface ToiletPluginDeps {
   imageMinIntervalMs?: number
   /** 롤백용 기능 플래그(기본 모두 true) */
   flags?: Partial<FeatureFlags>
+  /** v0.4.0 BYOK 도보 경로 — 폰 설정 화면과 공유하는 설정 저장소(없으면 메모리 전용) */
+  routingSettings?: RoutingSettingsStore
+  /** v0.4.0 BYOK 도보 경로 — 라우팅 관리자(없으면 설정 저장소로 기본 관리자 생성) */
+  routingManager?: RoutingManager
 }
 
 export type PluginView = 'loading' | 'list' | 'detail' | 'move' | 'message'
-export type PluginEventResult = 'ignored' | 'locked' | 'opened' | 'moved' | 'back' | 'exited' | 'retried' | 'updated' | 'rendered' | 'expanded'
+export type PluginEventResult = 'ignored' | 'locked' | 'opened' | 'moved' | 'back' | 'exited' | 'retried' | 'updated' | 'rendered' | 'expanded' | 'routed' | 'route_failed'
 
 export interface TextSpec {
   id: number
@@ -412,6 +431,18 @@ export class ToiletGlassesPlugin {
   private prevArrowIndex: number | null = null
   private moveStartDistanceM: number | null = null
 
+  // 도보 경로 모드(v0.4.0 BYOK)
+  private routingSettings: RoutingSettingsStore
+  private routingManager: RoutingManager
+  private routingLoaded = false
+  private moveMode: 'straight' | 'route' = 'straight'
+  private routeStatus: 'idle' | 'requesting' | 'active' | 'fallback' = 'idle'
+  private routeResult: RouteResult | null = null
+  private routeTracker: RouteTracker | null = null
+  private routeState: TrackerState | null = null
+  private routeFallbackKind: string | null = null
+  private routeFallbackAt = 0
+
   constructor(deps: ToiletPluginDeps) {
     this.deps = deps
     this.bridge = deps.bridge
@@ -428,6 +459,8 @@ export class ToiletGlassesPlugin {
     this.imageMinIntervalMs = Math.max(0, deps.imageMinIntervalMs ?? IMAGE_MIN_INTERVAL_MS)
     this.flags = { ...DEFAULT_FEATURE_FLAGS, ...(deps.flags ?? {}) }
     this.searchRadiusM = this.radiusM
+    this.routingSettings = deps.routingSettings ?? new RoutingSettingsStore(null, { now: () => this.now() })
+    this.routingManager = deps.routingManager ?? new RoutingManager({ settings: this.routingSettings, now: () => this.now() })
   }
 
   snapshot() {
@@ -444,6 +477,15 @@ export class ToiletGlassesPlugin {
       arrowIndex16: this.prevArrowIndex,
       moveStartDistanceM: this.moveStartDistanceM,
       pendingImages: this.pendingImages.size,
+      moveMode: this.moveMode,
+      routeStatus: this.routeStatus,
+      routeFallbackKind: this.routeFallbackKind,
+      routeRemainingM: this.routeState ? this.routeState.remainingM : null,
+      routeNextManeuver: this.routeState ? this.routeState.nextManeuver : null,
+      routeDistanceToNextM: this.routeState ? this.routeState.distanceToNextStepM : null,
+      routeOffRoute: this.routeState ? this.routeState.offRoute : false,
+      routeArrived: this.routeState ? this.routeState.arrived : false,
+      routingAvailable: this.routingAvailable(),
     }
   }
 
@@ -477,10 +519,20 @@ export class ToiletGlassesPlugin {
   }
 
   private recordError(where: string, e: unknown): void {
-    const msg = `${where}: ${errorText(e)}`
+    // v0.4.0 — 오류 원문에 API 키·헤더·쿼리 토큰이 섞이지 않게 전역 마스킹
+    const msg = redactSecrets(`${where}: ${errorText(e)}`, this.knownRoutingKeys())
     if (!this.diag.errors.includes(msg)) this.diag.errors.push(msg)
     if (this.diag.errors.length > 12) this.diag.errors.splice(0, this.diag.errors.length - 12)
     this.publishDiag()
+  }
+
+  private knownRoutingKeys(): string[] {
+    return [this.routingSettings.getKey('ors'), this.routingSettings.getKey('tmap')].filter((k): k is string => !!k)
+  }
+
+  /** 도보 경로를 지금 보낼 수 있는가 — 동의 + 선택한 provider 키가 모두 있어야 한다 */
+  private routingAvailable(): boolean {
+    return this.routingSettings.hasConsent() && this.routingSettings.hasKey(this.routingSettings.provider)
   }
 
   /** heading 이 신선할 때만(>30초 아니면 null) 값 — 아니면 절대 방위(북쪽 고정) 기준 */
@@ -568,6 +620,14 @@ export class ToiletGlassesPlugin {
   async start(): Promise<void> {
     if (this.started) return
     this.started = true
+    if (!this.routingLoaded) {
+      try {
+        await this.routingSettings.load()
+        this.routingLoaded = true
+      } catch (e) {
+        this.recordError('routingSettings', e)
+      }
+    }
     this.unsubscribers.push(
       this.bridge.onEvenHubEvent((ev) => {
         void this.handleEvent(ev).catch((e) => this.recordError('handleEvent', e))
@@ -661,6 +721,7 @@ export class ToiletGlassesPlugin {
     if (this.imageTimer) clearTimeout(this.imageTimer)
     this.imageTimer = null
     this.pendingImages.clear()
+    this.routingManager.cancelRoute()
     void this.bridge.stopAppLocationUpdates?.().catch(() => false)
   }
 
@@ -802,7 +863,13 @@ export class ToiletGlassesPlugin {
     const moved = base ? haversineM(base.lat, base.lon, loc.latitude, loc.longitude) : Infinity
     const headingMatters = this.view === 'move' || this.view === 'detail'
     const headingChanged = base && headingMatters ? headingDisplayChanged(base.heading, this.currentHeading(), this.headingRedrawDeg) : false
-    if (moved < this.redrawDistanceM && !headingChanged) return
+    // 도보 경로 모드 — 1초 위치 갱신은 로컬 추적에만 쓴다(API 호출 0회). 다음 회전·남은 거리 변화는 즉시 다시 그린다.
+    let routeChanged = false
+    if (this.view === 'move' && this.moveMode === 'route' && this.routeTracker && this.selectedFacility) {
+      const prevKey = this.routeRenderKey()
+      await this.refreshRoute(this.selectedFacility)
+      routeChanged = this.routeRenderKey() !== prevKey
+    }    if (moved < this.redrawDistanceM && !headingChanged && !routeChanged) return
 
     // 위치가 없다가 처음 위치가 들어오면(권한 허용 직후 등) 자동으로 다시 불러온다
     if (this.view === 'message') {
@@ -816,7 +883,7 @@ export class ToiletGlassesPlugin {
       if (this.view === 'detail' || this.view === 'move') {
         // 이동 화면이면 대상을 유지한 채 새 위치로 거리만 갱신하고, 목록 데이터는 백그라운드로 다시 받는다
         const entry = this.selectedEntry()
-        if (entry && this.view === 'move') await this.prepareSketchIfNeeded(entry)
+        if (entry && this.view === 'move') await this.prepareMoveDerived(entry)
         await this.renderPage()
         void this.reloadAroundNewLocation()
         return
@@ -837,7 +904,7 @@ export class ToiletGlassesPlugin {
       if (!this.selectedFacility) return
       const entry = this.selectedEntry()
       if (!entry) return
-      if (this.view === 'move') await this.prepareSketchIfNeeded(entry)
+      if (this.view === 'move') await this.prepareMoveDerived(entry)
       await this.renderPage()
     }
   }
@@ -968,9 +1035,21 @@ export class ToiletGlassesPlugin {
     await this.prepareSketch(entry, cur)
   }
 
+  private resetRouteState(): void {
+    this.moveMode = 'straight'
+    this.routeStatus = 'idle'
+    this.routeResult = null
+    this.routeTracker = null
+    this.routeState = null
+    this.routeFallbackKind = null
+    this.routeFallbackAt = 0
+  }
+
   private async openMove(): Promise<void> {
     const entry = this.selectedEntry()
     if (!entry) return
+    this.resetRouteState()
+    this.routingManager.beginTrip(entry.facility.id)
     this.moveStartDistanceM = entry.distanceM
     this.prevArrowIndex = null
     await this.prepareSketch(entry, this.currentHeading())
@@ -980,6 +1059,9 @@ export class ToiletGlassesPlugin {
 
   private async goBack(): Promise<PluginEventResult> {
     if (this.view === 'move') {
+      // 이동 화면을 떠나면 진행 중인 경로 요청을 취소하고 도보 경로 상태를 비운다(늦은 응답 무시).
+      this.routingManager.cancelRoute()
+      this.resetRouteState()
       this.view = 'detail'
       await this.renderPage()
       return 'back'
@@ -990,6 +1072,150 @@ export class ToiletGlassesPlugin {
       return 'back'
     }
     return 'ignored'
+  }
+
+  // ------------------------------------------------------------------------- v0.4.0 도보 경로
+  /** 이동 화면에서 길게 누르기 — 직선이면 도보 경로 요청, 경로 모드면 수동 재탐색(여정당 3회) */
+  private async onMoveLongPress(): Promise<PluginEventResult> {
+    if (this.moveMode === 'route' && this.routeStatus === 'active') return this.requestWalkingRoute('reroute')
+    return this.requestWalkingRoute('initial')
+  }
+
+  /**
+   * 도보 경로 1회 요청 — 사용자가 길게 눌렀을 때만(명시적 행동).
+   * 키·동의가 없으면 1줄 안내만 띄우고 직선 방향을 그대로 유지한다. 실패 시 즉시 직선 폴백.
+   */
+  async requestWalkingRoute(reason: 'initial' | 'reroute' = 'initial'): Promise<PluginEventResult> {
+    if (this.view !== 'move' || !this.selectedFacility) return 'ignored'
+    const entry = this.selectedEntry()
+    const loc = this.location
+    if (!entry || !loc) return 'ignored'
+    if (this.routeStatus === 'requesting') return 'ignored'
+
+    const wasRoute = this.moveMode === 'route' && this.routeResult != null
+    const previousStatus = this.routeStatus
+    if (!this.routingAvailable()) {
+      this.routeStatus = 'fallback'
+      this.routeFallbackKind = 'no_key'
+      this.routeFallbackAt = this.now().getTime()
+      this.moveMode = 'straight'
+      this.routeResult = null
+      this.routeTracker = null
+      this.routeState = null
+      await this.prepareSketch(entry, this.currentHeading())
+      await this.renderPage()
+      return 'route_failed'
+    }
+
+    const reqReason: 'initial' | 'reroute' = reason === 'reroute' && wasRoute ? 'reroute' : 'initial'
+    this.routeStatus = 'requesting'
+    await this.renderPage()
+    const outcome = await this.routingManager.requestRoute(
+      {
+        origin: [loc.longitude, loc.latitude],
+        destination: [entry.facility.lon, entry.facility.lat],
+        destinationId: entry.facility.id,
+      },
+      { reason: reqReason },
+    )
+    // 요청 중 화면을 떠났거나 목적지가 바뀌었으면 늦은 결과는 쓰지 않는다.
+    if (this.view !== 'move' || !this.selectedFacility || this.selectedFacility.id !== entry.facility.id) return 'ignored'
+
+    if (outcome.ok) {
+      this.routeResult = outcome.result
+      this.routeTracker = RouteTracker.fromRoute(outcome.result)
+      this.moveMode = 'route'
+      this.routeStatus = 'active'
+      this.routeFallbackKind = null
+      this.routeFallbackAt = 0
+      this.routeState = null
+      await this.refreshRoute(entry.facility)
+      await this.renderPage()
+      return 'routed'
+    }
+    const kind = outcome.kind
+    if (kind === 'busy' || kind === 'cooldown' || kind === 'cancelled') {
+      // 호출 없이 거절 — 직전 화면 유지
+      this.routeStatus = wasRoute ? 'active' : previousStatus === 'fallback' ? 'fallback' : 'idle'
+      await this.renderPage()
+      return 'ignored'
+    }
+    // 실패 → 즉시 직선 폴백(자동 재시도·다른 provider 전환 없음)
+    if (outcome.detail) this.recordError('route', outcome.detail)
+    this.moveMode = 'straight'
+    this.routeStatus = 'fallback'
+    this.routeFallbackKind = kind
+    this.routeFallbackAt = this.now().getTime()
+    this.routeResult = null
+    this.routeTracker = null
+    this.routeState = null
+    await this.prepareSketch(entry, this.currentHeading())
+    await this.renderPage()
+    return 'route_failed'
+  }
+
+  private async prepareMoveDerived(entry: NearbyFacility<DisplayFacility>): Promise<void> {
+    if (this.moveMode === 'route' && this.routeTracker) await this.refreshRoute(entry.facility)
+    else await this.prepareSketchIfNeeded(entry)
+  }
+
+  private routeRenderKey(): string {
+    const st = this.routeState
+    const rt = this.routeResult
+    if (!st || !rt) return ''
+    const heading = this.currentHeading()
+    const turnBucket = Math.round(st.distanceToNextStepM / 10)
+    const remainBucket = Math.round(st.remainingM / 10)
+    return [
+      st.nextStepIndex,
+      st.nextManeuver,
+      st.arrived ? 1 : 0,
+      st.offRoute ? 1 : 0,
+      turnBucket,
+      remainBucket,
+      heading == null ? 'N' : Math.round(heading / 15),
+    ].join('|')
+  }
+
+  /** 현재 위치로 경로 추적 상태·도보 경로 약도를 갱신한다(로컬 계산만). */
+  private async refreshRoute(facility: DisplayFacility): Promise<void> {
+    const tracker = this.routeTracker
+    const loc = this.location
+    if (!tracker || !loc) return
+    const st = tracker.update({ lat: loc.latitude, lon: loc.longitude, accuracy: loc.accuracy }, this.now().getTime())
+    this.routeState = st
+    const center = { lat: loc.latitude, lon: loc.longitude }
+    const centerKey = this.centerKeyFor(loc)
+    let lines: RoadLine[] | null = null
+    if (this.roadLines !== undefined && this.roadCacheKey === centerKey) {
+      lines = this.roadLines
+    } else {
+      try {
+        lines = this.deps.loadRoadLines ? await this.deps.loadRoadLines(center.lat, center.lon) : null
+      } catch {
+        lines = null
+      }
+      this.roadCacheKey = centerKey
+      this.roadLines = lines
+    }
+    const heading = this.currentHeading()
+    const span = routeSketchSpanForDistance(st.distanceToNextStepM)
+    this.sketch = buildRouteSketchModel({
+      center,
+      target: { lat: facility.lat, lon: facility.lon },
+      lines,
+      width: SKETCH_WIDTH,
+      height: SKETCH_HEIGHT,
+      spanM: span,
+      headingDeg: heading,
+      tracker,
+      state: st,
+    })
+    this.sketchFacilityId = facility.id
+    this.sketchCenterKey = centerKey
+    this.sketchSpan = span
+    this.sketchHeading = heading
+    this.sketchKey = `route|${centerKey}|${facility.id}|${span}|${heading == null ? 'N' : Math.round(heading)}|${st.nextStepIndex}|${Math.round(st.alongM / 5)}|${st.offRoute ? 1 : 0}|${st.arrived ? 1 : 0}`
   }
 
   private async exit(): Promise<PluginEventResult> {
@@ -1042,6 +1268,7 @@ export class ToiletGlassesPlugin {
       }
       if (this.view === 'move') {
         if (type === OsEventTypeList.CLICK_EVENT) return this.goBack() // 탭: 뒤로(상세)
+        if (type === OsEventTypeList.LONG_PRESS_EVENT) return this.onMoveLongPress() // 길게: 도보 경로 / 재탐색
         return 'ignored'
       }
       return 'ignored'
@@ -1146,21 +1373,62 @@ export class ToiletGlassesPlugin {
     if (!this.flags.largeArrow) return this.moveLegacySpec(entry, opts)
     const header = buildMoveHeader(entry, opts)
     this.prevArrowIndex = header.arrowIndex16 // 히스테리시스 기준 = 마지막으로 표시한 화살표 구간
-    this.dialModel = header.arrived
-      ? { mode: 'target', arrowDeg: 0, distanceText: '' }
-      : { mode: 'arrow', arrowDeg: header.arrowDeg, distanceText: header.distanceText }
     const body = buildMoveBody(entry, opts)
-    const infoLines = [body.status, ...(body.progress ? [body.progress] : []), body.disclaimer]
-    const stateLines = wrapTextPx(header.state, 156).slice(0, 2)
+    let dirWord: string
+    let stateLines: string[]
+    let dirBasis: string
+    let infoLines: string[]
+    let hint: string
+
+    const routeActive = this.moveMode === 'route' && this.routeState != null && this.routeTracker != null && this.routeResult != null
+    if (routeActive) {
+      // 도보 경로 모드 — 다이얼은 다음 회전 방향·거리, dirState 는 `길 따라` 배지 + 상태
+      const rt = buildRouteMoveTexts({
+        lang: this.lang,
+        state: this.routeState!,
+        headingFresh: opts.headingFresh === true,
+        provider: this.routeResult!.provider,
+        status: this.routeStatus === 'requesting' ? 'rerouting' : 'active',
+      })
+      this.dialModel = rt.dial
+      dirWord = rt.dirWord
+      stateLines = rt.dirState.split('\n').slice(0, 2)
+      dirBasis = rt.dirBasis
+      infoLines = rt.bodyInfo.split('\n')
+      hint = fitLinePx(t(this.langOf(), 'hintMoveRoute'), 572)
+    } else {
+      // 직선 모드(기본 v0.3.0 그대로) — 다이얼은 목적지 상대 방향·직선거리
+      this.dialModel = header.arrived
+        ? { mode: 'target', arrowDeg: 0, distanceText: '' }
+        : { mode: 'arrow', arrowDeg: header.arrowDeg, distanceText: header.distanceText }
+      dirWord = fitLinePx(header.word, 156)
+      stateLines = wrapTextPx(header.state, 156).slice(0, 2)
+      dirBasis = fitLinePx(header.basis, 156)
+      infoLines = [body.status, ...(body.progress ? [body.progress] : []), body.disclaimer]
+      hint = body.hint
+      const l = this.langOf()
+      if (this.routeStatus === 'requesting') {
+        // 첫 호출 — 직선 화면 위에 `경로 서비스로 좌표 전송 중…` 한 줄 안내
+        stateLines = straightRequestingStateLines(this.lang)
+        infoLines = [fitLinePx(t(l, 'routeSendingCoords'), 572), fitLinePx(t(l, attributionKey(this.routingSettings.provider)), 572)]
+        hint = fitLinePx(t(l, 'hintMoveRoute'), 572)
+      } else if (this.routeStatus === 'fallback' && this.routeFallbackKind) {
+        stateLines = straightFallbackStateLines(this.lang, this.routeFallbackKind, this.now().getTime(), this.routeFallbackAt)
+        if (this.routingAvailable()) hint = fitLinePx(t(l, 'hintMoveRouteStart'), 572)
+      } else if (this.routingAvailable()) {
+        stateLines = straightBadgeStateLines(this.lang, header.state)
+        hint = fitLinePx(t(l, 'hintMoveRouteStart'), 572)
+      }
+    }
     return {
       kind: 'move',
       texts: [
-        { id: CID.dirWord, name: 'dirWord', x: 132, y: 0, w: 156, h: 27, content: fitLinePx(header.word, 156), textColor: 4, zOrderIndex: 1 },
+        { id: CID.dirWord, name: 'dirWord', x: 132, y: 0, w: 156, h: 27, content: dirWord, textColor: 4, zOrderIndex: 1 },
         { id: CID.dirState, name: 'dirState', x: 132, y: 27, w: 156, h: 54, content: stateLines.join('\n'), textColor: 3, capture: true, zOrderIndex: 2 },
-        { id: CID.dirBasis, name: 'dirBasis', x: 132, y: 81, w: 156, h: 27, content: fitLinePx(header.basis, 156), textColor: 2, zOrderIndex: 3 },
+        { id: CID.dirBasis, name: 'dirBasis', x: 132, y: 81, w: 156, h: 27, content: dirBasis, textColor: 2, zOrderIndex: 3 },
         { id: CID.bodyName, name: 'bodyName', x: 0, y: 144, w: 576, h: 27, content: body.name, textColor: 3, zOrderIndex: 5 },
         { id: CID.bodyInfo, name: 'bodyInfo', x: 0, y: 171, w: 576, h: 81, content: infoLines.join('\n'), textColor: 2, zOrderIndex: 6 },
-        { id: CID.hintMove, name: 'hintMove', x: 0, y: 252, w: 576, h: 27, content: body.hint, textColor: 1, zOrderIndex: 7 },
+        { id: CID.hintMove, name: 'hintMove', x: 0, y: 252, w: 576, h: 27, content: hint, textColor: 1, zOrderIndex: 7 },
       ],
       images: [
         { id: CID.dial, name: 'dial', x: 0, y: 0, w: DIAL_WIDTH, h: DIAL_HEIGHT, zOrderIndex: 0 },

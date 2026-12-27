@@ -96,10 +96,15 @@ describe('G2 빌드 분리 — 진입점이 companion/MapLibre 를 끌어오지 
     expect(vite).not.toMatch(/web\.html/)
   })
 
-  it('app.json 네트워크 허용 목록은 GitHub Pages·jsDelivr 2개뿐', () => {
+  it('app.json 네트워크 허용 목록은 정적 팩 2개 + BYOK 라우팅 2개(총 4개)', () => {
     const appJson = JSON.parse(readFileSync(`${root}/app.json`, 'utf-8'))
     const net = appJson.permissions.find((p: any) => p.name === 'network')
-    expect(net.whitelist).toEqual([`https://${DATA_SOURCES[0].baseUrl.split('/')[2]}`, 'https://cdn.jsdelivr.net'])
+    expect(net.whitelist).toEqual([
+      `https://${DATA_SOURCES[0].baseUrl.split('/')[2]}`,
+      'https://cdn.jsdelivr.net',
+      'https://api.heigit.org',
+      'https://apis.openapi.sk.com',
+    ])
     expect(appJson.permissions.some((p: any) => JSON.stringify(p).includes('openfreemap'))).toBe(false)
     expect(DATA_TAG).toBe('data-2026.12.27.2')
   })

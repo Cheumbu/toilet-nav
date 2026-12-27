@@ -7,6 +7,11 @@
  * 과 오류 문자열을 그대로 보여 준다. 안경에 그리는 화면은 v0.2.0 과 같다.
  */
 
+/**
+ * Toilet Nav — phone WebView diagnostics (v0.2.1) and shared error/diag text (v0.4.0 redaction).
+ */
+import { redactSecrets } from './core/routing/redact.ts'
+
 export type DiagStatus = 'pending' | 'ok' | 'warn' | 'fail' | 'skip'
 
 /** 안경 플러그인이 알려 주는 상태(plugin.ts 가 갱신, main.ts 의 폰 화면이 표시). */
@@ -84,13 +89,18 @@ export interface DiagStep {
 }
 
 export function errorText(e: unknown): string {
-  if (e instanceof Error) return e.message || e.name
-  if (typeof e === 'string') return e
-  try {
-    return JSON.stringify(e)
-  } catch {
-    return String(e)
+  let raw: string
+  if (e instanceof Error) raw = e.message || e.name
+  else if (typeof e === 'string') raw = e
+  else {
+    try {
+      raw = JSON.stringify(e)
+    } catch {
+      raw = String(e)
+    }
   }
+  // v0.4.0 — 오류 원문에 API 키·헤더·쿼리 토큰이 섞이지 않게 전역 마스킹
+  return redactSecrets(raw)
 }
 
 export function describeStartupResult(code: number | null): string {
@@ -319,7 +329,7 @@ export function collectDiagErrors(s: DiagSnapshot): string[] {
     if (p.dataError) out.push(`data: ${p.dataError}`)
     for (const e of p.errors) out.push(e)
   }
-  return [...new Set(out)]
+  return [...new Set(out)].map((x) => redactSecrets(x))
 }
 
 /** 복사용 평문 — 그대로 붙여 보내면 진단에 필요한 모든 값이 된다. */
@@ -333,5 +343,5 @@ export function diagReportText(s: DiagSnapshot): string {
     lines.push('--- 오류 ---')
     for (const e of errs) lines.push(e)
   }
-  return lines.join('\n')
+  return redactSecrets(lines.join('\n'))
 }

@@ -101,6 +101,31 @@ export const en = {
   privacyNote: 'Location is used in memory only and never stored.',
   footerNote: 'Status is hours-based from published schedules. Real-time occupancy is unknown.',
   unknownLocation: 'Location unavailable',
+
+  // v0.4.0 BYOK walking route (glasses + phone)
+  routeBadge: 'Follow route',
+  routeStraightBadge: 'Direct',
+  routeTracking: 'Tracking route',
+  routeOffRoute: 'Off route',
+  routeRerouting: 'Rerouting…',
+  routeRequesting: 'Requesting…',
+  routeFallbackSwitch: 'Switched direct',
+  routeSendingCoords: 'Sending coordinates to routing service…',
+  routeRemaining: '{dist} left · ~{min} min',
+  routeAttributionOrs: 'ORS · OSM walk route',
+  routeAttributionTmap: 'TMAP walk',
+  routeFbNoKey: 'Set key on phone',
+  routeFbOffline: 'Direct · offline',
+  routeFbTimeout: 'Request failed',
+  routeFbRateLimited: 'Rate limited',
+  routeFbForbidden: 'Route unavailable',
+  routeFbUnauthorized: 'Check API key',
+  routeFbNetwork: 'Connection failed',
+  routeFbBadResponse: 'Cannot check route',
+  routeFbDailyCap: 'Daily limit',
+  routeFbManualLimit: 'Reroute limit',
+  hintMoveRoute: 'Tap: back · Hold: reroute',
+  hintMoveRouteStart: 'Tap: back · Hold: follow route',
 } as const
 
 export type MessageKey = keyof typeof en
