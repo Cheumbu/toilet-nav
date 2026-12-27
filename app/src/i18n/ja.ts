@@ -14,6 +14,9 @@ export const ja: Record<MessageKey, string> = {
   hintMove: 'タップ: キー案内',
   hintLoading: 'ダブルタップ: 終了',
   loading: '読み込み中…',
+  // v0.5.2 ローディング画面案内 2行 — 語単位改行・中央揃え(確定文言)
+  loadingNotice1: 'より詳しい案内のため、スマホアプリで',
+  loadingNotice2: '地域パックのダウンロードをおすすめします。',
   locationUnavailable: '位置を取得できません',
   locationUnavailableSub: 'タップ: 再試行 · ダブルタップ: 終了',
   loadError: '読み込み失敗',
@@ -105,7 +108,7 @@ export const ja: Record<MessageKey, string> = {
   unknownLocation: '位置を取得できません',
 
   // v0.4.0 BYOK 徒歩ルート（グラス + スマホ）
-  routeBadge: 'ルート案内',
+  routeBadge: 'ルート検索',
   routeStraightBadge: '直線方向',
   routeTracking: 'ルート追跡',
   routeOffRoute: 'ルート外れ',
@@ -129,7 +132,7 @@ export const ja: Record<MessageKey, string> = {
   routeFbTmapAbroad: 'TMAPは韓国専用',
   routeTmapAbroadHint: 'ORS選択または直線案内',
   hintMoveRoute: 'タップ: 再検索',
-  hintMoveRouteStart: 'タップ: ルート案内',
+  hintMoveRouteStart: 'タップ: ルート検索',
   hintMoveRequesting: 'ルート取得中',
   hintMoveArrived: '到着 · ダブルタップ: 詳細',
   hintMoveRetry: 'タップ: 再試行',
@@ -143,7 +146,7 @@ export const ja: Record<MessageKey, string> = {
   menuToDetail: '詳細へ',
   menuStartMove: '移動開始',
   menuWalkRoute: '徒歩案内開始',
-  menuStartRoute: 'ルート案内',
+  menuStartRoute: 'ルート検索',
   menuReroute: 'ルート再検索',
   menuRefreshDirect: '直線を再計算',
   menuToDirect: '直線に切替',

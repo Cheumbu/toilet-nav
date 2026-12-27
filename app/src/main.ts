@@ -11,10 +11,12 @@
 import { waitForEvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { APP_VERSION } from './config.ts'
 import { prefersImperial } from './core/geo.ts'
+import { RoadSettingsStore } from './core/roads-settings.ts'
 import { RoutingManager } from './core/routing/manager.ts'
 import { RoutingSettingsStore } from './core/routing/settings.ts'
 import { createLayerCache } from './data/cache.ts'
 import { ToiletDataLoader } from './data/loader.ts'
+import { createOfflineRoadPackStore } from './data/roads-regions.ts'
 import { errorText, type DiagSnapshot } from './diag.ts'
 import { ToiletGlassesPlugin, type GlassesBridgeLike } from './glasses/plugin.ts'
 import { mountPhoneDiag, type PhoneDiagView } from './phone-diag.ts'
@@ -83,6 +85,10 @@ export async function bootG2(): Promise<void> {
   // v0.4.0 BYOK 도보 경로 — 설정 저장소·관리자를 먼저 만들고 브리지 획득 뒤 host 저장소를 붙인다.
   const routingSettings = new RoutingSettingsStore(null)
   const routingManager = new RoutingManager({ settings: routingSettings })
+  // v0.5.2 — 해외 실시간 도로 설정(자동 받기 토글) · 휴대폰 오프라인 도로 팩 저장소(별도 IndexedDB 50 MiB) · 데이터 로더
+  const roadSettings = new RoadSettingsStore(null)
+  const offlineRoads = createOfflineRoadPackStore()
+  const loader = new ToiletDataLoader({ cache: createLayerCache(), offlineStore: offlineRoads })
   const uiLang = typeof navigator !== 'undefined' ? navigator.language : 'en'
 
   if (root) {
@@ -96,6 +102,14 @@ export async function bootG2(): Promise<void> {
         manager: routingManager,
         lang: uiLang,
         onChanged: () => diagView?.refreshRouting(),
+      },
+      roadPacks: {
+        loadCatalog: () => loader.loadRoadsRegionsManifest(),
+        fetchFile: (file, signal) => loader.fetchRoadRegionFile(file, signal),
+        store: offlineRoads,
+        settings: roadSettings,
+        lang: uiLang,
+        onChanged: () => diagView?.refreshRoadPacks(),
       },
     })
   }
@@ -122,18 +136,25 @@ export async function bootG2(): Promise<void> {
   state.bridge.status = 'ok'
   publish()
 
-  // Even Hub host-backed localStorage 에 붙여 저장된 키·동의·사용량을 읽는다(키는 기기에만).
+  // Even Hub host-backed localStorage 에 붙여 저장된 키·동의·사용량·도로 설정을 읽는다(키는 기기에만).
   routingSettings.attachStorage(bridge as unknown as { setLocalStorage?(k: string, v: string): Promise<boolean>; getLocalStorage?(k: string): Promise<string> })
+  roadSettings.attachStorage(bridge as unknown as { setLocalStorage?(k: string, v: string): Promise<boolean>; getLocalStorage?(k: string): Promise<string> })
   try {
     await routingSettings.load()
   } catch (e) {
     state.bootErrors.push(`routing: ${errorText(e)}`)
     publish()
   }
+  try {
+    await roadSettings.load()
+  } catch (e) {
+    state.bootErrors.push(`roads-settings: ${errorText(e)}`)
+    publish()
+  }
   diagView?.refreshRouting()
+  diagView?.refreshRoadPacks()
 
   try {
-    const loader = new ToiletDataLoader({ cache: createLayerCache() })
     const langTag = uiLang
     const plugin = new ToiletGlassesPlugin({
       bridge,
@@ -156,7 +177,8 @@ export async function bootG2(): Promise<void> {
           errors: r.errors,
         }
       },
-      loadRoadLines: (lat, lon) => loader.loadRoadLinesAround(lat, lon),
+      loadRoadLines: (lat, lon, opts) =>
+        loader.loadRoadLinesAround(lat, lon, { ...(opts ?? {}), autoLive: roadSettings.autoLive }),
     })
     // 백그라운드에서 돌아오면 위치 스트림이 끊겼을 수 있다 — Even Hub 문서 권고대로 재구독한다.
     if (typeof document !== 'undefined') {

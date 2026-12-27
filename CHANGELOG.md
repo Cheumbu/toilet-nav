@@ -1,5 +1,80 @@
 # Changelog
 
+## [0.5.2] — 2026-12-27 (data `2026.12.27.4`) — OpenFreeMap live z13 overseas road sketch, 15 offline travel-city road packs + phone `[오프라인 도로 팩]` screen, centred loading notice, `길 따라` → `경로 탐색`
+
+Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0 – v0.5.1 stay in the project). The Korea path (`roads/kr`, Seoul layer, TMAP),
+the global spatial index and gesture contract v1 are unchanged. The `odbl/` layer and `roads/kr/` are untouched; the new data tag
+`data-2026.12.27.4` adds `site/roads/regions/`.
+
+### Loading-screen notice (`app/src/glasses/view.ts` `buildLoadingNotice`, `plugin.ts` `loadingSpec`, `i18n/`)
+- The loading screen now shows a **two-line notice in the centre**, pre-broken at word boundaries and centred per line by measured text
+  width (two text containers, `x = floor((576 - textW) / 2)`, width = textW + 8, `y=143` / `y=170`, `textColor 3`):
+  · ko `더 자세한 안내를 위해 휴대폰에서` / `지역 팩을 받아 두시는 걸 권장합니다.` (`폰에서` → `휴대폰에서`)
+  · en `For more detailed maps, we recommend` / `downloading a region pack in the phone app.`
+  · ja `より詳しい案内のため、スマホアプリで` / `地域パックのダウンロードをおすすめします。`
+  Measured widths 272/300 · 361/399 · 360/420 px (≤ 560 budget, `wrapTextPx(line, 560)` = 1 line each). Title/state/bar moved up
+  (y=54/81/108) so the block stays balanced; the bottom B+ hint (`더블탭: 종료`, y=252, tc1) is unchanged. Loading page = 6 containers.
+- New i18n keys `loadingNotice1`, `loadingNotice2` (ko/en/ja).
+
+### Overseas live road sketch — OpenFreeMap z13 (`app/src/data/ofm.ts`, `loader.ts`, `config.ts`, `plugin.ts`)
+- `app.json` network whitelist adds **`https://tiles.openfreemap.org`** (5 origins); permission descriptions updated (≤ 300 chars).
+- `ofm.ts`: XYZ tile math (`latLonToTile`, `tilePointToLatLon`), `sketchBbox` (sketch diagonal + 30 m), `tilesForBbox` (**1–4 z13 tiles
+  only** — never a 3×3 bulk fetch, z14/z15 never), `ofmTileUrl`, Douglas-Peucker 20 m (`simplifyLine`), `clipRoadLinesToBbox`, and
+  `parseOfmTransportation` using the minimal **`pbf` + `@mapbox/vector-tile`** parser (new explicit dependencies; G2 JS gzip
+  87,615 → 100,485 B, +12.9 KB). Only `transportation` LineStrings with class `motorway/trunk/primary/secondary/tertiary`
+  (→ codes 1–5; `ramp` → `*_link` 11–15) are kept.
+- Loader `loadRoadLinesAround(lat, lon, { spanM, signal, autoLive })` supply order: **① Korea `roads/kr` → ② phone offline road pack
+  (IndexedDB separate store) → ③ OpenFreeMap live z13 (only when `autoLive !== false`) → ④ null (dot sketch)**. Overseas still sends
+  0 `roads/kr` requests. TileJSON (`https://tiles.openfreemap.org/planet`) is read once per session for the tile template (fallback to
+  the 2026-12-20 measured template); tile bytes go through the general **20 MiB LRU cache (layer `ofm`)** and an in-memory parsed-tile
+  memo; concurrency ≤ 2, per-tile timeout 4 s, whole request 15 s, abort signal honoured.
+- Plugin: dot sketch is drawn **immediately**, the road lines are requested asynchronously and the sketch is replaced when they arrive
+  (dots stay on failure/offline). Request generation number + AbortController: a new centre aborts the old request and a late response
+  never overwrites the current sketch; cached lines are reused for ≥ 15° heading rotation (no re-request). Route mode (`경로 탐색`) gets
+  the same dots-first → road swap. Sketch render key now includes the road tag so the image is re-sent on the swap.
+
+### Top 15 overseas offline road packs (`site/roads/regions/`, `src/toiletnav/roads_regions.py`, `scripts/build_roads_regions.py`)
+- **15 city packs built from OpenStreetMap via Overpass** (one sequential request per city, 4 s apart, 150 s timeout, cached under
+  `.work/`): 도쿄 · 오사카 · 교토 · 후쿠오카 · 타이베이 · 홍콩 · 싱가포르 · 방콕 · 파리 · 런던 · 뉴욕 · 시드니 · 로마 · 마드리드 · 베를린 —
+  all 15 succeeded (0 failed cities). **38 bundles · 760 tiles · 352,537 lines · 2,904,782 B gzip (2.90 MB)** — same format as
+  `roads/kr` (0.05° tiles, 0.5° bundles, DP 20 m, 1e-5° delta), files `<id>/bundles/<bkey>.<sha12>.json.gz`.
+- Catalogue `site/roads/regions/manifest.json` (19,847 B; + `.json.gz`): region id · cc · flag · name (ko/en/ja) · centre · bb ·
+  bytes · bundles · per-file sha256/bytes/bb. `ATTRIBUTION.md` / `LICENSE-DATA.md` added. Total `site/` now ≈ 19.4 MB (well under the
+  1 GB Pages / 150 MB jsDelivr limits).
+- `tests/test_roads_regions.py` (8 Python tests) verifies the published files end to end.
+
+### Phone WebView `[오프라인 도로 팩]` section (`app/src/phone-road-packs.ts`, `phone-diag.ts`, `main.ts`, `index.html`)
+- Separate section below the phone routing settings (not mixed into diagnostics): title/lead, **`자동 도로 정보 받기 (OFM 실시간)`**
+  ON/OFF toggle (default ON, `RoadSettingsStore` key `tn.roads.v1.autoLive` in host local storage), `사용량 / 50.0 MB`, best-effort note
+  (`기기 저장공간 정리 시 삭제될 수 있으며 다시 받을 수 있습니다.`), status line, city list (flag · name · expected MB · `저장됨` badge ·
+  progress `{pct}% · {mb} / {total} MB` · `다운로드` / `다시 받기` / `삭제`), bottom credit
+  `© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles`. Strings in ko/en/ja.
+- Store: **separate IndexedDB `toilet-nav-offline-roads`** (stores `blobs`, `meta`; **50 MiB cap** — independent of the 20 MiB LRU
+  cache). Downloads are sequential per file, verified by the sha256 prefix in the file name, partial data cleaned on failure; the cap
+  is checked before starting (`canStorePack`); a stored pack whose version/file list no longer matches the catalogue shows as not saved.
+- `app/src/core/roads-settings.ts`: `RoadSettingsStore` (host-backed localStorage, default ON). When OFF, `main.ts` passes
+  `autoLive: false` so no OpenFreeMap request is made overseas — only saved offline packs (else dot sketch).
+- Dark high-contrast CSS (`--tn-*` tokens only; text ≥ 4.5:1, borders ≥ 3:1 — covered by `dark-theme.test.ts`).
+
+### Terms: `길 따라` → `경로 탐색` (user request #53229)
+- ko `routeBadge` `길 따라` → `경로 탐색`; `hintMoveRouteStart` `탭: 길 따라` → `탭: 경로 탐색`; `menuStartRoute` `길 따라 시작` →
+  `경로 탐색`. en `Find route` / `Tap: find route` / `Find route`; ja `ルート検索` / `タップ: ルート検索` / `ルート検索`.
+  Phone routing settings `saveOk` now says tapping starts `경로 탐색` (ko/en/ja; also fixes the stale “long-press” wording).
+  Tests (`gesture-contract`, `routing-plugin`, `routing-view`) updated to the new labels.
+
+### Tests, docs, previews
+- App: **41 files / 481 tests** (was 35 / 424) — new `ofm.test.ts` (17), `roads-regions.test.ts` (13, real site data),
+  `phone-road-packs.test.ts` (10), `loading-notice.test.ts` (3), `road-settings.test.ts` (5), `roads-async.test.ts` (4);
+  `dark-theme.test.ts` +3; existing plugin/loader/global integration/app-config/bridge/diag/follow tests updated for v0.5.2
+  (dots-first sketch = 2 image frames; overseas requests the region catalogue but 0 `roads/kr`; 5-origin whitelist; 6 loading containers).
+- Python: **62 unittest** (including the new regions suite) + `verify_layer_separation.py` + `audit_public_repo.py` (0 hits).
+- Docs: README / README.ko / app/README / PRIVACY.md / site/privacy.html / ATTRIBUTION.md / site/attribution.html / site/index.html
+  updated (OpenFreeMap international transfer to Hungary, z13 tile grid, auto toggle, 50 MiB offline store, `roads/regions/`).
+- Preview PNGs outside the repo (`reports/preview-v052/`): loading ko/en/ja (`loading-*.png`), Tokyo Shibuya move with the offline
+  pack road sketch (`tokyo-move-offline-pack.png`), Paris move with the real OpenFreeMap z13 live road sketch
+  (`paris-move-ofm-live.png`), phone `[오프라인 도로 팩]` dark UI (`phone-road-packs-empty/saved/progress.png` + en/ja), contact sheet.
+- New app version `0.5.2`; `.ehpk` rebuilt (`build/toilet-nav-v0.5.2.ehpk`).
+
 ## [0.5.1] — 2026-12-27 (data `2026.12.27.3`, unchanged) — G2 gesture contract v1 (B+ plan): tap = primary action, double-tap = back / root exit, tap-then-hold = OS context menu
 
 Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0 – v0.5.0 stay in the project). No pack, region-index or facility changes —

@@ -85,9 +85,9 @@ describe.skipIf(!hasDist)('v0.5.0 글로벌 실측 — 실제 site/odbl (geoinde
       } else {
         // 해외 — 서울 레이어·roads/kr 요청 0회, 점 약도 fallback(null)
         expect(res.layersLoaded, c.name).toEqual(['odbl'])
-        expect(roadsLines, c.name).toBeNull()
         expect(sent.some((p) => p.startsWith('public-seoul/')), `${c.name} public-seoul 요청`).toBe(false)
-        expect(sent.some((p) => p.startsWith('roads/')), `${c.name} roads 요청`).toBe(false)
+        // v0.5.2 — 해외 roads/kr 요청 0회. 지역 카탈로그(roads/regions/manifest.json)는 시도한다.
+        expect(sent.some((p) => p.startsWith('roads/kr/')), `${c.name} roads/kr 요청`).toBe(false)
         expect(res.facilities.every((f) => f.layer === 'odbl'), c.name).toBe(true)
       }
       // geoindex 는 이번 로드에서 한 번만 받는다(같은 loader 재조회는 캐시/메모리)

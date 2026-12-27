@@ -1,7 +1,7 @@
 {
   "name": "toilet-nav-app",
   "private": true,
-  "version": "0.5.1",
+  "version": "0.5.2",
   "license": "MIT",
   "type": "module",
   "description": "Toilet Nav — public toilet finder for Even Realities G2 (glasses UI + source-only web companion)",
@@ -16,7 +16,9 @@
   },
   "dependencies": {
     "@evenrealities/even_hub_sdk": "^0.0.16",
-    "maplibre-gl": "^6.23.1"
+    "@mapbox/vector-tile": "^3.0.0",
+    "maplibre-gl": "^6.23.1",
+    "pbf": "^5.2.1"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

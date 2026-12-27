@@ -11,7 +11,7 @@ const appJson = JSON.parse(readFileSync(`${root}/app.json`, 'utf-8'))
 // `scripts/configure_owner.py --owner <name>` it is a real GitHub name.
 const OWNER_OK = /^(Cheumbu|[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)$/
 const REPO_OK = /^(toilet-nav|[A-Za-z0-9._-]+)$/
-const TAG_OK = /^(data-2026.12.27.3|[A-Za-z0-9._-]+)$/
+const TAG_OK = /^(data-2026.12.27.4|[A-Za-z0-9._-]+)$/
 const PKG_ID_OK = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$/
 
 describe('app.json manifest (Even Hub)', () => {
@@ -35,19 +35,20 @@ describe('app.json manifest (Even Hub)', () => {
     expect(appJson.supported_languages).toEqual([...I18N_LANG])
   })
 
-  it('version 0.5.1, min_app_version 2.2.10 (the floor for the APIs used)', () => {
-    expect(appJson.version).toBe('0.5.1')
+  it('version 0.5.2, min_app_version 2.2.10 (the floor for the APIs used)', () => {
+    expect(appJson.version).toBe('0.5.2')
     expect(appJson.min_app_version).toBe('2.2.10')
     const pkg = JSON.parse(readFileSync(`${root}/package.json`, 'utf-8'))
     expect(pkg.version).toBe(appJson.version)
   })
 
-  it('network whitelist lists exactly four origins — GitHub Pages, jsDelivr, HeiGIT (ORS) and SK open API (TMAP)', () => {
+  it('network whitelist lists exactly five origins — GitHub Pages, jsDelivr, OpenFreeMap (v0.5.2), HeiGIT (ORS) and SK open API (TMAP)', () => {
     const net = appJson.permissions.find((p: any) => p.name === 'network')
     expect(net).toBeTruthy()
     expect(net.whitelist).toEqual([
       `https://${PUBLIC_OWNER.toLowerCase()}.github.io`,
       'https://cdn.jsdelivr.net',
+      'https://tiles.openfreemap.org',
       'https://api.heigit.org',
       'https://apis.openapi.sk.com',
     ])
@@ -57,7 +58,8 @@ describe('app.json manifest (Even Hub)', () => {
       expect(w).toMatch(/^https:\/\/[^/]+$/)
     }
     expect(net.whitelist.some((w: string) => w.includes('*'))).toBe(false)
-    expect(JSON.stringify(net)).not.toContain('openfreemap')
+    // v0.5.2 — OpenFreeMap 실시간 z13 오리진이 설명에 드러난다(심사·방침 문구와 일치)
+    expect(JSON.stringify(net)).toContain('openfreemap')
   })
 
   it('declares the location permission with a description', () => {

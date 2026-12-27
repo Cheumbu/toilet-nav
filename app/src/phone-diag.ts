@@ -15,11 +15,14 @@ import {
   type DiagStep,
 } from './diag.ts'
 import { mountPhoneRoutingSettings, type PhoneRoutingDeps, type PhoneRoutingView } from './phone-routing-settings.ts'
+import { mountPhoneRoadPacks, type PhoneRoadPacksDeps, type PhoneRoadPacksView } from './phone-road-packs.ts'
 
 export interface PhoneDiagOptions {
   onRetry: () => void
   /** v0.4.0 BYOK 도보 경로 — 폰 설정 3단계 온보딩(선택). 없으면 진단 화면만. */
   routing?: PhoneRoutingDeps
+  /** v0.5.2 — `[오프라인 도로 팩]` 섹션(진단·도보 경로 설정과 분리). 없으면 표시하지 않는다. */
+  roadPacks?: PhoneRoadPacksDeps
 }
 
 export interface PhoneDiagView {
@@ -27,6 +30,8 @@ export interface PhoneDiagView {
   update(snapshot: DiagSnapshot): void
   /** 설정 저장소가 바뀐 뒤 도보 경로 설정 섹션을 다시 그린다. */
   refreshRouting(): void
+  /** v0.5.2 — 오프라인 도로 팩 섹션을 다시 그린다. */
+  refreshRoadPacks(): void
   destroy(): void
 }
 
@@ -112,11 +117,17 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
 
   const routingWrap = opts.routing ? el('div', 'tn-routing-wrap') : null
   let routingView: PhoneRoutingView | null = null
+  const roadPacksWrap = opts.roadPacks ? el('div', 'tn-packs-wrap') : null
+  let roadPacksView: PhoneRoadPacksView | null = null
 
   wrap.append(header, list, actions, errorsBox)
   if (routingWrap) {
     wrap.appendChild(routingWrap)
     routingView = mountPhoneRoutingSettings(routingWrap, opts.routing!)
+  }
+  if (roadPacksWrap) {
+    wrap.appendChild(roadPacksWrap)
+    roadPacksView = mountPhoneRoadPacks(roadPacksWrap, opts.roadPacks!)
   }
   wrap.appendChild(footer)
   root.appendChild(wrap)
@@ -195,9 +206,13 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
     refreshRouting() {
       routingView?.refresh()
     },
+    refreshRoadPacks() {
+      roadPacksView?.refresh()
+    },
     destroy() {
       if (copiedTimer) clearTimeout(copiedTimer)
       routingView?.destroy()
+      roadPacksView?.destroy()
       wrap.remove()
     },
   }

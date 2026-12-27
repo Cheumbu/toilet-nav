@@ -11,7 +11,7 @@ import type { LayerId } from './data/types.ts'
 export const PUBLIC_OWNER = 'Cheumbu'
 export const PUBLIC_REPO = 'toilet-nav'
 /** Data tag for the jsDelivr mirror (set by scripts/configure_owner.py --data-tag). */
-export const DATA_TAG = 'data-2026.12.27.3'
+export const DATA_TAG = 'data-2026.12.27.4'
 
 /** GitHub Pages host — DNS hostnames are lowercase (https://cheumbu.github.io) */
 export const PAGES_HOST = `${PUBLIC_OWNER.toLowerCase()}.github.io`
@@ -38,6 +38,16 @@ export const LAYER_PATHS: Record<LayerId, string> = {
 
 export const ROADS_KR_MANIFEST_PATH = 'roads/kr/manifest.json'
 
+/** v0.5.2 — 해외 주요 여행지 오프라인 도로 팩(도시권) 카탈로그 · 파일 경로 접두 */
+export const ROADS_REGIONS_MANIFEST_PATH = 'roads/regions/manifest.json'
+export const ROADS_REGIONS_PATH_PREFIX = 'roads/regions/'
+
+/** v0.5.2 — 오프라인 도로 팩 저장 상한(50 MiB). 일반 LRU 캐시(20 MiB)와 분리된 별도 스토어. */
+export const OFFLINE_ROADS_MAX_BYTES = 50 * 1024 * 1024
+
+/** v0.5.2 — 오프라인 팩 지역 판정 여유(도) — 지역 bb 경계 바로 밖에서도 저장된 팩을 쓴다 */
+export const ROADS_REGION_MARGIN_DEG = 0.01
+
 /** 글로벌 공간 인덱스(v0.5.0) — odbl 레이어의 `geoindex.<sha12>.json.gz`. manifest.geoindex.file 우선. */
 export const GEOINDEX_DEFAULT_FILE = 'geoindex.json.gz'
 
@@ -48,11 +58,28 @@ export const KR_BBOX: [number, number, number, number] = [33.0, 124.0, 39.0, 132
 export const HOST_TIMEOUT_MS = 4000
 export const TOTAL_TIMEOUT_MS = 15000
 
-/** Phone map (web companion build only — never imported by the G2 entry).
- *  Single OpenFreeMap origin (free, no API key) + MapLibre GL JS. */
+/** OpenFreeMap — single origin (free, no API key). Phone map (web companion build) + v0.5.2 live z13 road sketch. */
 export const OPENFREEMAP_ORIGIN = 'https://tiles.openfreemap.org'
 export const OPENFREEMAP_STYLE_URL = `${OPENFREEMAP_ORIGIN}/styles/liberty`
 export const OPENFREEMAP_STYLE_FALLBACKS = [`${OPENFREEMAP_ORIGIN}/styles/bright`, `${OPENFREEMAP_ORIGIN}/styles/positron`]
+
+// --------------------------------------------------------------------------- v0.5.2 OpenFreeMap 실시간 z13 도로 약도
+/** OpenFreeMap TileJSON — `tiles: ["<origin>/planet/<date>_pt/{z}/{x}/{y}.pbf"]` 템플릿을 준다(1시간 캐시). */
+export const OFM_TILEJSON_URL = `${OPENFREEMAP_ORIGIN}/planet`
+/** TileJSON 조회 실패 시에만 쓰는 마지막 실측 템플릿(2026-12-27 실측). */
+export const OFM_TILE_TEMPLATE_FALLBACK = `${OPENFREEMAP_ORIGIN}/planet/20261220_080001_pt/{z}/{x}/{y}.pbf`
+/** 실시간 도로 타일 줌 — z13 고정(z14 상시 조회·z15 금지). */
+export const OFM_ROADS_ZOOM = 13
+/** 약도 bbox 와 교차하는 타일 최대 개수(1~4개, 3×3 일괄 금지). */
+export const OFM_MAX_TILES = 4
+/** 동시 요청 상한(≤2, OpenFreeMap 오프라인 조건 4 이하). */
+export const OFM_TILE_CONCURRENCY = 2
+/** 도로선 단순화 허용오차(m) — 오프라인 팩과 같은 DP 20 m. */
+export const OFM_SIMPLIFY_TOL_M = 20
+/** 실시간 타일 IndexedDB 캐시 레이어 이름(일반 20 MiB LRU 공용). */
+export const OFM_CACHE_LAYER = 'ofm'
+/** 실시간 도로 자동 받기 기본값(켜짐). 설정 OFF → 저장된 오프라인 팩만 사용. */
+export const DEFAULT_AUTO_LIVE_ROADS = true
 
 /** IndexedDB per-layer cache cap (20 MB total, LRU) */
 export const CACHE_MAX_BYTES = 20 * 1024 * 1024
@@ -108,7 +135,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.5.1'
+export const APP_VERSION = '0.5.2'
 
 /**
  * Move-screen follow (v0.2.1): redraw after about this much walking (~8 m), or when the

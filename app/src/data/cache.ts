@@ -6,7 +6,7 @@
 import { CACHE_MAX_BYTES } from '../config.ts'
 import type { LayerId } from './types.ts'
 
-export type CacheLayer = LayerId | 'roads'
+export type CacheLayer = LayerId | 'roads' | 'ofm'
 
 export interface LayerCacheStore {
   readonly maxBytes: number

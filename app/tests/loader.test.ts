@@ -251,19 +251,25 @@ describe('roads 로더 — 번들 lazy fetch, 실패 시 null (점 약도)', () 
     expect(await loader.loadRoadLinesAround(TILE_LAT, TILE_LON)).toBeNull()
   })
 
-  it('한국 밖이면 roads 를 요청하지 않는다(0회)', async () => {
+  it('한국 밖 — roads/kr 는 요청하지 않는다(0회). v0.5.2: 자동 받기 OFF·오프라인 팩 없음 → 실시간 요청 없이 null(점 약도)', async () => {
     const sent: string[] = []
     const loader = new ToiletDataLoader({ sources: SRC, cache: new MemoryLayerCache(), fetchImpl: makeFetch({ pages: {}, jsdelivr: {} }, sent) })
-    expect(await loader.loadRoadLinesAround(48.8566, 2.3522)).toBeNull()
-    expect(sent).toEqual([])
+    expect(await loader.loadRoadLinesAround(48.8566, 2.3522, { autoLive: false })).toBeNull()
+    // 지역 카탈로그(roads/regions/manifest.json)만 두 소스에 시도 — roads/kr 요청 0회, 실시간 타일 0회
+    expect(sent.length).toBeGreaterThan(0)
+    expect(sent.every((x) => x === 'roads/regions/manifest.json')).toBe(true)
+    expect(sent.some((x) => x.startsWith('roads/kr'))).toBe(false)
   })
 
-  it('도쿄·뉴욕·시드니 등 해외에서도 roads 요청 0회 → null', async () => {
+  it('도쿄·뉴욕·시드니 등 해외에서도 roads/kr 요청 0회 — 자동 받기 OFF 면 실시간(OpenFreeMap) 요청도 0회 → null', async () => {
     const sent: string[] = []
     const loader = new ToiletDataLoader({ sources: SRC, cache: new MemoryLayerCache(), fetchImpl: makeFetch({ pages: {} }, sent) })
     for (const [lat, lon] of [[35.6812, 139.7671], [40.7128, -74.006], [-33.8688, 151.2093], [22.2783, 114.1747]] as const) {
-      expect(await loader.loadRoadLinesAround(lat, lon)).toBeNull()
+      expect(await loader.loadRoadLinesAround(lat, lon, { autoLive: false })).toBeNull()
     }
-    expect(sent).toEqual([])
+    expect(sent.some((x) => x.startsWith('roads/kr'))).toBe(false)
+    // 카탈로그 실패 뒤 60초 동안은 다시 요청하지 않는다 — 도시 4곳 모두 합쳐 카탈로그 시도 1회(소스 2개 = 2요청)
+    expect(sent.filter((x) => x === 'roads/regions/manifest.json').length).toBeLessThanOrEqual(2)
+    expect(sent.every((x) => x === 'roads/regions/manifest.json')).toBe(true)
   })
 })

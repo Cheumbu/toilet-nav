@@ -21,7 +21,7 @@ pipeline are. Per-layer attribution texts are also embedded in each manifest and
   - In the app: **glasses detail screen** credit line `© OpenStreetMap contributors (ODbL)` (wrapped to the G2 text budget) and
     the layer badge (`OSM` / `서울시 상세`); web companion build footer + map corner (source only, not in the v0.2.0 G2 package).
   - Recommended full text: `화장실 위치·개방시간 데이터: © OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright). 한국 공공데이터: 행정안전부, 서울특별시, 서울교통공사, 제주특별자치도 제주시, 부산광역시(동래구·갈맷길).`
-- **Share-Alike:** the ODbL layer (`site/odbl/**` and `site/roads/kr/**`) is an **Adapted Database** of OpenStreetMap.
+- **Share-Alike:** the ODbL layer (`site/odbl/**`, `site/roads/kr/**` and `site/roads/regions/**`) is an **Adapted Database** of OpenStreetMap.
   It is published under ODbL 1.0 at `https://cheumbu.github.io/toilet-nav/odbl/` (manifest at `odbl/manifest.json`) and in
   this repository, together with the pipeline that rebuilds it.
 - Produced Works (the app screens) show the attribution above; anyone who modifies and redistributes the database must
@@ -97,7 +97,8 @@ both original dates are quoted):
 ## 5. Items shipped with the published data
 
 - `site/attribution.html`, `site/odbl/ATTRIBUTION.md`, `site/odbl/LICENSE-DATA.md`, `site/public-seoul/ATTRIBUTION.md`,
-  `site/public-seoul/LICENSE-NOTICE.md`, `site/roads/kr/ATTRIBUTION.md`, `site/roads/kr/LICENSE-DATA.md`
+  `site/public-seoul/LICENSE-NOTICE.md`, `site/roads/kr/ATTRIBUTION.md`, `site/roads/kr/LICENSE-DATA.md`,
+  `site/roads/regions/ATTRIBUTION.md`, `site/roads/regions/LICENSE-DATA.md`
 - ODbL 1.0 text: https://opendatacommons.org/licenses/odbl/1-0/plain/
 - Repository files `ATTRIBUTION.md`, `LICENSE-DATA.md`
 
@@ -106,7 +107,8 @@ both original dates are quoted):
 | Item | License / terms | Notes |
 |---|---|---|
 | Even Hub SDK (`@evenrealities/even_hub_sdk` 0.0.16) | Even Realities terms | glasses bridge — the only runtime dependency of the G2 build |
-| OpenFreeMap (`https://tiles.openfreemap.org`) | free, no key; their terms | **web companion build only (source, not in the v0.2.0 G2 package)** — map style, tiles, glyphs, sprites; map data © OpenStreetMap contributors (ODbL) / OpenMapTiles |
+| OpenFreeMap (`https://tiles.openfreemap.org`) | free, no key; their terms | **G2 build since v0.5.2: overseas road sketch live z13 tiles (automatic road layer ON; tile JSON + `/planet/{z}/{x}/{y}.pbf`; attribution `© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles`)**; and web companion build (source only) map style, tiles, glyphs, sprites |
+| pbf · @mapbox/vector-tile | BSD-3-Clause | MVT reader for the OpenFreeMap z13 tiles (G2 build, v0.5.2) — no MapLibre |
 | MapLibre GL JS | BSD-3-Clause | **web companion build only** — phone map renderer |
 
 ## 7. Record-exclusion gate (added 2026-12-27)

@@ -3,7 +3,7 @@
 Toilet Nav is an unofficial, non-commercial open-source project. It is **not
 affiliated with, sponsored by, or endorsed by** Even Realities, OpenStreetMap,
 Seoul Metropolitan Government, or any data provider listed below.
-Data version: `2026.12.27.3` (global spatial index added; packs unchanged from `2026.12.27.2`).
+Data version: `2026.12.27.4` (overseas offline road packs `roads/regions/` added; `odbl/` and `roads/kr/` unchanged from `2026.12.27.3`).
 
 ## Where attribution appears in the app
 
@@ -13,6 +13,7 @@ Data version: `2026.12.27.3` (global spatial index added; packs unchanged from `
 - **Glasses — list screen:** distance, opening-hours status and one tag; the layer badge appears on the detail screen.
 - **Web companion build** (source only in v0.2.0 — not shipped in the G2 package): footer with the full ODbL and
   Seoul KOGL lines, and the map corner `© OpenStreetMap contributors` plus OpenFreeMap / OpenMapTiles credit.
+- **Phone WebView — `[오프라인 도로 팩]` section (v0.5.2):** footer credit `© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles`.
 - **This file, `site/attribution.html` and each layer's `ATTRIBUTION.md`:** the full notices below, with links.
 
 ## OpenStreetMap — ODbL layer (default)
@@ -23,7 +24,17 @@ https://www.openstreetmap.org/copyright
 ```
 The ODbL database (packs, indexes, the global spatial index `geoindex.<sha12>.json.gz`, manifests under `odbl/`) is available at
 `https://cheumbu.github.io/toilet-nav/odbl/` and released under the ODbL 1.0 (Share-Alike).
-The road-sketch packs under `roads/kr/` carry the same terms.
+The road-sketch packs under `roads/kr/` and the overseas travel-destination packs under `roads/regions/` carry the same terms
+(`roads/regions/ATTRIBUTION.md`, `roads/regions/LICENSE-DATA.md`).
+
+## OpenFreeMap — live overseas road tiles (v0.5.2)
+
+```
+© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles
+```
+Outside Korea, while the automatic road layer is on (default; can be turned off on the phone), the app fetches z13 vector tiles from
+`https://tiles.openfreemap.org` (OpenFreeMap, built on the OpenMapTiles schema; data © OpenStreetMap contributors, ODbL). Tiles are parsed
+in memory for the sketch only and are not stored on this site. Turning the toggle off stops these requests.
 
 ## Public datasets with no usage restrictions (ODbL layer)
 
@@ -65,9 +76,12 @@ dataset name and source URL were confirmed on the original dataset pages on **20
 ## Third-party services and libraries
 
 - **Even Hub SDK** — subject to Even Realities' own terms (the G2 app ships only this dependency).
-- **Web companion build only** (source tree, not in the v0.2.0 G2 package): **OpenFreeMap** —
-  https://openfreemap.org (map style, tiles, glyphs, sprites; data © OpenStreetMap contributors, ODbL;
-  OpenMapTiles schema) and **MapLibre GL JS** — BSD-3-Clause (https://github.com/maplibre/maplibre-gl-js).
+- **G2 build (v0.5.2) — OpenFreeMap live road tiles (overseas, automatic roads on):** OpenFreeMap — https://openfreemap.org
+  (z13 vector tiles `/planet/.../{z}/{x}/{y}.pbf` and the TileJSON `/planet`; data © OpenStreetMap contributors, ODbL;
+  OpenMapTiles schema). Parsed with **pbf** (BSD-3-Clause, https://github.com/mapbox/pbf) and **@mapbox/vector-tile**
+  (BSD-3-Clause, https://github.com/mapbox/vector-tile-js).
+- **Web companion build only** (source tree, not in the G2 package): **OpenFreeMap** style/glyphs/sprites and
+  **MapLibre GL JS** — BSD-3-Clause (https://github.com/maplibre/maplibre-gl-js).
 
 ## Full data license details
 

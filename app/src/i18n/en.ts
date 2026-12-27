@@ -12,6 +12,9 @@ export const en = {
   hintMove: 'Tap: key help',
   hintLoading: 'Double-tap: exit',
   loading: 'Loading…',
+  // v0.5.2 로딩 화면 안내 2줄 — 어절(단어) 단위 줄바꿈, 가운데 정렬(확정 문구)
+  loadingNotice1: 'For more detailed maps, we recommend',
+  loadingNotice2: 'downloading a region pack in the phone app.',
   locationUnavailable: 'Location unavailable',
   locationUnavailableSub: 'Tap: retry · Double-tap: exit',
   loadError: 'Load failed',
@@ -103,7 +106,7 @@ export const en = {
   unknownLocation: 'Location unavailable',
 
   // v0.4.0 BYOK walking route (glasses + phone)
-  routeBadge: 'Follow route',
+  routeBadge: 'Find route',
   routeStraightBadge: 'Direct',
   routeTracking: 'Tracking route',
   routeOffRoute: 'Off route',
@@ -127,7 +130,7 @@ export const en = {
   routeFbTmapAbroad: 'TMAP Korea only',
   routeTmapAbroadHint: 'Choose ORS or straight guide',
   hintMoveRoute: 'Tap: reroute',
-  hintMoveRouteStart: 'Tap: follow route',
+  hintMoveRouteStart: 'Tap: find route',
   hintMoveRequesting: 'Routing…',
   hintMoveArrived: 'Arrived · Double-tap: details',
   hintMoveRetry: 'Tap: retry',
@@ -141,7 +144,7 @@ export const en = {
   menuToDetail: 'To details',
   menuStartMove: 'Start move',
   menuWalkRoute: 'Start walk route',
-  menuStartRoute: 'Follow route',
+  menuStartRoute: 'Find route',
   menuReroute: 'Reroute',
   menuRefreshDirect: 'Refresh direct',
   menuToDirect: 'Switch direct',

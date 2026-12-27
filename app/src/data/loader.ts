@@ -11,15 +11,27 @@
  *  - 한국이면 서울 레이어(public-seoul)를 선택 레이어로 추가 로드 — 실패해도 앱은 정상(odbl 만으로 동작).
  *    해외에서는 서울 레이어를 요청하지 않는다(0회).
  *  - 반경 안에 팩이 없으면 자동으로 먼 팩을 받지 않는다(장거리 자동 추천 금지) — 빈 목록을 돌려준다.
- *  - 간선 roads 약도는 한국만(`loadRoadLinesAround`), 해외는 null → 점 약도 fallback.
+ *  - 간선 roads 약도 공급 우선순위(v0.5.2 `loadRoadLinesAround`):
+ *      1) 한국 `roads/kr`  2) 휴대폰 IndexedDB 저장 오프라인 도로 팩(`roads/regions/`, 별도 스토어 50 MiB)
+ *      3) OpenFreeMap 실시간 z13(자동 받기 ON 일 때만 · 일반 20 MiB LRU 캐시 재사용)  4) null(점 약도 폴백)
  */
 import {
   DATA_SOURCES,
   GEOINDEX_DEFAULT_FILE,
+  HOST_TIMEOUT_MS,
   KR_BBOX,
   LAYER_PATHS,
   NEARBY_SEARCH_RADIUS_M,
+  OFM_CACHE_LAYER,
+  OFM_MAX_TILES,
+  OFM_ROADS_ZOOM,
+  OFM_TILE_CONCURRENCY,
+  OFM_TILE_TEMPLATE_FALLBACK,
+  OFM_TILEJSON_URL,
   ROADS_KR_MANIFEST_PATH,
+  ROADS_REGIONS_MANIFEST_PATH,
+  ROADS_REGIONS_PATH_PREFIX,
+  TOTAL_TIMEOUT_MS,
   type DataSource,
 } from '../config.ts'
 import { groupRuntimeDisplay, type DisplayFacility } from '../core/dedupe.ts'
@@ -30,6 +42,25 @@ import {
 } from '../core/roads.ts'
 import { createLayerCache, type CacheLayer, type LayerCacheStore } from './cache.ts'
 import { parseGeoIndex, selectGeoPacks, type GeoIndex, type GeoPack } from './geoindex.ts'
+import {
+  OFM_DEFAULT_SPAN_M,
+  clipRoadLinesToBbox,
+  ofmTileUrl,
+  parseOfmTransportation,
+  sketchBbox,
+  tilesForBbox,
+  type OfmTile,
+} from './ofm.ts'
+import {
+  bundlesForPoint,
+  createOfflineRoadPackStore,
+  findRoadsRegion,
+  linesFromRegionBundles,
+  parseRoadsRegionsManifest,
+  storedPackUpToDate,
+  type OfflineRoadPackStore,
+  type RoadsRegionsManifest,
+} from './roads-regions.ts'
 import { fetchBinaryWithFallback } from './sources.ts'
 import type { Facility, LayerId, LayerManifest, PackFile, RegionIndex } from './types.ts'
 
@@ -85,6 +116,24 @@ export interface LoaderOpts {
   decompress?: (bytes: Uint8Array) => Promise<unknown>
   hostTimeoutMs?: number
   totalTimeoutMs?: number
+  /** v0.5.2 — 휴대폰 오프라인 도로 팩 저장소(없으면 메모리 저장소 — 저장된 팩 없음) */
+  offlineStore?: OfflineRoadPackStore
+  /** v0.5.2 — OpenFreeMap 실시간 타일용 fetch(없으면 fetchImpl/전역 fetch) */
+  ofmFetchImpl?: typeof fetch
+  /** v0.5.2 — 테스트용 TileJSON URL·템플릿 고정(없으면 `OFM_TILEJSON_URL` → 실측 템플릿) */
+  ofmTileJsonUrl?: string
+  ofmTemplate?: string
+  now?: () => number
+}
+
+/** v0.5.2 — `loadRoadLinesAround` 선택 인자 */
+export interface RoadLinesOpts {
+  /** 약도 폭(m) — 실시간 z13 타일 bbox 계산용(기본 최대 약도 폭 1000 m) */
+  spanM?: number
+  /** 취소 신호(화면 이동·새 위치 요청) */
+  signal?: AbortSignal
+  /** false → OpenFreeMap 실시간 요청 생략(저장된 오프라인 팩만, 없으면 점 약도) */
+  autoLive?: boolean
 }
 
 export interface FacilitiesAroundResult {
@@ -109,6 +158,18 @@ export class ToiletDataLoader {
   private jsonMemo = new Map<string, unknown>()
   private geoIndex: GeoIndex | null = null
   private geoIndexInflight: Promise<GeoIndex> | null = null
+  // v0.5.2 — 해외 오프라인 도로 팩·OpenFreeMap 실시간
+  private offlineStore: OfflineRoadPackStore
+  private ofmFetchImpl?: typeof fetch
+  private ofmTileJsonUrl: string
+  private ofmTemplateFix: string | null
+  private now: () => number
+  private roadsRegions: RoadsRegionsManifest | null = null
+  private roadsRegionsLoaded = false
+  private roadsRegionsInflight: Promise<RoadsRegionsManifest | null> | null = null
+  private roadsRegionsFailedAt = 0
+  private ofmTemplateMemo: string | null = null
+  private ofmTileMemo = new Map<string, RoadLine[]>()
 
   constructor(opts: LoaderOpts = {}) {
     this.sources = opts.sources ?? DATA_SOURCES
@@ -117,6 +178,11 @@ export class ToiletDataLoader {
     this.decompress = opts.decompress ?? gunzipJson
     this.hostTimeoutMs = opts.hostTimeoutMs
     this.totalTimeoutMs = opts.totalTimeoutMs
+    this.offlineStore = opts.offlineStore ?? createOfflineRoadPackStore({ indexedDB: null })
+    this.ofmFetchImpl = opts.ofmFetchImpl
+    this.ofmTileJsonUrl = opts.ofmTileJsonUrl ?? OFM_TILEJSON_URL
+    this.ofmTemplateFix = opts.ofmTemplate ?? null
+    this.now = opts.now ?? (() => Date.now())
   }
 
   /** 동일 경로 동시 요청 단일화 */
@@ -220,6 +286,11 @@ export class ToiletDataLoader {
     this.inflight.clear()
     this.geoIndex = null
     this.geoIndexInflight = null
+    this.roadsRegions = null
+    this.roadsRegionsLoaded = false
+    this.roadsRegionsInflight = null
+    this.roadsRegionsFailedAt = 0
+    this.ofmTileMemo.clear()
   }
 
   /**
@@ -306,11 +377,52 @@ export class ToiletDataLoader {
   }
 
   /**
-   * 현재 위치 주변(3×3 타일) 도로선. 한국 밖·매니페스트/번들 실패 → null (→ 점 약도 fallback).
-   * 해외에서는 roads/kr 요청을 아예 보내지 않는다(0회).
+   * 해외 지역 오프라인 도로 팩 카탈로그(`roads/regions/manifest.json`). 세션 동안 메모리에 유지.
+   * 실패 후 60초 안에는 다시 요청하지 않는다(이동 마다 반복 실패 방지).
    */
-  async loadRoadLinesAround(lat: number, lon: number): Promise<RoadLine[] | null> {
-    if (!isKorea(lat, lon)) return null
+  async loadRoadsRegionsManifest(): Promise<RoadsRegionsManifest | null> {
+    if (this.roadsRegionsLoaded) return this.roadsRegions
+    if (this.roadsRegionsInflight) return this.roadsRegionsInflight
+    if (this.roadsRegionsFailedAt && this.now() - this.roadsRegionsFailedAt < 60_000) return null
+    const p = (async () => {
+      try {
+        const raw = await this.getJson<unknown>('roads', ROADS_REGIONS_MANIFEST_PATH)
+        const parsed = parseRoadsRegionsManifest(raw)
+        this.roadsRegions = parsed
+        this.roadsRegionsLoaded = parsed != null
+        if (!parsed) this.roadsRegionsFailedAt = this.now()
+        return parsed
+      } catch {
+        this.roadsRegionsFailedAt = this.now()
+        return null
+      }
+    })().finally(() => {
+      this.roadsRegionsInflight = null
+    })
+    this.roadsRegionsInflight = p
+    return p
+  }
+
+  /** 휴대폰 WebView 다운로드용 — `roads/regions/<file>` 바이트 (파일명 해시 대조, 일반 LRU 캐시에는 넣지 않는다) */
+  async fetchRoadRegionFile(file: string, signal?: AbortSignal): Promise<Uint8Array> {
+    const path = `${ROADS_REGIONS_PATH_PREFIX}${file.replace(/^\/+/, '')}`
+    const r = await fetchBinaryWithFallback(path, {
+      sources: this.sources,
+      fetchImpl: this.fetchImpl,
+      hostTimeoutMs: this.hostTimeoutMs,
+      totalTimeoutMs: this.totalTimeoutMs,
+      signal,
+    })
+    const want = hashPrefixFromPath(path)
+    if (want) {
+      const got = await sha256HexPrefix(r.bytes, want.length)
+      if (got && got !== want) throw new Error(`sha256 prefix mismatch ${got} != ${want}`)
+    }
+    return r.bytes
+  }
+
+  /** 한국 roads/kr — 현재 위치 주변(3×3 타일) 도로선. 매니페스트·번들 실패 → null(점 약도) */
+  private async loadKrRoadLines(lat: number, lon: number): Promise<RoadLine[] | null> {
     try {
       const manifest = await this.loadRoadsManifest()
       if (!manifest) return null
@@ -330,5 +442,173 @@ export class ToiletDataLoader {
     } catch {
       return null
     }
+  }
+
+  /**
+   * 휴대폰에 저장된 오프라인 도로 팩(IndexedDB 별도 스토어)에서 현재 위치 주변 도로선.
+   * 저장된 팩이 없거나 현재 카탈로그와 다르면 null(다음 공급원으로 넘어간다).
+   */
+  async loadRoadLinesFromOfflinePack(lat: number, lon: number): Promise<RoadLine[] | null> {
+    const manifest = await this.loadRoadsRegionsManifest()
+    if (!manifest) return null
+    const region = findRoadsRegion(manifest, lat, lon)
+    if (!region) return null
+    let meta
+    try {
+      meta = await this.offlineStore.getMeta(region.id)
+    } catch {
+      return null
+    }
+    if (!storedPackUpToDate(meta, region, manifest.version)) return null
+    const needed = bundlesForPoint(region, lat, lon)
+    if (needed.length === 0) return null
+    const bundles = new Map<string, RoadsBundle>()
+    for (const f of needed) {
+      let bytes: Uint8Array | null = null
+      try {
+        bytes = await this.offlineStore.getBundle(region.id, f.f)
+      } catch {
+        bytes = null
+      }
+      if (!bytes) continue
+      try {
+        const json = (await this.decompress(bytes)) as RoadsBundle
+        if (json && typeof json === 'object' && json.tiles) bundles.set(f.b, json)
+      } catch {
+        /* 깨진 번들은 건너뛴다 */
+      }
+    }
+    if (bundles.size === 0) return null
+    const lines = linesFromRegionBundles(bundles, lat, lon)
+    return lines.length > 0 ? lines : null
+  }
+
+  private async fetchWithTimeout(url: string, timeoutMs: number, outer?: AbortSignal): Promise<Response> {
+    const f = this.ofmFetchImpl ?? this.fetchImpl ?? fetch
+    const ctrl = new AbortController()
+    const onAbort = () => ctrl.abort()
+    if (outer) {
+      if (outer.aborted) ctrl.abort()
+      else outer.addEventListener('abort', onAbort, { once: true })
+    }
+    const timer = setTimeout(() => ctrl.abort(), Math.max(1, timeoutMs))
+    try {
+      return await f(url, { signal: ctrl.signal })
+    } finally {
+      clearTimeout(timer)
+      outer?.removeEventListener('abort', onAbort)
+    }
+  }
+
+  /** OpenFreeMap TileJSON → 타일 템플릿(세션 메모). 실패 시 마지막 실측 템플릿. */
+  private async resolveOfmTemplate(signal?: AbortSignal): Promise<string> {
+    if (this.ofmTemplateFix) return this.ofmTemplateFix
+    if (this.ofmTemplateMemo) return this.ofmTemplateMemo
+    try {
+      const res = await this.fetchWithTimeout(this.ofmTileJsonUrl, this.hostTimeoutMs ?? HOST_TIMEOUT_MS, signal)
+      if (res && res.ok) {
+        const tj = (await res.json()) as { tiles?: unknown }
+        const t = Array.isArray(tj?.tiles) ? tj.tiles.find((s) => typeof s === 'string' && s.includes('{z}')) : null
+        if (typeof t === 'string') {
+          this.ofmTemplateMemo = t
+          return t
+        }
+      }
+    } catch {
+      /* fall through */
+    }
+    // 실패해도 세션 동안은 같은 템플릿을 쓴다(TileJSON 를 반복 요청하지 않는다)
+    this.ofmTemplateMemo = OFM_TILE_TEMPLATE_FALLBACK
+    return OFM_TILE_TEMPLATE_FALLBACK
+  }
+
+  /** 실시간 타일 1개 → 도로선(메모 → IndexedDB 20 MiB LRU 캐시 → 네트워크). 실패는 null. */
+  private async fetchOfmTileLines(
+    tile: OfmTile, template: string, deadline: number, signal?: AbortSignal,
+  ): Promise<RoadLine[] | null> {
+    const key = `${tile.z}/${tile.x}/${tile.y}`
+    const memo = this.ofmTileMemo.get(key)
+    if (memo) return memo
+    try {
+      const cached = await this.cache.get(OFM_CACHE_LAYER, key)
+      if (cached) {
+        const parsed = parseOfmTransportation(cached, tile.z, tile.x, tile.y)
+        this.ofmTileMemo.set(key, parsed)
+        return parsed
+      }
+    } catch {
+      /* 캐시 읽기 실패는 네트워크로 */
+    }
+    const remaining = deadline - this.now()
+    if (remaining <= 0 || signal?.aborted) return null
+    const timeout = Math.min(this.hostTimeoutMs ?? HOST_TIMEOUT_MS, remaining)
+    try {
+      const res = await this.fetchWithTimeout(ofmTileUrl(template, tile.z, tile.x, tile.y), timeout, signal)
+      if (!res || !res.ok) return null
+      const bytes = new Uint8Array(await res.arrayBuffer())
+      try {
+        await this.cache.put(OFM_CACHE_LAYER, key, bytes)
+      } catch {
+        /* 캐시 쓰기 실패는 무시 */
+      }
+      const parsed = parseOfmTransportation(bytes, tile.z, tile.x, tile.y)
+      this.ofmTileMemo.set(key, parsed)
+      return parsed
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * OpenFreeMap 실시간 z13 도로선 — 약도 bbox 와 교차하는 타일만(1~4개, 동시성 ≤2, z13 고정).
+   * 전체 마감(TOTAL_TIMEOUT_MS)을 넘기면 남은 타일은 건너뛴다. 실패·0줄 → null(점 약도 유지).
+   */
+  async loadRoadLinesLiveOfm(lat: number, lon: number, opts: { spanM?: number; signal?: AbortSignal } = {}): Promise<RoadLine[] | null> {
+    const spanM = opts.spanM && Number.isFinite(opts.spanM) ? opts.spanM : OFM_DEFAULT_SPAN_M
+    const bbox = sketchBbox(lat, lon, spanM)
+    const tiles = tilesForBbox(bbox, OFM_ROADS_ZOOM, OFM_MAX_TILES)
+    if (tiles.length === 0) return null
+    const template = await this.resolveOfmTemplate(opts.signal)
+    const deadline = this.now() + (this.totalTimeoutMs ?? TOTAL_TIMEOUT_MS)
+    const batches: RoadLine[] = []
+    let idx = 0
+    const worker = async (): Promise<void> => {
+      while (idx < tiles.length) {
+        if (opts.signal?.aborted || this.now() > deadline) return
+        const tile = tiles[idx++]
+        const lines = await this.fetchOfmTileLines(tile, template, deadline, opts.signal)
+        if (lines && lines.length > 0) batches.push(...lines)
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(OFM_TILE_CONCURRENCY, tiles.length) }, () => worker()))
+    if (batches.length === 0) return null
+    const clipped = clipRoadLinesToBbox(batches, bbox)
+    return clipped.length > 0 ? clipped : null
+  }
+
+  /**
+   * 현재 위치 주변 도로선 — 공급 우선순위(v0.5.2):
+   *   1) 한국 `roads/kr` → 2) 휴대폰 IndexedDB 오프라인 도로 팩 → 3) OpenFreeMap 실시간 z13(autoLive ≠ false) → 4) null
+   * 해외에서는 roads/kr 요청을 보내지 않는다(0회).
+   */
+  async loadRoadLinesAround(lat: number, lon: number, opts: RoadLinesOpts = {}): Promise<RoadLine[] | null> {
+    if (isKorea(lat, lon)) return this.loadKrRoadLines(lat, lon)
+    if (opts.signal?.aborted) return null
+    try {
+      const off = await this.loadRoadLinesFromOfflinePack(lat, lon)
+      if (off && off.length > 0) return off
+    } catch {
+      /* 오프라인 팩 조회 실패 → 다음 공급원 */
+    }
+    if (opts.signal?.aborted) return null
+    if (opts.autoLive !== false) {
+      try {
+        const live = await this.loadRoadLinesLiveOfm(lat, lon, opts)
+        if (live && live.length > 0) return live
+      } catch {
+        /* 실시간 실패 → 점 약도 */
+      }
+    }
+    return null
   }
 }

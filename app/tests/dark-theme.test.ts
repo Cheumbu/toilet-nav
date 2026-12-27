@@ -295,3 +295,69 @@ describe('v0.4.2 키 저장 상태 시인성 — 저장됨/미저장 배지·태
     expect(contrast(T['--tn-border-strong'], T['--tn-card-alt'])).toBeGreaterThanOrEqual(3)
   })
 })
+
+describe('v0.5.2 오프라인 도로 팩 설정 화면 — 고대비 다크(AA 4.5:1+)', () => {
+  const packClasses = [
+    'tn-packs', 'tn-packs-title', 'tn-packs-lead', 'tn-packs-toggle-row', 'tn-packs-toggle-label', 'tn-packs-toggle',
+    'tn-packs-toggle-text', 'tn-packs-note', 'tn-packs-usage', 'tn-packs-status', 'tn-packs-list', 'tn-packs-item',
+    'tn-packs-head', 'tn-packs-flag', 'tn-packs-city', 'tn-packs-size', 'tn-packs-badge', 'tn-packs-progress',
+    'tn-packs-actions', 'tn-packs-btn', 'tn-packs-download', 'tn-packs-delete', 'tn-packs-attr',
+  ]
+
+  it('오프라인 도로 팩 클래스가 전부 CSS 에 정의되어 있다', () => {
+    for (const cls of packClasses) expect(indexCss, cls).toContain(`.${cls}`)
+  })
+
+  it('섹션·항목·배지·버튼·진행률이 테마 토큰을 명시한다', () => {
+    const sec = ruleBody(indexCss, '.tn-packs')
+    expect(sec).toMatch(/background-color\s*:\s*var\(--tn-card\)/)
+    expect(sec).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-fg\)/)
+    const item = ruleBody(indexCss, '.tn-packs-item')
+    expect(item).toMatch(/background-color\s*:\s*var\(--tn-card-alt\)/)
+    expect(item).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-fg\)/)
+    const badge = ruleBody(indexCss, '.tn-packs-badge')
+    expect(badge).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-ok\)/)
+    expect(badge).toMatch(/background-color\s*:\s*var\(--tn-ok-bg\)/)
+    expect(badge).toMatch(/border\s*:[^;]*var\(--tn-ok-border\)/)
+    expect(ruleBody(indexCss, '.tn-packs-badge[hidden]')).toMatch(/display\s*:\s*none/)
+    expect(ruleBody(indexCss, '.tn-packs-progress[hidden]')).toMatch(/display\s*:\s*none/)
+    expect(ruleBody(indexCss, '.tn-packs-btn[hidden]')).toMatch(/display\s*:\s*none/)
+    const btn = ruleBody(indexCss, '.tn-packs-btn')
+    expect(btn).toMatch(/background-color\s*:\s*var\(--tn-btn-bg\)/)
+    expect(btn).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-btn-fg\)/)
+    expect(ruleBody(indexCss, '.tn-packs-btn:disabled')).toMatch(/background-color\s*:\s*var\(--tn-disabled-bg\)/)
+    expect(ruleBody(indexCss, '.tn-packs-download')).toMatch(/background-color\s*:\s*var\(--tn-btn-bg-primary\)/)
+    const del = ruleBody(indexCss, '.tn-packs-delete')
+    expect(del).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-err\)/)
+    expect(del).toMatch(/border-color\s*:\s*var\(--tn-err\)/)
+    expect(ruleBody(indexCss, '.tn-packs-status[data-kind="ok"]')).toMatch(/color\s*:\s*var\(--tn-ok\)/)
+    expect(ruleBody(indexCss, '.tn-packs-status[data-kind="error"]')).toMatch(/color\s*:\s*var\(--tn-err\)/)
+    expect(ruleBody(indexCss, '.tn-packs-toggle')).toMatch(/accent-color\s*:\s*var\(--tn-accent\)/)
+  })
+
+  it('오프라인 도로 팩 글자·경계 대비 — AA 4.5:1 / 3:1 이상', () => {
+    const text: Array<[string, string]> = [
+      ['--tn-fg', '--tn-card'],
+      ['--tn-fg', '--tn-card-alt'],
+      ['--tn-muted', '--tn-card'],
+      ['--tn-muted', '--tn-card-alt'],
+      ['--tn-ok', '--tn-ok-bg'],
+      ['--tn-err', '--tn-card'],
+      ['--tn-err', '--tn-card-alt'],
+      ['--tn-err', '--tn-btn-bg'],
+      ['--tn-fg', '--tn-btn-bg'],
+      ['--tn-fg', '--tn-btn-bg-primary'],
+      ['--tn-disabled-fg', '--tn-disabled-bg'],
+    ]
+    for (const [fg, bg] of text) expect(contrast(T[fg], T[bg]), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+    const borders: Array<[string, string]> = [
+      ['--tn-border-strong', '--tn-card'],
+      ['--tn-border-strong', '--tn-card-alt'],
+      ['--tn-border-strong', '--tn-bg'],
+      ['--tn-ok-border', '--tn-ok-bg'],
+      ['--tn-err', '--tn-btn-bg'],
+      ['--tn-border-primary', '--tn-btn-bg-primary'],
+    ]
+    for (const [a, b] of borders) expect(contrast(T[a], T[b]), `${a} on ${b}`).toBeGreaterThanOrEqual(3)
+  })
+})

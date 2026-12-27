@@ -1,0 +1,449 @@
+/**
+ * v0.5.2 — 휴대폰 WebView `[오프라인 도로 팩]` 설정 화면 (진단 페이지·도보 경로 설정과 분리된 별도 섹션).
+ *
+ *  - `자동 도로 정보 받기 (OFM 실시간)` ON/OFF 토글 (기본 ON · `RoadSettingsStore`)
+ *  - 저장 용량 `사용량 / 50.0 MB` + best-effort 안내
+ *  - 해외 주요 여행지 목록: 국기 · 도시명 · 예상 용량 · `저장됨` 배지 · 진행률 `% / MB` · `다운로드` / `다시 받기` / `삭제`
+ *  - 하단 attribution: `© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles`
+ *  - 다크모드 고대비(AA 4.5:1+) — index.html 의 `--tn-*` 토큰만 쓴다.
+ *  - 모든 글자는 textContent 로만 넣는다(HTML 해석 없음).
+ */
+import type { RoadSettingsStore } from './core/roads-settings.ts'
+import { OFFLINE_ROADS_MAX_BYTES } from './config.ts'
+import {
+  canStorePack,
+  formatMb,
+  storedPackUpToDate,
+  type OfflineRoadPackStore,
+  type RoadsRegion,
+  type RoadsRegionsManifest,
+  type StoredRoadPackMeta,
+} from './data/roads-regions.ts'
+import { resolveLanguage, type Lang } from './i18n/index.ts'
+
+export interface PhoneRoadPacksDeps {
+  lang?: string
+  /** 지역 카탈로그 (loader.loadRoadsRegionsManifest) */
+  loadCatalog: () => Promise<RoadsRegionsManifest | null>
+  /** 번들 파일 1개 다운로드 (loader.fetchRoadRegionFile) */
+  fetchFile: (file: string, signal?: AbortSignal) => Promise<Uint8Array>
+  store: OfflineRoadPackStore
+  settings: RoadSettingsStore
+  onChanged?: () => void
+  now?: () => number
+}
+
+export interface PhoneRoadPacksView {
+  root: HTMLElement
+  refresh(): void
+  destroy(): void
+}
+
+interface PacksText {
+  title: string
+  lead: string
+  toggle: string
+  toggleNote: string
+  usage: string
+  bestEffort: string
+  saved: string
+  download: string
+  redownload: string
+  delete: string
+  progress: string
+  failed: string
+  noSpace: string
+  deleted: string
+  savedOk: string
+  loading: string
+  loadFailed: string
+  noRegions: string
+  attribution: string
+}
+
+export const ROAD_PACKS_TEXT: Record<Lang, PacksText> = {
+  ko: {
+    title: '오프라인 도로 팩',
+    lead: '해외 여행지의 간선 도로 약도를 휴대폰에 저장해 두면 인터넷이 없어도 안경 약도에 도로가 표시돼요.',
+    toggle: '자동 도로 정보 받기 (OFM 실시간)',
+    toggleNote: '켜면 해외에서 OpenFreeMap 도로 타일을 받아 약도를 그려요. 끄면 저장된 오프라인 팩만 사용하고, 없으면 점 약도로 안내해요.',
+    usage: '사용량 {used} / {cap} MB',
+    bestEffort: '기기 저장공간 정리 시 삭제될 수 있으며 다시 받을 수 있습니다.',
+    saved: '저장됨',
+    download: '다운로드',
+    redownload: '다시 받기',
+    delete: '삭제',
+    progress: '{pct}% · {mb} / {total} MB',
+    failed: '받기 실패 · 다시 시도',
+    noSpace: '저장 공간이 부족해요. 다른 지역을 삭제한 뒤 다시 시도해 주세요.',
+    deleted: '{city} 팩을 삭제했어요.',
+    savedOk: '{city} 팩을 저장했어요.',
+    loading: '지역 목록을 불러오는 중…',
+    loadFailed: '지역 목록을 불러오지 못했어요. 연결을 확인해 주세요.',
+    noRegions: '저장할 수 있는 지역이 없어요.',
+    attribution: '© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles',
+  },
+  en: {
+    title: 'Offline road packs',
+    lead: 'Save the main-road sketch of an overseas city on this phone, and the glasses road sketch still works without internet.',
+    toggle: 'Download road data automatically (OpenFreeMap live)',
+    toggleNote: 'On: overseas, road tiles are fetched from OpenFreeMap to draw the sketch. Off: only saved offline packs are used, otherwise the dot sketch is shown.',
+    usage: 'Used {used} / {cap} MB',
+    bestEffort: 'May be removed when the device clears storage — you can download it again.',
+    saved: 'Saved',
+    download: 'Download',
+    redownload: 'Download again',
+    delete: 'Delete',
+    progress: '{pct}% · {mb} / {total} MB',
+    failed: 'Download failed · retry',
+    noSpace: 'Not enough storage. Delete another city and try again.',
+    deleted: 'Deleted the {city} pack.',
+    savedOk: 'Saved the {city} pack.',
+    loading: 'Loading the city list…',
+    loadFailed: 'Could not load the city list. Check your connection.',
+    noRegions: 'No city packs are available.',
+    attribution: '© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles',
+  },
+  ja: {
+    title: 'オフライン道路パック',
+    lead: '海外の都市の幹線道路略図をスマホに保存しておくと、インターネットがなくてもグラスの略図に道路が表示されます。',
+    toggle: '道路データを自動取得（OpenFreeMap リアルタイム）',
+    toggleNote: 'オンにすると海外で OpenFreeMap の道路タイルを取得して略図を描きます。オフにすると保存済みのオフラインパックのみを使い、なければ点の略図になります。',
+    usage: '使用量 {used} / {cap} MB',
+    bestEffort: '端末の空き容量整理で削除されることがあります。再ダウンロードできます。',
+    saved: '保存済み',
+    download: 'ダウンロード',
+    redownload: '再ダウンロード',
+    delete: '削除',
+    progress: '{pct}% · {mb} / {total} MB',
+    failed: '失敗 · 再試行',
+    noSpace: '空き容量が不足しています。他の地域を削除してからお試しください。',
+    deleted: '{city} パックを削除しました。',
+    savedOk: '{city} パックを保存しました。',
+    loading: '地域一覧を読み込み中…',
+    loadFailed: '地域一覧を読み込めませんでした。接続を確認してください。',
+    noRegions: '保存できる地域がありません。',
+    attribution: '© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles',
+  },
+}
+
+function fillTemplate(tpl: string, params: Record<string, string | number>): string {
+  let out = tpl
+  for (const [k, v] of Object.entries(params)) out = out.split(`{${k}}`).join(String(v))
+  return out
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag)
+  if (className) node.className = className
+  if (text != null) node.textContent = text
+  return node
+}
+
+interface RegionRow {
+  region: RoadsRegion
+  li: HTMLLIElement
+  flag: HTMLSpanElement
+  city: HTMLSpanElement
+  size: HTMLSpanElement
+  badge: HTMLSpanElement
+  progress: HTMLDivElement
+  downloadBtn: HTMLButtonElement
+  redownloadBtn: HTMLButtonElement
+  deleteBtn: HTMLButtonElement
+}
+
+interface BusyState {
+  done: number
+  total: number
+  controller: AbortController
+}
+
+export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacksDeps): PhoneRoadPacksView {
+  const lang = resolveLanguage(deps.lang) as Lang
+  const T = ROAD_PACKS_TEXT[lang]
+  const now = deps.now ?? (() => Date.now())
+  container.replaceChildren()
+
+  const root = el('section', 'tn-packs')
+  root.setAttribute('aria-labelledby', 'tn-packs-title')
+  const title = el('h2', 'tn-packs-title', T.title)
+  title.id = 'tn-packs-title'
+  const lead = el('p', 'tn-packs-lead', T.lead)
+
+  // 자동 받기 토글
+  const toggleRow = el('div', 'tn-packs-toggle-row')
+  const toggleLabel = el('label', 'tn-packs-toggle-label')
+  const toggle = el('input', 'tn-packs-toggle')
+  toggle.type = 'checkbox'
+  const toggleText = el('span', 'tn-packs-toggle-text', T.toggle)
+  toggleLabel.append(toggle, toggleText)
+  const toggleNote = el('p', 'tn-packs-note', T.toggleNote)
+  toggleRow.append(toggleLabel, toggleNote)
+
+  // 저장 용량 + best-effort
+  const usage = el('div', 'tn-packs-usage', '')
+  usage.setAttribute('role', 'status')
+  usage.setAttribute('aria-live', 'polite')
+  const bestEffort = el('p', 'tn-packs-note', T.bestEffort)
+
+  // 목록 상태 메시지
+  const status = el('div', 'tn-packs-status', '')
+  status.setAttribute('role', 'status')
+  status.setAttribute('aria-live', 'polite')
+
+  const list = el('ul', 'tn-packs-list')
+  const attr = el('p', 'tn-packs-attr', T.attribution)
+
+  root.append(title, lead, toggleRow, usage, bestEffort, status, list, attr)
+  container.appendChild(root)
+
+  let catalog: RoadsRegionsManifest | null = null
+  let catalogState: 'loading' | 'ok' | 'error' = 'loading'
+  const rows = new Map<string, RegionRow>()
+  const busy = new Map<string, BusyState>()
+  const errors = new Map<string, string>()
+  let usedBytes = 0
+  let metas = new Map<string, StoredRoadPackMeta>()
+  let destroyed = false
+
+  function setStatus(text: string, kind: 'neutral' | 'ok' | 'error' = 'neutral'): void {
+    status.textContent = text
+    status.dataset.kind = kind
+  }
+
+  function regionLabel(r: RoadsRegion): string {
+    return r.name[lang] || r.name.en || r.id
+  }
+
+  function setProgress(row: RegionRow, b: BusyState): void {
+    const pct = b.total > 0 ? Math.max(0, Math.min(100, Math.round((b.done / b.total) * 100))) : 0
+    row.progress.textContent = fillTemplate(T.progress, {
+      pct,
+      mb: formatMb(b.done),
+      total: formatMb(b.total),
+    })
+    row.progress.hidden = false
+  }
+
+  function buildRow(region: RoadsRegion): RegionRow {
+    const li = el('li', 'tn-packs-item')
+    li.dataset.region = region.id
+    li.dataset.stored = 'false'
+    const head = el('div', 'tn-packs-head')
+    const flag = el('span', 'tn-packs-flag', region.flag)
+    flag.setAttribute('aria-hidden', 'true')
+    const city = el('span', 'tn-packs-city', regionLabel(region))
+    const size = el('span', 'tn-packs-size', `${formatMb(region.bytes)} MB`)
+    const badge = el('span', 'tn-packs-badge', T.saved)
+    badge.hidden = true
+    head.append(flag, city, size, badge)
+    const progress = el('div', 'tn-packs-progress', '')
+    progress.hidden = true
+    const actions = el('div', 'tn-packs-actions')
+    const downloadBtn = el('button', 'tn-packs-btn tn-packs-download', T.download)
+    downloadBtn.type = 'button'
+    const redownloadBtn = el('button', 'tn-packs-btn tn-packs-redownload', T.redownload)
+    redownloadBtn.type = 'button'
+    const deleteBtn = el('button', 'tn-packs-btn tn-packs-delete', T.delete)
+    deleteBtn.type = 'button'
+    actions.append(downloadBtn, redownloadBtn, deleteBtn)
+    li.append(head, progress, actions)
+    const row: RegionRow = { region, li, flag, city, size, badge, progress, downloadBtn, redownloadBtn, deleteBtn }
+    downloadBtn.addEventListener('click', () => void downloadPack(region.id))
+    redownloadBtn.addEventListener('click', () => void downloadPack(region.id))
+    deleteBtn.addEventListener('click', () => void deletePack(region.id))
+    return row
+  }
+
+  function renderRows(): void {
+    list.replaceChildren()
+    rows.clear()
+    if (catalogState === 'loading') {
+      setStatus(T.loading, 'neutral')
+      return
+    }
+    if (catalogState === 'error' || !catalog) {
+      setStatus(T.loadFailed, 'error')
+      return
+    }
+    if (catalog.regions.length === 0) {
+      setStatus(T.noRegions, 'neutral')
+      return
+    }
+    for (const region of catalog.regions) {
+      const row = buildRow(region)
+      rows.set(region.id, row)
+      list.appendChild(row.li)
+    }
+  }
+
+  function refresh(): void {
+    if (destroyed) return
+    toggle.checked = deps.settings.autoLive
+    usage.textContent = fillTemplate(T.usage, {
+      used: formatMb(usedBytes),
+      cap: formatMb(deps.store.maxBytes ?? OFFLINE_ROADS_MAX_BYTES),
+    })
+    if (!catalog) {
+      if (catalogState !== 'loading') setStatus(T.loadFailed, 'error')
+      return
+    }
+    for (const region of catalog.regions) {
+      const row = rows.get(region.id)
+      if (!row) continue
+      const meta = metas.get(region.id) ?? null
+      const stored = storedPackUpToDate(meta, region, catalog.version)
+      const b = busy.get(region.id)
+      row.li.dataset.stored = stored ? 'true' : 'false'
+      row.li.dataset.busy = b ? 'true' : 'false'
+      row.badge.hidden = !stored
+      row.downloadBtn.hidden = stored || !!b
+      row.redownloadBtn.hidden = !stored || !!b
+      row.deleteBtn.hidden = !stored
+      row.downloadBtn.disabled = !!b
+      row.redownloadBtn.disabled = !!b
+      row.deleteBtn.disabled = !!b
+      if (b) {
+        setProgress(row, b)
+      } else {
+        row.progress.hidden = true
+        const err = errors.get(region.id)
+        row.progress.textContent = err ? err : ''
+        if (err) row.progress.hidden = false
+      }
+    }
+  }
+
+  async function reloadStore(): Promise<void> {
+    try {
+      usedBytes = await deps.store.bytesUsed()
+    } catch {
+      usedBytes = 0
+    }
+    try {
+      const listMeta = await deps.store.listMeta()
+      metas = new Map(listMeta.map((m) => [m.id, m]))
+    } catch {
+      metas = new Map()
+    }
+  }
+
+  async function downloadPack(id: string): Promise<void> {
+    if (!catalog || busy.has(id)) return
+    const region = catalog.regions.find((r) => r.id === id)
+    if (!region) return
+    const meta = metas.get(id) ?? null
+    const stored = storedPackUpToDate(meta, region, catalog.version)
+    const replacing = stored ? (meta?.bytes ?? 0) : 0
+    if (!canStorePack(usedBytes, region.bytes, deps.store.maxBytes, replacing)) {
+      errors.set(id, T.noSpace)
+      setStatus(T.noSpace, 'error')
+      refresh()
+      return
+    }
+    errors.delete(id)
+    const controller = new AbortController()
+    const b: BusyState = { done: 0, total: region.bytes, controller }
+    busy.set(id, b)
+    setStatus(regionLabel(region), 'neutral')
+    refresh()
+    try {
+      if (stored) await deps.store.deletePack(id) // 다시 받기 — 기존 팩을 지우고 새로 받는다
+      const files: string[] = []
+      let done = 0
+      for (const f of region.files) {
+        const bytes = await deps.fetchFile(f.f, controller.signal)
+        if (controller.signal.aborted) throw new Error('aborted')
+        await deps.store.putBundle(id, f.f, bytes)
+        done += bytes.byteLength
+        files.push(f.f)
+        b.done = done
+        const row = rows.get(id)
+        if (row) setProgress(row, b)
+      }
+      await deps.store.putMeta({ id, version: catalog.version, bytes: done, files, downloadedAt: now() })
+      busy.delete(id)
+      await reloadStore()
+      setStatus(fillTemplate(T.savedOk, { city: regionLabel(region) }), 'ok')
+      refresh()
+      deps.onChanged?.()
+    } catch (e) {
+      busy.delete(id)
+      const aborted = controller.signal.aborted || (e instanceof Error && e.message === 'aborted')
+      if (!aborted) {
+        try {
+          await deps.store.deletePack(id) // 부분 저장 정리
+        } catch {
+          /* ignore */
+        }
+        errors.set(id, T.failed)
+        setStatus(T.failed, 'error')
+      }
+      await reloadStore()
+      refresh()
+      deps.onChanged?.()
+    }
+  }
+
+  async function deletePack(id: string): Promise<void> {
+    if (!catalog || busy.has(id)) return
+    const region = catalog.regions.find((r) => r.id === id)
+    if (!region) return
+    try {
+      await deps.store.deletePack(id)
+      errors.delete(id)
+      await reloadStore()
+      setStatus(fillTemplate(T.deleted, { city: regionLabel(region) }), 'neutral')
+    } catch {
+      setStatus(T.failed, 'error')
+    }
+    refresh()
+    deps.onChanged?.()
+  }
+
+  toggle.addEventListener('change', () => {
+    void deps.settings.setAutoLive(toggle.checked === true).then(() => {
+      refresh()
+      deps.onChanged?.()
+    })
+  })
+
+  // 첫 렌더: 토글·용량 표시 → 카탈로그 로드 → 목록
+  refresh()
+  void (async () => {
+    await reloadStore()
+    refresh()
+    try {
+      const cat = await deps.loadCatalog()
+      if (destroyed) return
+      if (!cat) {
+        catalogState = 'error'
+        catalog = null
+      } else {
+        catalog = cat
+        catalogState = 'ok'
+      }
+    } catch {
+      if (destroyed) return
+      catalogState = 'error'
+      catalog = null
+    }
+    renderRows()
+    await reloadStore()
+    refresh()
+  })()
+
+  return {
+    root,
+    refresh() {
+      void reloadStore().then(() => refresh())
+    },
+    destroy() {
+      destroyed = true
+      for (const b of busy.values()) b.controller.abort()
+      busy.clear()
+      root.remove()
+    },
+  }
+}

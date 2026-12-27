@@ -14,7 +14,7 @@
  *  - 상세: 카드(이름 + 방향/거리/상태) + 본문 ≤3줄 + 구분선 + 출처 ≤2줄 + 힌트(y=252 tc1) = 텍스트 8줄 이내(스크롤 없음).
  *  - 목록: 헤더 + 구분선 + 5줄 + 힌트(y=252 tc1).
  * v0.5.1 — 힌트 문구는 제스처 계약 v1(탭=핵심 행동 · 더블탭=뒤로 · 탭 후 길게=OS 메뉴) 기준으로 짧게 유지한다.
- *  - 상세 힌트 `탭: 이동 · 더블탭: 뒤로`, 이동 직선·키 있음 `탭: 길 따라`, 키 없음 `탭: 키 안내`, 길 따라 `탭: 재탐색`.
+ *  - 상세 힌트 `탭: 이동 · 더블탭: 뒤로`, 이동 직선·키 있음 `탭: 경로 탐색`, 키 없음 `탭: 키 안내`, 경로 탐색 `탭: 재탐색`.
  */
 import type { DisplayFacility } from '../core/dedupe.ts'
 import type { NearbyFacility } from '../core/pack.ts'
@@ -424,6 +424,48 @@ export function buildLoadingView(lang: string): { title: string; state: string; 
     state: fitLinePx(t(l, 'loading'), 520),
     bar: '▁▂▃▄▅▆▇█▇▆▅▄▃▂▁',
   }
+}
+
+// ------------------------------------------------------------------ v0.5.2 로딩 화면 안내 2줄(가운데 정렬)
+
+/** 로딩 안내 한 줄의 글자 폭 예산(px) — 자동 줄바꿈으로 어절이 잘리지 않아야 한다 */
+export const LOADING_NOTICE_MAX_PX = 560
+/** 한 줄 텍스트 컨테이너에 주는 좌우 여유(px) — 실측 폭보다 넉넉하게 주어 자동 줄바꿈을 막는다 */
+export const LOADING_NOTICE_PAD_PX = 8
+
+export interface LoadingNoticeLine {
+  /** 한 줄 텍스트(확정 문구, 앞뒤 공백 없음) */
+  text: string
+  /** 실측 글자 폭(px, G2 폰트 실측표) */
+  textW: number
+  /** 가운데 정렬용 컨테이너 x — (576 - textW) / 2 */
+  x: number
+  /** 컨테이너 폭(px) — textW + 여유 */
+  w: number
+}
+
+/**
+ * v0.5.2 로딩 화면 안내 — 확정 2줄 문구를 **어절(단어) 단위 줄바꿈**으로 미리 나눈 그대로 쓰고,
+ * 줄마다 실측 글자 폭으로 컨테이너 x 를 잡아 **가운데 정렬**한다(줄별 텍스트 컨테이너 2개).
+ * 반환값의 `fits` 는 두 줄 모두 글자 폭 예산(560px) 안에 들어가고, 한 줄 자동 줄바꿈이 일어나지 않으며,
+ * 어절 중간에서 끊기지 않았음을 뜻한다.
+ */
+export function buildLoadingNotice(lang: string): { lines: LoadingNoticeLine[]; fits: boolean } {
+  const l = glassesLanguage(lang)
+  const raw = [t(l, 'loadingNotice1'), t(l, 'loadingNotice2')]
+  let fits = true
+  const lines = raw.map((s) => {
+    const text = String(s ?? '').replace(/\s+/g, ' ').trim()
+    const textW = textWidthPx(text)
+    const w = Math.min(SCREEN_WIDTH, textW + LOADING_NOTICE_PAD_PX)
+    const x = Math.max(0, Math.floor((SCREEN_WIDTH - textW) / 2))
+    if (textW > LOADING_NOTICE_MAX_PX || wrapTextPx(text, LOADING_NOTICE_MAX_PX).length !== 1) fits = false
+    // 어절 중간에서 끊기지 않았는지 — 줄 끝·줄 시작에 공백이 없고, 공백 언어(en)는 두 줄을 이으면 한 문장이 된다
+    if (text !== String(s ?? '').trim()) fits = false
+    return { text, textW, x, w }
+  })
+  if (lines.some((ln) => ln.w > SCREEN_WIDTH || ln.x < 0)) fits = false
+  return { lines, fits }
 }
 
 /** 상세 텍스트 줄 수(테스트·검증용) */

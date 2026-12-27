@@ -34,7 +34,7 @@
   <h1>Attribution and credits</h1>
   <p class="muted">Toilet Nav is an unofficial, non-commercial open-source project. It is <strong>not
   affiliated with, sponsored by, or endorsed by</strong> Even Realities, OpenStreetMap, Seoul Metropolitan Government,
-  or any data provider listed below. Data version: <code>2026.12.27.3</code> (global spatial index added; packs unchanged from <code>2026.12.27.2</code>).</p>
+  or any data provider listed below. Data version: <code>2026.12.27.4</code> (overseas offline road packs <code>roads/regions/</code> added; <code>odbl/</code> and <code>roads/kr/</code> unchanged from <code>2026.12.27.3</code>).</p>
 
   <h2>1. Where attribution appears in the app</h2>
   <div class="card">
@@ -60,8 +60,15 @@ https://www.openstreetmap.org/copyright</pre>
     <code>https://cheumbu.github.io/toilet-nav/odbl/</code> (<a href="odbl/manifest.json">manifest.json</a>) and released under the
     <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License 1.0</a> (Share-Alike).
     If you publicly use an adapted version of this database, you must also offer that adapted database under ODbL 1.0.</p>
-    <p>The road-sketch packs under <a href="roads/kr/"><code>roads/kr/</code></a> come from OpenStreetMap and carry the same ODbL 1.0 terms
-    (<a href="roads/kr/manifest.json">manifest.json</a>).</p>
+    <p>The road-sketch packs under <a href="roads/kr/"><code>roads/kr/</code></a> and the overseas travel-destination packs under
+    <a href="roads/regions/"><code>roads/regions/</code></a> come from OpenStreetMap and carry the same ODbL 1.0 terms
+    (<a href="roads/kr/manifest.json">roads/kr/manifest.json</a> · <a href="roads/regions/manifest.json">roads/regions/manifest.json</a>).</p>
+    <h3>OpenFreeMap — live overseas road tiles (v0.5.2)</h3>
+    <pre>© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles</pre>
+    <p>Outside Korea, while the automatic road layer is on (default; can be turned off in the phone <code>[오프라인 도로 팩]</code> section),
+    the app fetches z13 vector tiles from <code>https://tiles.openfreemap.org</code> (OpenFreeMap, built on the OpenMapTiles schema; data
+    © OpenStreetMap contributors, ODbL). Tiles are parsed in memory for the sketch only and are not stored on this site. The same credit
+    line appears at the bottom of the phone <code>[오프라인 도로 팩]</code> section.</p>
     <p class="muted">Coverage: 533,304 facilities in 446 packs across 212 region codes (OpenStreetMap <code>amenity=toilets</code>
     queried for 216 country areas, plus Korean public datasets with no usage restrictions below). The global spatial index
     (<code>odbl/geoindex.&lt;sha12&gt;.json.gz</code>, 40,530 cells of 0.25°, generated from the same packs' tiles) is ODbL 1.0 as well.</p>
@@ -127,9 +134,12 @@ https://www.openstreetmap.org/copyright</pre>
       <strong>TMAP</strong> — SK open API (<a href="https://openapi.sk.com/">openapi.sk.com</a>, pedestrian routes via
       <code>https://apis.openapi.sk.com</code>). Route responses are shown only in the session — not stored, not merged into the static data packs.
       The app bundles no developer key and creates no keys on the user's behalf.</li>
-    <li><strong>Web companion build only</strong> (kept in the source tree, <em>not included in the v0.2.0 G2 package</em>):
-      <strong>OpenFreeMap</strong> — <a href="https://openfreemap.org">openfreemap.org</a> (map style, tiles, glyphs, sprites;
-      data © OpenStreetMap contributors, ODbL; OpenMapTiles schema) and <strong>MapLibre GL JS</strong> — BSD-3-Clause
+    <li><strong>G2 build (v0.5.2) — OpenFreeMap live road tiles (overseas, automatic road layer on):</strong>
+      <strong>OpenFreeMap</strong> — <a href="https://openfreemap.org">openfreemap.org</a> (z13 vector tiles and the TileJSON;
+      data © OpenStreetMap contributors, ODbL; OpenMapTiles schema), parsed with <strong>pbf</strong> and
+      <strong>@mapbox/vector-tile</strong> (BSD-3-Clause).</li>
+    <li><strong>Web companion build only</strong> (kept in the source tree, not in the G2 package):
+      <strong>OpenFreeMap</strong> map style, glyphs and sprites, and <strong>MapLibre GL JS</strong> — BSD-3-Clause
       (<a href="https://github.com/maplibre/maplibre-gl-js">github.com/maplibre/maplibre-gl-js</a>).</li>
   </ul>
 

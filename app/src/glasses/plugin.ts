@@ -3,7 +3,7 @@
  *
  * 화면 흐름: 목록(가까운 순 5줄) → 상세(카드·본문·출처) → 이동(큰 픽셀 화살표 다이얼 + heading-up 약도) → `도착 · 주변 확인`
  *  - **제스처 계약 v1(v0.5.1, Interaction Contract)**:
- *    · 탭 = 그 화면의 핵심 정방향 행동 1개(목록 열기 · 상세 이동 시작 · 이동 직선=키 안내/길 따라 · 길 따라=재탐색 · 메시지 재시도·확장).
+ *    · 탭 = 그 화면의 핵심 정방향 행동 1개(목록 열기 · 상세 이동 시작 · 이동 직선=키 안내/경로 탐색 · 경로 탐색=재탐색 · 메시지 재시도·확장).
  *    · 더블탭 = 한 단계 뒤로(상세→목록 · 이동→상세, 요청 중이면 요청 취소 후 상세). **루트(목록·로딩·메시지)에서만** shutDownPageContainer(1) 종료 확인.
  *    · 탭 후 길게 = OS 컨텍스트 메뉴(menuObject) — 화면별 보조 액션. 모든 create/rebuild payload에 강제 포함.
  *    · 단독 롱프레스(9·10)는 기록만. FOREGROUND_EXIT(5)를 종료·초기화로 쓰지 않는다(종료 대화상자 취소 표시로만).
@@ -94,6 +94,7 @@ import {
   buildDetailView,
   buildListRows,
   buildListView,
+  buildLoadingNotice,
   buildLoadingView,
   buildMessageView,
   buildMoveBody,
@@ -143,8 +144,12 @@ export interface ToiletPluginDeps {
   bridge: GlassesBridgeLike
   /** 주변 시설(레이어 로더 결과 — 표시 묶음 포함). radiusM 반경 기준. */
   loadFacilities: (lat: number, lon: number, radiusM?: number) => Promise<LoadedFacilities>
-  /** 약도 도로선(현재 위치 주변). null/실패 → 점 약도 fallback */
-  loadRoadLines?: (lat: number, lon: number) => Promise<RoadLine[] | null>
+  /** 약도 도로선(현재 위치 주변). null/실패 → 점 약도 fallback. v0.5.2: spanM·signal(취소) 선택 인자 */
+  loadRoadLines?: (
+    lat: number,
+    lon: number,
+    opts?: { spanM?: number; signal?: AbortSignal },
+  ) => Promise<RoadLine[] | null>
   lang?: string
   now?: () => Date
   imperial?: boolean
@@ -255,7 +260,7 @@ export const CID = {
   // 목록
   listHeader: 1, listSep: 2, list: 3, listHint: 4,
   // 로딩
-  loadingTitle: 1, loadingState: 2, loadingBar: 3, loadingHint: 4,
+  loadingTitle: 1, loadingState: 2, loadingBar: 3, loadingHint: 4, loadingNotice1: 5, loadingNotice2: 6,
   // 메시지
   msgCard: 1, msgHint: 2,
   // 상세
@@ -496,6 +501,10 @@ export class ToiletGlassesPlugin {
   private sketchHeading: number | null = null
   private roadCacheKey = ''
   private roadLines: RoadLine[] | null | undefined = undefined
+  /** v0.5.2 — 비동기 도로선 요청 세대 번호 · 진행 중인 중심 키 · 취소 신호(점 약도 먼저 → 도로 약도 교체) */
+  private roadFetchSeq = 0
+  private roadPendingKey = ''
+  private roadAbort: AbortController | null = null
   private dialModel: DialModel | null = null
   private prevArrowIndex: number | null = null
   private moveStartDistanceM: number | null = null
@@ -793,6 +802,7 @@ export class ToiletGlassesPlugin {
     this.imageTimer = null
     this.exitPending = false
     this.pendingImages.clear()
+    this.cancelRoadFetch()
     this.routingManager.cancelRoute()
     void this.bridge.stopAppLocationUpdates?.().catch(() => false)
   }
@@ -1065,24 +1075,34 @@ export class ToiletGlassesPlugin {
     return `${Math.round(loc.latitude * 1e4)}_${Math.round(loc.longitude * 1e4)}`
   }
 
-  /** 약도 모델 생성(위치·대상·축척·heading 스냅샷) — 도로선은 같은 위치면 캐시를 쓴다 */
+  /**
+   * 약도 모델을 즉시 만든다(도로선은 같은 위치면 캐시). v0.5.2 — 도로선이 아직 없으면
+   * 점 약도를 먼저 보여 주고, 비동기 요청이 끝나면 도로 약도로 교체한다(오프라인/실패 시 점 약도 유지).
+   */
   private async prepareSketch(entry: NearbyFacility<DisplayFacility>, heading: number | null): Promise<void> {
     const loc = this.location!
     const center = { lat: loc.latitude, lon: loc.longitude }
     const centerKey = this.centerKeyFor(loc)
+    const span = sketchSpanForDistance(entry.distanceM)
     let lines: RoadLine[] | null = null
+    let haveLines = false
     if (this.roadLines !== undefined && this.roadCacheKey === centerKey) {
       lines = this.roadLines
-    } else {
-      try {
-        lines = this.deps.loadRoadLines ? await this.deps.loadRoadLines(center.lat, center.lon) : null
-      } catch {
-        lines = null
-      }
-      this.roadCacheKey = centerKey
-      this.roadLines = lines
+      haveLines = true
     }
-    const span = sketchSpanForDistance(entry.distanceM)
+    this.applySketch(entry, center, centerKey, span, heading, lines)
+    if (!haveLines) this.requestRoadLines(center, centerKey, span)
+  }
+
+  /** SketchModel 생성 + 키 기록(렌더 키에 도로선 유무를 포함해 점 약도 → 도로 약도 교체 시 이미지를 다시 보낸다) */
+  private applySketch(
+    entry: NearbyFacility<DisplayFacility>,
+    center: { lat: number; lon: number },
+    centerKey: string,
+    span: number,
+    heading: number | null,
+    lines: RoadLine[] | null,
+  ): void {
     this.sketch = buildSketchModel({
       center,
       self: center,
@@ -1097,7 +1117,65 @@ export class ToiletGlassesPlugin {
     this.sketchCenterKey = centerKey
     this.sketchSpan = span
     this.sketchHeading = heading
-    this.sketchKey = `${centerKey}|${entry.facility.id}|${span}|${heading == null ? 'N' : Math.round(heading)}`
+    const roadTag = lines && lines.length > 0 ? `R${lines.length}` : 'D'
+    this.sketchKey = `${centerKey}|${entry.facility.id}|${span}|${heading == null ? 'N' : Math.round(heading)}|${roadTag}`
+  }
+
+  /**
+   * v0.5.2 — 도로선 비동기 로드(한국 roads/kr → 휴대폰 오프라인 팩 → OpenFreeMap 실시간 z13 → null).
+   * 요청 세대 번호와 AbortSignal 로 경쟁을 막는다 — 늦게 온 옛 응답은 현재 약도를 덮지 않는다.
+   */
+  private requestRoadLines(center: { lat: number; lon: number }, centerKey: string, span: number): void {
+    if (this.roadPendingKey === centerKey) return
+    const load = this.deps.loadRoadLines
+    if (!load) {
+      this.roadCacheKey = centerKey
+      this.roadLines = null
+      return
+    }
+    const seq = ++this.roadFetchSeq
+    this.roadPendingKey = centerKey
+    try {
+      this.roadAbort?.abort()
+    } catch {
+      /* ignore */
+    }
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null
+    this.roadAbort = ctrl
+    const opts: { spanM?: number; signal?: AbortSignal } = { spanM: span }
+    if (ctrl) opts.signal = ctrl.signal
+    void Promise.resolve()
+      .then(() => load(center.lat, center.lon, opts))
+      .catch(() => null)
+      .then((lines) => {
+        if (seq !== this.roadFetchSeq) return // 늦게 온 옛 응답은 버린다
+        this.roadPendingKey = ''
+        this.roadAbort = null
+        this.roadCacheKey = centerKey
+        this.roadLines = lines ?? null
+        if (this.view !== 'move' || this.sketchCenterKey !== centerKey || !this.selectedFacility) return
+        const entry = this.selectedEntry()
+        if (!entry) return
+        if (this.moveMode === 'route' && this.routeTracker && this.routeState) {
+          // 도보 경로 모드 — 같은 위치의 경로 약도를 도로선과 함께 다시 생성한다
+          void this.refreshRoute(this.selectedFacility).then(() => this.renderPage())
+          return
+        }
+        this.applySketch(entry, center, centerKey, sketchSpanForDistance(entry.distanceM), this.currentHeading(), this.roadLines)
+        void this.renderPage()
+      })
+  }
+
+  /** 진행 중인 도로선 요청 취소(화면을 떠날 때) */
+  private cancelRoadFetch(): void {
+    this.roadFetchSeq++
+    this.roadPendingKey = ''
+    try {
+      this.roadAbort?.abort()
+    } catch {
+      /* ignore */
+    }
+    this.roadAbort = null
   }
 
   /**
@@ -1144,8 +1222,9 @@ export class ToiletGlassesPlugin {
 
   private async goBack(): Promise<PluginEventResult> {
     if (this.view === 'move') {
-      // 이동 화면을 떠나면 진행 중인 경로 요청을 취소하고 도보 경로 상태를 비운다(늦은 응답 무시).
+      // 이동 화면을 떠나면 진행 중인 경로 요청·도로선 요청을 취소하고 도보 경로 상태를 비운다(늦은 응답 무시).
       this.navEpoch++
+      this.cancelRoadFetch()
       this.routingManager.cancelRoute()
       this.resetRouteState()
       this.view = 'detail'
@@ -1163,7 +1242,7 @@ export class ToiletGlassesPlugin {
 
   // ------------------------------------------------------------------------- v0.4.0 도보 경로
   /**
-   * 도보 경로 1회 요청 — 명시적 행동(탭 · 메뉴 `길 따라 시작`/`재시도`/`경로 재탐색`)으로만.
+   * 도보 경로 1회 요청 — 명시적 행동(탭 · 메뉴 `경로 탐색`/`재시도`/`경로 재탐색`)으로만.
    * 키·동의가 없으면 1줄 안내(폰에서 키 설정)만 띄우고 직선 방향을 그대로 유지한다. 실패 시 즉시 직선 폴백.
    */
   async requestWalkingRoute(reason: 'initial' | 'reroute' = 'initial'): Promise<PluginEventResult> {
@@ -1283,20 +1362,15 @@ export class ToiletGlassesPlugin {
     this.routeState = st
     const center = { lat: loc.latitude, lon: loc.longitude }
     const centerKey = this.centerKeyFor(loc)
+    const heading = this.currentHeading()
+    const span = routeSketchSpanForDistance(st.distanceToNextStepM)
     let lines: RoadLine[] | null = null
     if (this.roadLines !== undefined && this.roadCacheKey === centerKey) {
       lines = this.roadLines
     } else {
-      try {
-        lines = this.deps.loadRoadLines ? await this.deps.loadRoadLines(center.lat, center.lon) : null
-      } catch {
-        lines = null
-      }
-      this.roadCacheKey = centerKey
-      this.roadLines = lines
+      // v0.5.2 — 경로 약도도 점 약도 먼저 → 도로선 비동기 로드 후 교체(요청 경쟁은 세대 번호로 막는다)
+      this.requestRoadLines(center, centerKey, span)
     }
-    const heading = this.currentHeading()
-    const span = routeSketchSpanForDistance(st.distanceToNextStepM)
     this.sketch = buildRouteSketchModel({
       center,
       target: { lat: facility.lat, lon: facility.lon },
@@ -1312,7 +1386,8 @@ export class ToiletGlassesPlugin {
     this.sketchCenterKey = centerKey
     this.sketchSpan = span
     this.sketchHeading = heading
-    this.sketchKey = `route|${centerKey}|${facility.id}|${span}|${heading == null ? 'N' : Math.round(heading)}|${st.nextStepIndex}|${Math.round(st.alongM / 5)}|${st.offRoute ? 1 : 0}|${st.arrived ? 1 : 0}`
+    const roadTag = lines && lines.length > 0 ? `R${lines.length}` : 'D'
+    this.sketchKey = `route|${centerKey}|${facility.id}|${span}|${heading == null ? 'N' : Math.round(heading)}|${st.nextStepIndex}|${Math.round(st.alongM / 5)}|${st.offRoute ? 1 : 0}|${st.arrived ? 1 : 0}|${roadTag}`
   }
 
   private routeActive(): boolean {
@@ -1371,11 +1446,11 @@ export class ToiletGlassesPlugin {
     if (this.view === 'move') {
       if (this.routeStatus === 'requesting') return 'ignored' // 요청 중에는 무시
       if (this.routeActive()) {
-        // 길 따라 — 이동·이탈이면 수동 재탐색(여정당 3회 제한 유지), 도착이면 무시
+        // 경로 탐색 — 이동·이탈이면 수동 재탐색(여정당 3회 제한 유지), 도착이면 무시
         if (this.routeState?.arrived) return 'ignored'
         return this.requestWalkingRoute('reroute')
       }
-      // 직선 — 키 있으면 길 따라 시작, 키 없으면 키 설정 안내(같은 요청이 no_key 폴백 안내를 띄운다)
+      // 직선 — 키 있으면 경로 탐색, 키 없으면 키 설정 안내(같은 요청이 no_key 폴백 안내를 띄운다)
       return this.requestWalkingRoute('initial')
     }
     return 'ignored' // 목록은 listEvent 인덱스로, 로딩은 무시
@@ -1469,7 +1544,7 @@ export class ToiletGlassesPlugin {
     return 'updated'
   }
 
-  /** 이동 길 따라 → 직선으로 전환 — 대상은 유지하고 직선 안내로 돌아간다. */
+  /** 이동 경로 탐색 → 직선으로 전환 — 대상은 유지하고 직선 안내로 돌아간다. */
   private async switchToDirect(): Promise<PluginEventResult> {
     if (this.view !== 'move' || !this.routeActive()) return 'ignored'
     this.routingManager.cancelRoute()
@@ -1580,12 +1655,23 @@ export class ToiletGlassesPlugin {
 
   private loadingSpec(): PageSpec {
     const v = buildLoadingView(this.lang)
+    const notice = buildLoadingNotice(this.lang)
     return {
       kind: 'loading',
       texts: [
-        { id: CID.loadingTitle, name: 'loadingTitle', x: 24, y: 90, w: 528, h: 27, content: v.title, textColor: 4 },
-        { id: CID.loadingState, name: 'loadingState', x: 24, y: 117, w: 528, h: 27, content: v.state, textColor: 3 },
-        { id: CID.loadingBar, name: 'loadingBar', x: 24, y: 153, w: 528, h: 27, content: v.bar, textColor: 3, capture: true },
+        // v0.5.2 — 로딩 안내 2줄이 들어가도록 위 묶음을 54px 올렸다(위 54px · 아래 55px 균형)
+        { id: CID.loadingTitle, name: 'loadingTitle', x: 24, y: 54, w: 528, h: 27, content: v.title, textColor: 4 },
+        { id: CID.loadingState, name: 'loadingState', x: 24, y: 81, w: 528, h: 27, content: v.state, textColor: 3 },
+        { id: CID.loadingBar, name: 'loadingBar', x: 24, y: 108, w: 528, h: 27, content: v.bar, textColor: 3, capture: true },
+        // v0.5.2 — 가운데 정렬 2줄 안내(어절 단위 줄바꿈 확정 문구, 실측 폭으로 컨테이너 x 를 잡는다 · tc3)
+        {
+          id: CID.loadingNotice1, name: 'loadingNotice1',
+          x: notice.lines[0].x, y: 143, w: notice.lines[0].w, h: 27, content: notice.lines[0].text, textColor: 3,
+        },
+        {
+          id: CID.loadingNotice2, name: 'loadingNotice2',
+          x: notice.lines[1].x, y: 170, w: notice.lines[1].w, h: 27, content: notice.lines[1].text, textColor: 3,
+        },
         // v0.5.1 — 최하단 힌트 1줄(y=252, tc1)
         { id: CID.loadingHint, name: 'loadingHint', x: 0, y: 252, w: 576, h: 27, content: fitLinePx(t(this.langOf(), 'hintLoading'), 572), textColor: 1 },
       ],
@@ -1674,7 +1760,7 @@ export class ToiletGlassesPlugin {
     const routeActive = this.routeActive() && this.routeState != null
     const l = this.langOf()
     if (routeActive) {
-      // 도보 경로 모드 — 다이얼은 다음 회전 방향·거리, dirState 는 `길 따라` 배지 + 상태
+      // 도보 경로 모드 — 다이얼은 다음 회전 방향·거리, dirState 는 `경로 탐색` 배지 + 상태
       const rt = buildRouteMoveTexts({
         lang: this.lang,
         state: this.routeState!,
@@ -1712,7 +1798,7 @@ export class ToiletGlassesPlugin {
         else if (this.routingAvailable()) hint = fitLinePx(t(l, 'hintMoveRetry'), 572) // 실패 폴백: 탭: 재시도
       } else if (this.routingAvailable()) {
         stateLines = straightBadgeStateLines(this.lang, header.state)
-        hint = fitLinePx(t(l, 'hintMoveRouteStart'), 572) // 직선·키 있음: 탭: 길 따라
+        hint = fitLinePx(t(l, 'hintMoveRouteStart'), 572) // 직선·키 있음: 탭: 경로 탐색
       }
     }
     return {

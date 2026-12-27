@@ -3,24 +3,25 @@
   "edition": "202601",
   "name": "공공 화장실 내비",
   "tagline": "가까운 공공 화장실과 약도를 안경에서",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "min_app_version": "2.2.10",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
     {
       "name": "network",
-      "desc": "Downloads the static global toilet index, toilet packs, Seoul layer and road-sketch packs from GitHub Pages (jsDelivr fallback). Only if you save your own API key and start a walking route, sends start and end coordinates directly to your chosen routing provider (HeiGIT/ORS or TMAP).",
+      "desc": "Downloads static toilet index, packs and road sketches (roads/kr, overseas city packs) from GitHub Pages (jsDelivr fallback); overseas with automatic roads on, fetches OpenFreeMap z13 tiles. With your own API key, sends start/end to HeiGIT/ORS or TMAP.",
       "whitelist": [
         "https://cheumbu.github.io",
         "https://cdn.jsdelivr.net",
+        "https://tiles.openfreemap.org",
         "https://api.heigit.org",
         "https://apis.openapi.sk.com"
       ]
     },
     {
       "name": "location",
-      "desc": "Uses your location and heading to find nearby toilets and draw the direction and sketch in memory only. Only when you enable BYOK walking directions with your own key and start a route, start and end coordinates are sent directly to your chosen routing provider."
+      "desc": "Uses location and heading in memory to find toilets and draw the direction and sketch. Overseas with automatic roads on, the z13 tile coordinates of the sketch area go to OpenFreeMap (switch off on the phone). With your own key (BYOK) and a route, start/end go to your routing provider."
     }
   ],
   "supported_languages": [

@@ -3,16 +3,16 @@
 [한국어 README](README.ko.md) · Source: `https://github.com/Cheumbu/toilet-nav` · Site: `https://cheumbu.github.io/toilet-nav/`
 
 > **Unofficial community project.** Not affiliated with or endorsed by Even Realities, OpenStreetMap, Seoul Metropolitan Government,
-> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.5.1, data `2026.12.27.3`) — public repository and Pages, plus private
-> (not public) Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 / v0.5.1 for testing on the author's own glasses.**
+> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.5.2, data `2026.12.27.4`) — public repository and Pages, plus private
+> (not public) Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 / v0.5.1 / v0.5.2 for testing on the author's own glasses.**
 
 **Toilet Nav** is a free, open-source companion app for Even Realities G2 smart glasses.
 The phone does the computing (through the Even Hub bridge); the glasses show a short list, distance and direction, and a tiny road sketch.
-No account, no ads, and **in the default mode (no API key) your exact location is never sent to or stored on a server**.
+No account, no ads, and **in the default mode (no API key) your exact location is never sent to or stored on a server** (overseas, the optional automatic road layer asks OpenFreeMap for the road tile of the sketch area — at most a 2–5 km grid cell — and can be turned off on the phone).
 The optional **walking-directions mode is BYOK** (bring your own key): if you save your own ORS/HeiGIT or TMAP key, start and end coordinates go
 **directly from your phone to that provider only when you start a route** — no developer server, no bundled key, no shared free routing server.
 
-## What it does (v0.5.1 G2 build · worldwide 212 regions · global spatial index · gesture contract v1 + BYOK walking directions)
+## What it does (v0.5.2 G2 build · worldwide 212 regions · overseas road sketch (live z13 · offline packs) · gesture contract v1 + BYOK walking directions)
 
 1. **Nearest public toilets first** — sorted from the phone's location in any of the 212 covered regions. Opening status is *hours-based*:
    derived from each facility's published schedule in its own timezone — *Hours-based open* / *Hours-based closed* /
@@ -25,14 +25,16 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
    ◎ self / ◆ facility markers joined by a 2 px dotted line, a progress bar (`To go ██▁▁`), and the
    “Sketch · not directions” notice. *Almost there · look around* inside 20–30 m, *Arrived · look around* within 20 m
    (GPS accuracy aware; never claims you are at the entrance).
-   **Gesture contract v1 (v0.5.1):** tap = the screen's single forward action (open detail · start moving · direct: key help / follow route · route: reroute · message: retry), double-tap = one step back (detail → list, move → detail; only root screens — list, loading, message — call `shutDownPageContainer(1)` exit confirmation), tap-then-hold = OS context menu (`menuObject`: to details, reroute, switch direct, refresh …), standalone long-press is recorded only, and every screen has one bottom hint line (y=252, tc1).
+   **Gesture contract v1 (v0.5.1):** tap = the screen's single forward action (open detail · start moving · direct: key help / find route · route: reroute · message: retry), double-tap = one step back (detail → list, move → detail; only root screens — list, loading, message — call `shutDownPageContainer(1)` exit confirmation), tap-then-hold = OS context menu (`menuObject`: to details, reroute, switch direct, refresh …), standalone long-press is recorded only, and every screen has one bottom hint line (y=252, tc1).
 3. **Honest labels** — wheelchair `limited` is shown as “limited use”, not “accessible”; fee unknown is “Fee unknown”;
    `access=customers` is shown as customer-only, `private`/`no` are excluded from search; when no toilet is within
    1.5 km the app says “No toilets nearby” (no automatic long-distance suggestion — expand only on user action).
 4. **Worldwide (v0.5.0)** — a **global spatial index** (`odbl/geoindex.<sha12>.json.gz`: 0.25° grid cells → pack list, built
    from the actual 0.05° pack tiles) picks the nearby packs at any coordinate, including both sides of a border (e.g. Strasbourg
    FR+DE, Bratislava SK+AT, Detroit US+CA). Korea keeps everything it had: the separate Seoul detail layer, the main-road sketch
-   and TMAP. Elsewhere the app loads only the ODbL layer (0 Seoul-layer and 0 road requests) and draws the dot sketch, labelled
+   (`roads/kr`) and TMAP. Elsewhere the app loads only the ODbL layer (0 Seoul-layer and 0 `roads/kr` requests) and supplies
+   the road sketch in three steps — **v0.5.2**: ① the **offline road pack** saved on the phone (Top 15 traveller cities,
+   `roads/regions/`) → ② **OpenFreeMap live z13** tiles (when automatic roads are on) → ③ the dot sketch, labelled
    *No road sketch · straight guide*. With a saved **ORS** key the real walking route works worldwide as well; **TMAP is Korea
    only**, so overseas it says *TMAP Korea only* and stays on the direct guide. Hong Kong and Macau have no separate region code —
    their facilities live in the `cn` region packs and are found through the same index. An ocean or desert coordinate simply shows
@@ -43,7 +45,7 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
 7. **Optional walking directions — BYOK (v0.4.0)** — the default guide (no key) is the same v0.3.0 straight-direction screen and makes
    **0 route API calls**. If you open the phone routing settings and save **your own** key for **ORS / HeiGIT** (worldwide · no card ·
    2,000/day · `api.heigit.org`) or **TMAP** (Korea only · no card · 1,000/day · `apis.openapi.sk.com`), then **tap on the glasses
-   move screen** (or `Follow route` in the tap-then-hold menu) to request a real walking route (explicit action only). The glasses switch to **`길 따라` / `Follow route`** mode:
+   move screen** (or `Find route` in the tap-then-hold menu) to request a real walking route (explicit action only). The glasses switch to **`경로 탐색` / `Find route`** mode:
    next-turn arrow dial + distance to the turn, `50m 후 우회전` instruction, heading-up route sketch (ahead route 14 · 3 px, passed
    route 6 · 2 px on the same 288×144 buffer), remaining walking distance + ETA + source (`ORS · OSM 도보경로` / `TMAP 보행자`).
    Arrival is judged by **remaining route distance** (20 m / 30 m, never claims the entrance). Failure falls back immediately to the
@@ -62,6 +64,9 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
    minimum interval). Heading uses a circular EMA (α 0.3), a 5° arrow hysteresis, a 15° minimum sketch rotation and a
    2-fix recovery rule. Rollback flags (`largeArrow` · `headingUp` · `measuredTextLayout`, default true) restore the v0.2.1
    screens.
+9. **Loading-screen notice (v0.5.2)** — the loading screen shows a two-line notice in the centre with **word-boundary line breaks and centre alignment** (ko `더 자세한 안내를 위해 휴대폰에서` / `지역 팩을 받아 두시는 걸 권장합니다.`, en `For more detailed maps, we recommend` / `downloading a region pack in the phone app.`, ja `より詳しい案内のため、スマホアプリで` / `地域パックのダウンロードをおすすめします。`). The bottom B+ hint (`Double-tap: exit`, y=252 · tc1) is unchanged.
+10. **Overseas road sketch — OpenFreeMap live z13 (v0.5.2)** — overseas (outside Korea) the app fetches **only the z13 tiles intersecting the sketch bbox** (1–4 tiles · concurrency ≤ 2 · no 3×3 bulk fetch · no z14/z15), extracts the `transportation` layer's five arterial classes (`motorway/trunk/primary/secondary/tertiary`, `ramp` → `*_link`), simplifies with Douglas-Peucker 20 m and draws the existing 288×144 4-bit sketch. Only the minimal `pbf` + `@mapbox/vector-tile` parser is bundled (no MapLibre). **Dot sketch shown immediately → replaced by the road sketch** (kept on failure/offline); no re-request on 15° rotation (memory + the general 20 MiB LRU tile cache reused); a request generation number and AbortSignal keep late responses from overwriting the current sketch. One origin added to the whitelist: `https://tiles.openfreemap.org` (data © OpenStreetMap contributors, ODbL · OpenFreeMap · OpenMapTiles).
+11. **Offline road packs + phone settings screen (v0.5.2)** — small arterial packs for **15 overseas travel destinations** (Tokyo · Osaka · Kyoto · Fukuoka · Taipei · Hong Kong · Singapore · Bangkok · Paris · London · New York · Sydney · Rome · Madrid · Berlin) are prebuilt under `roads/regions/` (15 regions · 38 bundles · 760 tiles · 352,537 lines · **2.90 MB gzip**, same encoding and DP 20 m as `roads/kr`). The phone WebView has a separate **`[오프라인 도로 팩]`** section (distinct from diagnostics and routing settings, high-contrast dark, AA 4.5:1+) with the `자동 도로 정보 받기 (OFM 실시간)` ON/OFF toggle, `사용량 / 50.0 MB`, per-city flag · name · expected size · `저장됨` badge · `% / MB` progress · `다운로드` / `다시 받기` / `삭제` buttons and the `© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles` credit. The store is a **separate IndexedDB `toilet-nav-offline-roads` (50 MiB cap)** and best-effort (the OS may clear it; just download again). With the toggle OFF no live request is sent — only saved offline packs are used.
 
 ## Architecture
 
@@ -89,13 +94,14 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
 **Phone computes, glasses display.** The G2 has no GNSS: location and heading come from the phone WebView; the glasses only draw
 the list, detail and sketch. The G2 build does not include MapLibre or request `tiles.openfreemap.org`.
 
-### Data in this repository (`site/`, data version `2026.12.27.3`)
+### Data in this repository (`site/`, data version `2026.12.27.3` + road region packs `2026.12.27.4`)
 
 | Layer (`site/...`) | Contents | Size | License |
 |---|---|---:|---|
 | `odbl/` (default) | OpenStreetMap `amenity=toilets` (216 country areas queried → 212 region codes) + Korean public datasets with no usage restrictions (MOIS, Seoul Metro, Jeju City, Busan Dongnae-gu, Busan Galmaetgil). **533,304 facilities**, 446 packs | 13.38 MB gzip | **ODbL 1.0** (© OpenStreetMap contributors) — Share-Alike |
 | `public-seoul/` (separate) | Smart Seoul Map theme 100106 + Seoul OA-22586 (+ MOIS attribute enrichment). **4,579 facilities**, 5 packs. Never merged into the ODbL database. | 0.16 MB gzip | **KOGL Type 1 (Attribution)** — 2014년 (theme 100106) / 2025년 (OA-22586) notices in `ATTRIBUTION.md` |
 | `roads/kr/` | OSM motorway–tertiary roads in Korea: **283,713 ways, 122,093 km**, Douglas-Peucker 20 m, 5,144 tiles of 0.05° in **87 bundles** | 3.36 MB gzip | **ODbL 1.0** |
+| `roads/regions/` (v0.5.2) | OSM arterial roads (same five classes + `_link`) for **15 overseas travel-city areas**: **352,537 lines · 760 tiles · 38 bundles** (Tokyo, Osaka, Kyoto, Fukuoka, Taipei, Hong Kong, Singapore, Bangkok, Paris, London, New York, Sydney, Rome, Madrid, Berlin) — same format as `roads/kr` | 2.90 MB gzip | **ODbL 1.0** |
 
 - **Global spatial index (v0.5.0):** `odbl/geoindex.<sha12>.json.gz` — 40,530 cells of 0.25° → 44,746 pack references over
   446 packs (max 4 packs per cell), **130,979 B gzip** (711,701 B raw), content-hashed (SHA-256 prefix verified by the app),
@@ -106,7 +112,7 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
   source_updated_at, location_confidence`.
 - Each layer has its own manifest, content-hashed pack filenames (`<packid>.<sha256[:12]>.json.gz`) and version snapshots.
 - **Data-version rule:** a published tag (`data-2026.12.27.1`) is immutable; corrections are published as a new tag
-  (`data-2026.12.27.3`) and the app's `DATA_TAG` moves to it.
+  (`data-2026.12.27.3`, then `data-2026.12.27.4` for the road region packs) and the app's `DATA_TAG` moves to it.
 - The layer split and coordinate gate are enforced by `scripts/verify_layer_separation.py` in CI: zero Seoul KOGL references in
   `odbl/`, zero OSM references in `public-seoul/`, zero shared ids, full pack SHA-256 / JSON / coordinate integrity, per-prefix
   coordinate + timezone gate (Korean public sources must sit inside their box with `Asia/Seoul`) and a region-bbox area cap.
@@ -122,6 +128,12 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
   Chinese cities such as Harbin/Changchun are no longer classified as `kr`.
 - New pipeline gates (`src/toiletnav/coord_gate.py`): per-source-prefix coordinate box + timezone check, timezone presence
   count, and a region-bbox area cap (120 deg², 38 legitimately large/overseas-territory regions allow-listed).
+
+### Data in `2026.12.27.4` (v0.5.2)
+
+- **Overseas travel-destination road packs `roads/regions/` added** — `scripts/build_roads_regions.py` (module `src/toiletnav/roads_regions.py`) fetched five arterial classes per city with **one sequential Overpass request at a time** (4 s apart), built with the same encoding as `roads/kr` (0.05° tiles · 0.5° bundles · DP 20 m · 1e-5° delta). All 15 cities succeeded (no failed city) · 38 bundles · 760 tiles · 352,537 lines · **2,904,782 B gzip**. The catalogue `roads/regions/manifest.json` (19,847 B) lists each region's flag, name (ko/en/ja), bb, centre, size and bundle files with sha256.
+- The `odbl/` layer (533,304 facilities · geoindex · 212 region indexes) and `roads/kr/` are **unchanged** (`manifest.version` stays `2026.12.27.3`). The new data tag `data-2026.12.27.4` points at the same commit including `roads/regions/`; the app's `DATA_TAG` now follows it.
+- Added `roads/regions/ATTRIBUTION.md` and `LICENSE-DATA.md` (ODbL-1.0 · Share-Alike · sketch-only notice).
 
 ### Data in `2026.12.27.3`
 
@@ -151,21 +163,28 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
   94.0% of the Seoul layer, **50.2% of the Korea display set** (5,572 / 11,095). Everything else shows “Hours unknown”.
   Status is hours-based; there is no real-time occupancy or fault data.
 - **93.6% of facilities have no name** (503,520 / 537,883; Korea display set 43.9%), so list rows rely on distance, direction and tags.
-- The default glasses sketch is **not turn-by-turn navigation**; distances are straight-line; road sketches exist for Korea only
-  (elsewhere the dot sketch, labelled *No road sketch · straight guide*).
+- The default glasses sketch is **not turn-by-turn navigation**; distances are straight-line. Road sketches exist for Korea
+  (`roads/kr`), for 15 overseas cities (offline packs `roads/regions/`) and, elsewhere overseas, from OpenFreeMap live z13
+  (online · automatic roads ON only); with none of them the dot sketch shows, labelled *No road sketch · straight guide*.
+- **Limits of the live overseas road layer:** z13 arterial classes only (no alleys); it depends on OpenFreeMap (a free,
+  key-less service run by an individual). A tile request carries the device IP, HTTP Referer/UA and the requested tile
+  coordinate (z13 z/x/y, about a 2–5 km grid) — turning the automatic roads toggle off stops these requests. Offline packs are
+  **best-effort** (the OS may clear them; download again).
   Optional BYOK walking routes come from your chosen provider (ORS/HeiGIT or TMAP) under its terms and are shown in the session only
   (never merged into the data packs); a route does not guarantee a specific entrance or a safe crossing.
 - **BYOK is not "unconditional free"** — it uses quota of your own provider account (ORS daily reset is a rolling 24 h from the first
   request; TMAP shares the 1,000/day quota with other route products of the key). The app's own cap of 50 calls/day is separate.
 - **Not yet verified with a real provider key on a device:** real ORS/TMAP WebView calls, lock-screen route requests, on-glasses
-  `길 따라` rendering, fallback paths and key deletion.
+  `경로 탐색` rendering, fallback paths and key deletion.
 - Some datasets are stale or incomplete; providers disclaim accuracy and continuity.
 - **Global coverage is uneven:** 2,951 of 6,291 GeoNames cities ≥ 100k have no OSM facility within 1.5 km (data gaps, not
   errors) — the app then says “No toilets within 1.5 km”. Hong Kong/Macau facilities are stored in the `cn` region packs (no
   separate `hk`/`mo` code). TMAP walking routes are Korea only (ORS works worldwide).
 - **Not yet verified on hardware:** Even Hub WebView location bridge, 4-bit sketch upload, G2 glyph wrapping, lock-screen
-  behaviour and `.ehpk` install. Private Even Hub builds (v0.2.0 … v0.5.0) are uploaded for the author's own glasses; nothing has
-  been submitted to Beta or Public yet.
+  behaviour and `.ehpk` install. **v0.5.2 on-device checks still open:** direct OpenFreeMap z13 GET (whitelist · CORS ·
+  Referer/UA), overseas road sketch legibility, IndexedDB 50 MiB offline pack store/eviction, the phone `[오프라인 도로 팩]`
+  screen, and the centred two-line loading notice. Private Even Hub builds (v0.2.0 … v0.5.2) are uploaded for the author's own
+  glasses; nothing has been submitted to Beta or Public yet.
 
 ## Repository layout
 
@@ -222,16 +241,17 @@ Rebuilding data from the official sources is documented in [`docs/PIPELINE.md`](
 
 - **Code** (pipeline, app, scripts): MIT — see [`LICENSE`](LICENSE) (pure MIT text; data is not covered by it).
 - **Data**: licensed separately — see [`LICENSE-DATA.md`](LICENSE-DATA.md) and [`ATTRIBUTION.md`](ATTRIBUTION.md).
-  - `odbl/` and `roads/kr/`: **ODbL 1.0**, © OpenStreetMap contributors. The adapted database is offered under ODbL 1.0 (Share-Alike).
+  - `odbl/`, `roads/kr/` and `roads/regions/`: **ODbL 1.0**, © OpenStreetMap contributors. The adapted database is offered under ODbL 1.0 (Share-Alike). Live overseas road tiles come from OpenFreeMap / OpenMapTiles (© OpenStreetMap contributors, ODbL).
   - `public-seoul/`: **KOGL Type 1 (Attribution)**, kept separate and never merged into the ODbL database.
 
 ## Privacy
 
 See [`PRIVACY.md`](PRIVACY.md) and the hosted [`privacy.html`](site/privacy.html).
-Short version: **exact location stays in phone memory; no account; no tracking;** requests go only to the static data host
-(`https://cheumbu.github.io`, fallback `https://cdn.jsdelivr.net`). The data host receives your IP address and the requested
-requested static file path (the index file, then a regional pack path — a 0.25° grid cell or region code such as `kr`, not your
-exact position). The G2 build does not call any map tile provider.
+Short version: **exact location stays in phone memory; no account; no tracking.** Requests go to the static data host
+(`https://cheumbu.github.io`, fallback `https://cdn.jsdelivr.net`); only when the automatic overseas road layer is on
+(`https://tiles.openfreemap.org`, the z13 tile of the sketch area), and only with a BYOK key on an explicit route request to the
+chosen provider (`api.heigit.org` or `apis.openapi.sk.com`). The data host receives your IP address and the requested static
+file path (the index file, then a regional pack path — a 0.25° grid cell or region code such as `kr`, not your exact position).
 
 ## Contributing
 

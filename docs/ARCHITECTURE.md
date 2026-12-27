@@ -93,6 +93,7 @@ A pack carries only these 13 public columns: no phone numbers, manager names, us
 | `odbl/` | `odbl/manifest.json` | `toilet-nav` | `ODbL-1.0` |
 | `public-seoul/` | `public-seoul/manifest.json` | `toilet-nav-seoul` | `KOGL-1.0-Attribution` |
 | `roads/kr/` | `roads/kr/manifest.json` | `toilet-nav-roads` | `ODbL-1.0` |
+| `roads/regions/` (v0.5.2) | `roads/regions/manifest.json` | `toilet-nav-roads-regions` | `ODbL-1.0` |
 
 `public-seoul/` is loaded **only when the position is inside Korea** and only as an additional layer on top of `odbl/`.
 The two layers are stored, cached (separate IndexedDB keys) and validated separately.
@@ -123,8 +124,12 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
    off-screen still cross the view. Span auto-scales with distance (× 4, 300–1000 m). Self ◎ and facility ◆ are 13×13 px
    markers joined by a 2 px dotted line; an off-screen facility is pinned to the screen edge. If anything fails (no road data,
    network error), the screen falls back to a point sketch on the same canvas.
-9. **Phone map (web companion build only)** — MapLibre GL JS with OpenFreeMap styles. Not part of the G2 package in v0.2.0.
-10. **Hand gestures (gesture contract v1, v0.5.1)** — tap = the screen's single primary forward action (open detail · start
+9. **Overseas road sketch (v0.5.2)** — outside Korea: saved offline road pack (`roads/regions/`, IndexedDB `toilet-nav-offline-roads`,
+   50 MiB) → OpenFreeMap live z13 (`tiles.openfreemap.org`, 1–4 tiles per sketch, concurrency ≤ 2, parsed with `pbf` +
+   `@mapbox/vector-tile`, 20 MiB LRU layer `ofm`, generation + AbortSignal) when the automatic road layer is on (`tn.roads.v1.autoLive`)
+   → dot sketch. The phone `[오프라인 도로 팩]` section manages the toggle, usage, city packs and attribution.
+9b. **Phone map (web companion build only)** — MapLibre GL JS with OpenFreeMap styles. Not part of the G2 package.
+10. **Hand gestures (gesture contract v1, v0.5.1; tap label `경로 탐색` / `Find route` / `ルート検索` since v0.5.2)** — tap = the screen's single primary forward action (open detail · start
     moving · direct: key notice / follow route · route: reroute · message: retry / expand); double-tap = one step back
     (detail → list, move → detail, cancelling a pending route request); **only root screens (list · loading · message) call
     `shutDownPageContainer(1)`** (system exit confirmation, guarded by `exitPending`). Tap-then-hold opens the OS context menu
@@ -177,6 +182,7 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
 | Data hosting | GitHub Pages project site (~18 MB) + jsDelivr mirror | Free for public open-source repos; repo stays far below the 1 GB site allowance |
 | Deployment | GitHub Actions → Pages artifact | Free for public repositories; custom workflow avoids the 10 builds/hour soft limit of the built-in pipeline |
 | CI | GitHub Actions | Free for public repositories |
+| Overseas live road sketch (v0.5.2) | OpenFreeMap z13 tiles (same origin as the phone map; overseas only, ON/OFF toggle) | Free, no API key, no account |
 | Phone map | OpenFreeMap (single origin) — web companion build only | Free, no API key, no account |
 | Backend | none | Static files only — no server, database or scheduled job |
 | Data updates | local / scheduled pipeline run | Overpass API and official Korean open-data portals are free |

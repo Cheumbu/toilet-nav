@@ -14,6 +14,9 @@ export const ko: Record<MessageKey, string> = {
   hintMove: '탭: 키 안내',
   hintLoading: '더블탭: 종료',
   loading: '불러오는 중…',
+  // v0.5.2 로딩 화면 안내 2줄 — 어절 단위 줄바꿈, 가운데 정렬(확정 문구)
+  loadingNotice1: '더 자세한 안내를 위해 휴대폰에서',
+  loadingNotice2: '지역 팩을 받아 두시는 걸 권장합니다.',
   locationUnavailable: '위치를 찾을 수 없음',
   locationUnavailableSub: '탭: 다시 시도 · 더블탭: 종료',
   loadError: '불러오기 실패',
@@ -105,7 +108,7 @@ export const ko: Record<MessageKey, string> = {
   unknownLocation: '위치를 찾을 수 없음',
 
   // v0.4.0 BYOK 도보 경로 (안경 + 폰)
-  routeBadge: '길 따라',
+  routeBadge: '경로 탐색',
   routeStraightBadge: '직선 방향',
   routeTracking: '경로 추적',
   routeOffRoute: '경로 이탈 · 재탐색',
@@ -129,7 +132,7 @@ export const ko: Record<MessageKey, string> = {
   routeFbTmapAbroad: 'TMAP은 한국 전용',
   routeTmapAbroadHint: 'ORS 선택 또는 직선 방향',
   hintMoveRoute: '탭: 재탐색',
-  hintMoveRouteStart: '탭: 길 따라',
+  hintMoveRouteStart: '탭: 경로 탐색',
   hintMoveRequesting: '경로 요청 중',
   hintMoveArrived: '도착 · 더블탭: 상세',
   hintMoveRetry: '탭: 재시도',
@@ -143,7 +146,7 @@ export const ko: Record<MessageKey, string> = {
   menuToDetail: '상세로',
   menuStartMove: '이동 시작',
   menuWalkRoute: '도보 경로 시작',
-  menuStartRoute: '길 따라 시작',
+  menuStartRoute: '경로 탐색',
   menuReroute: '경로 재탐색',
   menuRefreshDirect: '직선 재탐색',
   menuToDirect: '직선으로 전환',

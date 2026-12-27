@@ -266,7 +266,7 @@ describe('제스처 계약 v1 — 순수 규칙·메뉴 선언', () => {
       [{ kind: 'list', expanded: true }, ['새로고침']],
       [{ kind: 'detail' }, ['목록으로', '이동 시작', '도보 경로 시작']],
       [{ kind: 'move-straight', hasKey: false }, ['상세로', '직선 재탐색', '키 설정 안내']],
-      [{ kind: 'move-straight', hasKey: true }, ['상세로', '길 따라 시작', '직선 재탐색']],
+      [{ kind: 'move-straight', hasKey: true }, ['상세로', '경로 탐색', '직선 재탐색']],
       [{ kind: 'move-requesting' }, ['요청 취소']],
       [{ kind: 'move-route', arrived: false }, ['상세로', '경로 재탐색', '직선으로 전환']],
       [{ kind: 'move-route', arrived: true }, ['직선으로 전환']],
@@ -343,8 +343,8 @@ describe('제스처 계약 v1 — 플러그인 화면 전이(탭·더블탭·롱
   it('이동(직선·키 있음) 탭 = 길 따라 시작(도보 경로 요청) — 이후 탭 = 수동 재탐색', async () => {
     const s = await setup()
     await toMove(s.plugin)
-    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:길 따라 시작', '3:직선 재탐색'])
-    expect(hintText(s.plugin.buildSpec())).toBe('탭: 길 따라')
+    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:경로 탐색', '3:직선 재탐색'])
+    expect(hintText(s.plugin.buildSpec())).toBe('탭: 경로 탐색')
     expect(await tap(s.plugin)).toBe('routed')
     expect(s.calls).toHaveLength(1)
     expect(s.plugin.snapshot().moveMode).toBe('route')
@@ -403,7 +403,7 @@ describe('제스처 계약 v1 — 플러그인 화면 전이(탭·더블탭·롱
     expect(await menu(s.plugin, 1)).toBe('cancelled')
     expect(s.plugin.snapshot().view).toBe('move')
     expect(s.plugin.snapshot().routeStatus).toBe('idle')
-    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:길 따라 시작', '3:직선 재탐색'])
+    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:경로 탐색', '3:직선 재탐색'])
     rel.fn?.(syntheticRoute({ origin: [BASE.lon, BASE.lat], destination: [F1.lon, F1.lat] }))
     expect(await p).toBe('ignored')
     expect(s.plugin.snapshot().moveMode).toBe('straight') // 늦은 응답은 쓰지 않는다
@@ -442,8 +442,8 @@ describe('제스처 계약 v1 — 플러그인 화면 전이(탭·더블탭·롱
     expect(s.plugin.snapshot().routeFallbackKind).toBeNull()
     expect(s.calls).toHaveLength(callsBefore)
     spec = s.plugin.buildSpec()
-    expect(menuOf(spec)).toEqual(['1:상세로', '2:길 따라 시작', '3:직선 재탐색'])
-    expect(hintText(spec)).toBe('탭: 길 따라')
+    expect(menuOf(spec)).toEqual(['1:상세로', '2:경로 탐색', '3:직선 재탐색'])
+    expect(hintText(spec)).toBe('탭: 경로 탐색')
   })
 
   it('롱프레스(9·10)·스크롤(1·2)·IMU(8)는 기록만 하고 아무 행동도 하지 않는다', async () => {
@@ -587,7 +587,7 @@ describe('제스처 계약 v1 — 메뉴 항목별 행동', () => {
   it('이동(직선·키 있음) 메뉴 — 1 상세로 · 2 길 따라 시작 · 3 직선 재탐색', async () => {
     const s = await setup()
     await toMove(s.plugin)
-    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:길 따라 시작', '3:직선 재탐색'])
+    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:경로 탐색', '3:직선 재탐색'])
     expect(await menu(s.plugin, 3)).toBe('updated')
     expect(s.calls).toHaveLength(0)
     expect(s.plugin.snapshot().view).toBe('move')
@@ -621,8 +621,8 @@ describe('제스처 계약 v1 — 메뉴 항목별 행동', () => {
     expect(s.plugin.snapshot().moveMode).toBe('straight')
     expect(s.plugin.snapshot().routeStatus).toBe('idle')
     expect(s.calls).toHaveLength(2)
-    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:길 따라 시작', '3:직선 재탐색'])
-    expect(hintText(s.plugin.buildSpec())).toBe('탭: 길 따라')
+    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:경로 탐색', '3:직선 재탐색'])
+    expect(hintText(s.plugin.buildSpec())).toBe('탭: 경로 탐색')
   })
 
   it('이동(길 따라·도착) 메뉴 [1 직선으로 전환] → 직선 안내 복귀, 도착 상태 초기화', async () => {
@@ -638,7 +638,7 @@ describe('제스처 계약 v1 — 메뉴 항목별 행동', () => {
     expect(await menu(s.plugin, 1)).toBe('switched')
     expect(s.plugin.snapshot().moveMode).toBe('straight')
     expect(s.plugin.snapshot().routeStatus).toBe('idle')
-    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:길 따라 시작', '3:직선 재탐색'])
+    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:경로 탐색', '3:직선 재탐색'])
   })
 
   it('메뉴 선택은 현재 화면의 itemID 와 다시 대조한다 — 없는 ID·다른 화면 ID 는 무시', async () => {
@@ -761,7 +761,7 @@ describe('제스처 계약 v1 — 종료 대화상자·수명 가드·menuObject
     const menus = s.fb.calls.rebuild.map((r: any) => r.menuObject.menuItems.map((m: any) => `${m.itemID}:${m.itemName}`))
     expect(menus[0]).toEqual(['1:새로고침', '2:5km 확장 검색']) // 목록
     expect(menus).toContainEqual(['1:목록으로', '2:이동 시작', '3:도보 경로 시작']) // 상세
-    expect(menus).toContainEqual(['1:상세로', '2:길 따라 시작', '3:직선 재탐색']) // 이동(직선·키 있음)
+    expect(menus).toContainEqual(['1:상세로', '2:경로 탐색', '3:직선 재탐색']) // 이동(직선·키 있음)
     expect(menus.at(-1)).toEqual(['1:새로고침', '2:5km 확장 검색']) // 다시 목록
   })
 
@@ -811,7 +811,7 @@ describe('제스처 계약 v1 — 종료 대화상자·수명 가드·menuObject
       detail: '탭: 이동 · 더블탭: 뒤로',
       message: '탭: 다시 시도 · 더블탭: 종료',
       straightNoKey: '탭: 키 안내',
-      straightKey: '탭: 길 따라',
+      straightKey: '탭: 경로 탐색',
       routing: '경로 요청 중',
       route: '탭: 재탐색',
     }

@@ -207,12 +207,14 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(spec.texts.filter((x) => x.capture)).toHaveLength(1)
     expect(spec.texts.find((x) => x.capture)!.name).toBe('dirState')
     await sleep(10)
-    // 이미지 2장: dial 132×144 → 9,504B · sketch 288×144 → 20,736B
+    // 이미지: dial 132×144 → 9,504B · sketch 288×144 → 20,736B (v0.5.2 — 점 약도 먼저 → 도로 약도로 교체하므로 sketch 2장)
     const dial = fb.calls.image.find((x) => x.containerID === CID.dial)
-    const sketch = fb.calls.image.find((x) => x.containerID === CID.sketch)
+    const sketches = fb.calls.image.filter((x) => x.containerID === CID.sketch)
+    const sketch = sketches[sketches.length - 1]
     expect(dial.imageData).toHaveLength((132 * 144) / 2)
     expect(sketch.imageData).toHaveLength(20736)
-    expect(fb.calls.image).toHaveLength(2)
+    expect(sketches).toHaveLength(2)
+    expect(fb.calls.image).toHaveLength(3)
     const lastPage = fb.calls.rebuild.at(-1) ?? fb.calls.create.at(-1)
     expect(lastPage.imageObject).toHaveLength(2)
     expect(lastPage.imageObject.map((x: any) => x.width)).toEqual([132, 288])
@@ -629,7 +631,8 @@ describe('buildSpec 계약 — G2 한도(★)', () => {
     expect(textOf(spec, 'moveTop').split('\n')[0]).toBe('→ 100m · 진행 방향')
     expect(textOf(spec, 'moveBottom')).toContain('약도 · 안내 아님')
     await sleep(10)
-    expect(fb.calls.image).toHaveLength(1)
+    // v0.5.2 — 점 약도 먼저 → 도로 약도로 교체(같은 스케치 컨테이너에 2장)
+    expect(fb.calls.image).toHaveLength(2)
   })
 
   it('롤백 플래그: headingUp=false → heading 이 있어도 항상 north-up·절대 방위', async () => {

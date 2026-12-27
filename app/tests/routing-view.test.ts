@@ -82,12 +82,12 @@ describe('도보 경로 화면 문구 — 156px/572px 예산, 잘림(…) 없음
 
   it('길 따라 배지·상태 문구 — ko 길 따라 / en Follow route / ja ルート案内, 오프로드는 경로 이탈 · 재탐색', () => {
     const ko = buildRouteMoveTexts({ lang: 'ko', state: state({ offRoute: true }), headingFresh: true, provider: 'ors', status: 'active' })
-    expect(ko.dirState).toBe('길 따라\n경로 이탈 · 재탐색')
+    expect(ko.dirState).toBe('경로 탐색\n경로 이탈 · 재탐색')
     expect(ko.dirWord).toBe('50m 후 우회전')
     const en = buildRouteMoveTexts({ lang: 'en', state: state(), headingFresh: true, provider: 'ors', status: 'active' })
-    expect(en.dirState).toBe('Follow route\nTracking route')
+    expect(en.dirState).toBe('Find route\nTracking route')
     const ja = buildRouteMoveTexts({ lang: 'ja', state: state(), headingFresh: true, provider: 'ors', status: 'active' })
-    expect(ja.dirState).toBe('ルート案内\nルート追跡')
+    expect(ja.dirState).toBe('ルート検索\nルート追跡')
     const tmap = buildRouteMoveTexts({ lang: 'ko', state: state(), headingFresh: true, provider: 'tmap', status: 'active' })
     expect(tmap.bodyInfo.split('\n')[1]).toBe('TMAP 보행자')
     // heading 없음 → 북쪽 기준

@@ -151,3 +151,14 @@ plus the pack table `[region, pack_id, file, bytes, items, bbox]`. It then updat
 packs change; no pack or region index is modified.
 - Building requires network access to Overpass API and Korean open-data portals. Be polite: sequential requests, cache
   and resume (`--max-seconds`).
+
+## Overseas travel-destination road packs (`src/toiletnav/roads_regions.py`, `scripts/build_roads_regions.py`, data `2026.12.27.4`)
+
+`python3 scripts/build_roads_regions.py` builds `site/roads/regions/` from the `REGIONS` list (15 cities: Tokyo, Osaka, Kyoto,
+Fukuoka, Taipei, Hong Kong, Singapore, Bangkok, Paris, London, New York, Sydney, Rome, Madrid, Berlin). For each city it asks
+Overpass **once, sequentially** (4 s apart, 150 s timeout, 3 endpoints; response cached in `.work/roads_regions/<id>.json.gz`)
+for `highway ∈ motorway, trunk, primary, secondary, tertiary` (+ `_link`), keeps the same encoding as `roads/kr` (0.05° tiles,
+0.5° bundles, Douglas-Peucker 20 m, 1e-5° delta, `[class, x0, y0, dx…]`), writes
+`<id>/bundles/<bkey>.<sha12>.json.gz`, `manifest.json` (+ `.json.gz`), `ATTRIBUTION.md` and `LICENSE-DATA.md`, and a build report
+(`reports/roads_regions_build.json`). Result: 15 regions · 38 bundles · 760 tiles · 352,537 lines · 2,904,782 B gzip. A city that
+fails is skipped and *not* recorded in the manifest. `python3 -m unittest tests.test_roads_regions -v` verifies the published files.
