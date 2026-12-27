@@ -26,11 +26,11 @@ The repository contains four placeholders: `Cheumbu`, `toilet-nav`, the data tag
 ```bash
 # preview: validates arguments, lists every replacement, writes nothing
 python3 scripts/configure_owner.py --owner Cheumbu --repo toilet-nav \
-    --package-id <com.your.bundle.id> --data-tag data-2026.12.27.1 --dry-run
+    --package-id <com.your.bundle.id> --data-tag data-2026.12.27.2 --dry-run
 
 # apply
 python3 scripts/configure_owner.py --owner Cheumbu --repo toilet-nav \
-    --package-id <com.your.bundle.id> --data-tag data-2026.12.27.1
+    --package-id <com.your.bundle.id> --data-tag data-2026.12.27.2
 
 # verify: 0 placeholders remain
 python3 scripts/configure_owner.py --check
@@ -101,7 +101,7 @@ git push origin "$TAG"
 Publish a correction as a new tag (`data-2026.12.27.3`, …) and update `DATA_TAG` in `app/src/config.ts`
 (`scripts/configure_owner.py --data-tag <tag>`) before rebuilding the app.
 
-Check `https://cdn.jsdelivr.net/gh/Cheumbu/toilet-nav@data-2026.12.27.1/odbl/manifest.json` (HTTP 200, `access-control-allow-origin: *`).
+Check `https://cdn.jsdelivr.net/gh/Cheumbu/toilet-nav@data-2026.12.27.2/odbl/manifest.json` (HTTP 200, `access-control-allow-origin: *`; `data-2026.12.27.1` keeps serving the first staging data).
 The same tag is a convenient archive of the exact published data. If `DATA_TAG` in `app/src/config.ts` differs, re-run
 `configure_owner.py --data-tag <tag>` and rebuild the app.
 
@@ -119,7 +119,7 @@ output. It does **not** contact any server (`--sdk-ver 0.0.16` uses the CLI's bu
 Upload and promote (one-time, by a person):
 
 1. Sign in at `https://hub.evenrealities.com/hub` → **Upload package** → choose the `.ehpk` → app name, tagline, icon
-   → **Create project** (or `evenhub login` then `evenhub create build/toilet-nav-0.1.0.ehpk`).
+   → **Create project** (or `evenhub login` then `evenhub create build/toilet-nav-v0.2.0.ehpk`).
 2. The first build lands as a **Private** build. On the project's **Builds** tab click the `Private` tag → `Beta` →
    **Promote to Beta** (or `evenhub promote <version> --to beta`). Each app has one beta slot; promoting replaces it.
 3. **Testing group** tab → invite testers → they must accept the invitation and show `Active` before installing.

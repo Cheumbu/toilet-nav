@@ -30,21 +30,26 @@ describe('app.json manifest (Even Hub)', () => {
     expect(appJson.min_sdk_version).toBe('0.0.16')
   })
 
-  it('declares 8 supported languages — en/de/fr/es/it/zh/ja/ko', () => {
-    expect(appJson.supported_languages).toEqual(['en', 'de', 'fr', 'es', 'it', 'zh', 'ja', 'ko'])
+  it('declares 3 supported languages — en/ko/ja, matching the complete dictionaries', () => {
+    expect(appJson.supported_languages).toEqual(['en', 'ko', 'ja'])
     expect(appJson.supported_languages).toEqual([...I18N_LANG])
   })
 
-  it('network whitelist lists exactly three origins — GitHub Pages, OpenFreeMap, jsDelivr', () => {
+  it('version 0.2.0, min_app_version 2.2.10 (the floor for the APIs used)', () => {
+    expect(appJson.version).toBe('0.2.0')
+    expect(appJson.min_app_version).toBe('2.2.10')
+  })
+
+  it('network whitelist lists exactly two origins — GitHub Pages and jsDelivr (no tile provider in the G2 build)', () => {
     const net = appJson.permissions.find((p: any) => p.name === 'network')
     expect(net).toBeTruthy()
     expect(net.whitelist).toEqual([
       `https://${PUBLIC_OWNER.toLowerCase()}.github.io`,
-      'https://tiles.openfreemap.org',
       'https://cdn.jsdelivr.net',
     ])
     for (const w of net.whitelist) expect(w.startsWith('https://')).toBe(true)
     expect(net.whitelist.some((w: string) => w.includes('*'))).toBe(false)
+    expect(JSON.stringify(net)).not.toContain('openfreemap')
   })
 
   it('declares the location permission with a description', () => {

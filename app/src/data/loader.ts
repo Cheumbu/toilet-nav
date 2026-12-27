@@ -2,8 +2,11 @@
  * 데이터 로더 — 레이어 분리(odbl + public-seoul) 각각 fetch → 메모리에서만 표시 묶음.
  *  - 위치 → 지역 결정(대략 bbox 표) → 레이어 manifest → 지역 인덱스 → 주변 팩(bb 거리순) → gzip JSON
  *  - GitHub Pages 우선 → jsDelivr 폴백(단순 GET), 실패 시 같은 경로의 캐시(IndexedDB) 사용
+ *  - 콘텐츠 해시 파일명(`<packid>.<sha12>.json.gz`)은 **캐시 우선**, 그 밖(manifest·index)은 네트워크 우선 + 캐시 폴백
+ *  - 같은 파일 동시 요청은 하나로 합치고(in-flight), 세션 동안 manifest·index JSON 은 메모리에 유지
+ *  - 받은 팩 바이트의 SHA-256 앞 12자리가 파일명과 다르면 버린다(가능할 때)
  *  - 한국이면 서울 레이어(public-seoul)를 선택 레이어로 추가 로드 — 실패해도 앱은 정상(odbl 만으로 동작)
- *  - roads: roads/kr/manifest.json → 현재 위치 3×3 타일이 속한 0.5° 번들 lazy fetch. 실패 시 null → 점 약도
+ *  - 반경 안에 팩이 없으면 자동으로 먼 팩을 받지 않는다(장거리 자동 추천 금지).
  */
 import { DATA_SOURCES, LAYER_PATHS, NEARBY_SEARCH_RADIUS_M, ROADS_KR_MANIFEST_PATH, type DataSource } from '../config.ts'
 import { groupRuntimeDisplay, type DisplayFacility } from '../core/dedupe.ts'
@@ -52,11 +55,11 @@ function bboxDistanceM(lat: number, lon: number, bb: [number, number, number, nu
 
 /**
  * 서버 PackClient.nearest 와 같은 pack 선택: bb 거리순 → radiusM 이내.
- * fallbackNearest=true(odbl 필수 레이어)면 반경 안에 없을 때 가장 가까운 1개로 확장,
- * false(서울 선택 레이어)면 반경 밖이면 빈 배열(서울 밖 사용자에게 서울 팩을 받지 않는다).
+ * fallbackNearest=true 면 반경 안에 없을 때 가장 가까운 1개로 확장한다(감사 P0-12 이후 기본 false —
+ * 반경 밖 자동 확장 금지, 사용자가 직접 넓힐 때만 radiusM 을 키운다).
  */
 export function selectPacksForPoint(
-  index: RegionIndex, lat: number, lon: number, radiusM = NEARBY_SEARCH_RADIUS_M, maxPacks = 6, fallbackNearest = true,
+  index: RegionIndex, lat: number, lon: number, radiusM = NEARBY_SEARCH_RADIUS_M, maxPacks = 6, fallbackNearest = false,
 ): PackFile[] {
   const withDist = index.packs.map((p) => ({ p, d: bboxDistanceM(lat, lon, p.bb) })).sort((a, b) => a.d - b.d)
   let chosen = withDist.filter((x) => x.d <= radiusM).map((x) => x.p)
@@ -64,11 +67,34 @@ export function selectPacksForPoint(
   return chosen.slice(0, maxPacks)
 }
 
+/** 콘텐츠 해시가 파일명에 박힌 자산(팩·번들) — 불변이므로 캐시 우선. */
+export function isHashedAssetPath(path: string): boolean {
+  return /\.[0-9a-f]{12}\.json\.gz$/.test(path)
+}
+
+export function hashPrefixFromPath(path: string): string | null {
+  const m = path.match(/\.([0-9a-f]{12})\.json\.gz$/)
+  return m ? m[1] : null
+}
+
+async function sha256HexPrefix(bytes: Uint8Array, len: number): Promise<string | null> {
+  const subtle = typeof globalThis !== 'undefined' ? (globalThis as { crypto?: Crypto }).crypto?.subtle : undefined
+  if (!subtle) return null
+  try {
+    const digest = await subtle.digest('SHA-256', bytes as unknown as BufferSource)
+    return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, len)
+  } catch {
+    return null
+  }
+}
+
 export interface LoaderOpts {
   sources?: DataSource[]
   cache?: LayerCacheStore
   fetchImpl?: typeof fetch
   decompress?: (bytes: Uint8Array) => Promise<unknown>
+  hostTimeoutMs?: number
+  totalTimeoutMs?: number
 }
 
 export interface FacilitiesAroundResult {
@@ -84,23 +110,60 @@ export class ToiletDataLoader {
   private cache: LayerCacheStore
   private fetchImpl?: typeof fetch
   private decompress: (bytes: Uint8Array) => Promise<unknown>
+  private hostTimeoutMs?: number
+  private totalTimeoutMs?: number
+  private inflight = new Map<string, Promise<{ bytes: Uint8Array; sourceId: string }>>()
+  private jsonMemo = new Map<string, unknown>()
 
   constructor(opts: LoaderOpts = {}) {
     this.sources = opts.sources ?? DATA_SOURCES
     this.cache = opts.cache ?? createLayerCache()
     this.fetchImpl = opts.fetchImpl
     this.decompress = opts.decompress ?? gunzipJson
+    this.hostTimeoutMs = opts.hostTimeoutMs
+    this.totalTimeoutMs = opts.totalTimeoutMs
   }
 
-  /** fetch(폴백 포함) 성공 → 캐시 저장. 전부 실패하면 캐시(오프라인) 사용. */
+  /** 동일 경로 동시 요청 단일화 */
+  private fetchNetwork(path: string): Promise<{ bytes: Uint8Array; sourceId: string }> {
+    const existing = this.inflight.get(path)
+    if (existing) return existing
+    const p = fetchBinaryWithFallback(path, {
+      sources: this.sources, fetchImpl: this.fetchImpl,
+      hostTimeoutMs: this.hostTimeoutMs, totalTimeoutMs: this.totalTimeoutMs,
+    })
+      .then((r) => ({ bytes: r.bytes, sourceId: r.source.id }))
+      .finally(() => {
+        this.inflight.delete(path)
+      })
+    this.inflight.set(path, p)
+    return p
+  }
+
+  /**
+   * 바이트 조회 — 해시 파일은 캐시 우선, 그 밖은 네트워크 우선(실패 시 캐시).
+   * 해시가 있는 파일은 받은 바이트의 SHA-256 접두와 대조하고, 다르면 버린다.
+   */
   private async getBytes(layer: CacheLayer, path: string, sourcesUsed?: Set<string>): Promise<Uint8Array> {
+    const hashed = isHashedAssetPath(path)
+    const cached = await this.cache.get(layer, path)
+    if (hashed && cached) {
+      sourcesUsed?.add('cache')
+      return cached
+    }
     try {
-      const r = await fetchBinaryWithFallback(path, { sources: this.sources, fetchImpl: this.fetchImpl })
-      sourcesUsed?.add(r.source.id)
-      await this.cache.put(layer, path, r.bytes)
-      return r.bytes
+      const { bytes, sourceId } = await this.fetchNetwork(path)
+      if (hashed) {
+        const want = hashPrefixFromPath(path)
+        if (want) {
+          const got = await sha256HexPrefix(bytes, want.length)
+          if (got && got !== want) throw new Error(`sha256 prefix mismatch ${got} != ${want}`)
+        }
+      }
+      sourcesUsed?.add(sourceId)
+      await this.cache.put(layer, path, bytes)
+      return bytes
     } catch (e) {
-      const cached = await this.cache.get(layer, path)
       if (cached) {
         sourcesUsed?.add('cache')
         return cached
@@ -110,8 +173,12 @@ export class ToiletDataLoader {
   }
 
   private async getJson<T>(layer: CacheLayer, path: string, sourcesUsed?: Set<string>): Promise<T> {
+    const memoKey = `${layer}:${path}`
+    if (this.jsonMemo.has(memoKey)) return this.jsonMemo.get(memoKey) as T
     const bytes = await this.getBytes(layer, path, sourcesUsed)
-    return JSON.parse(new TextDecoder('utf-8').decode(bytes)) as T
+    const parsed = JSON.parse(new TextDecoder('utf-8').decode(bytes)) as T
+    this.jsonMemo.set(memoKey, parsed)
+    return parsed
   }
 
   async loadLayerManifest(layer: LayerId, sourcesUsed?: Set<string>): Promise<LayerManifest> {
@@ -129,13 +196,24 @@ export class ToiletDataLoader {
     return decodePack(json, layer)
   }
 
+  /** 세션 메모 캐시 무효화(새 데이터 태그·재시도용) */
+  clearMemo(): void {
+    this.jsonMemo.clear()
+    this.inflight.clear()
+  }
+
   /**
    * 위치 주변 시설 — ODbL 레이어(필수) + 서울 레이어(한국일 때 선택) 별도 fetch → 메모리 표시 묶음.
    * 서울 레이어 실패는 오류로 올리지 않고 errors 에만 남긴다(ODbL 만으로 정상 동작).
+   * 반경 안에 팩이 없으면 자동 확장하지 않는다(빈 목록을 돌려주고, 호출부가 "주변에 없음"을 표시).
    */
-  async loadFacilitiesAround(lat: number, lon: number, opts: { radiusM?: number; includeSeoulLayer?: boolean; region?: string } = {}): Promise<FacilitiesAroundResult> {
+  async loadFacilitiesAround(
+    lat: number, lon: number,
+    opts: { radiusM?: number; includeSeoulLayer?: boolean; region?: string; fallbackNearest?: boolean } = {},
+  ): Promise<FacilitiesAroundResult> {
     const radiusM = opts.radiusM ?? NEARBY_SEARCH_RADIUS_M
     const region = opts.region ?? regionForLocation(lat, lon)
+    const fallbackNearest = opts.fallbackNearest ?? false
     const errors: string[] = []
     const layersLoaded: LayerId[] = []
     const sourcesUsed = new Set<string>()
@@ -147,7 +225,7 @@ export class ToiletDataLoader {
     try {
       await this.loadLayerManifest('odbl', sourcesUsed)
       const idx = await this.loadRegionIndex('odbl', region, sourcesUsed)
-      const packs = selectPacksForPoint(idx, lat, lon, radiusM)
+      const packs = selectPacksForPoint(idx, lat, lon, radiusM, 6, fallbackNearest)
       for (const p of packs) {
         const decoded = await this.loadPack('odbl', region, p, sourcesUsed)
         odbl.push(...decoded.items)

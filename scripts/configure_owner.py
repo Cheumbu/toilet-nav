@@ -4,13 +4,13 @@
 Placeholders in this repository:
   <owner>       GitHub user or organisation that will own the public repository
   <repo>        repository name (default: toilet-nav)
-  <data_tag>    git tag of the published data for the jsDelivr mirror (e.g. data-2026.12.27.1)
+  <data_tag>    git tag of the published data for the jsDelivr mirror (e.g. data-2026.12.27.2)
   com.example.toiletnav   Even Hub package id placeholder (--package-id)
 
 Examples:
   python3 scripts/configure_owner.py --owner my-github-name --dry-run
   python3 scripts/configure_owner.py --owner my-github-name --repo toilet-nav \\
-      --package-id com.myname.toiletnav --data-tag data-2026.12.27.1
+      --package-id com.myname.toiletnav --data-tag data-2026.12.27.2
   python3 scripts/configure_owner.py --check          # 0 placeholders must remain
 
 --dry-run validates the arguments, lists per-token counts per file and prints what would
@@ -77,8 +77,8 @@ def main(argv=None) -> int:
     ap.add_argument("--owner", help="GitHub user or organisation (required)")
     ap.add_argument("--repo", default="toilet-nav")
     ap.add_argument("--package-id", default="com.example.toiletnav")
-    ap.add_argument("--data-tag", default="data-2026.12.27.1",
-                    help="jsDelivr data tag (default: data-2026.12.27.1, the bundled data version)")
+    ap.add_argument("--data-tag", default="data-2026.12.27.2",
+                    help="jsDelivr data tag (default: data-2026.12.27.2, the bundled data version)")
     ap.add_argument("--allow-example-package-id", action="store_true")
     ap.add_argument("--dry-run", action="store_true", help="report without writing")
     ap.add_argument("--check", action="store_true", help="only check that no placeholder remains")

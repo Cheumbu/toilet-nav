@@ -1,25 +1,38 @@
 /**
- * 폰 동반 앱(Companion) — 목록·상세·지도(OpenFreeMap → roads 약도 → 점 약도).
- * 언어 선택은 여기서 1회(기본: 폰 시스템 언어, 지원 8개 밖이면 en). 위치는 메모리에서만.
+ * 웹 동반 빌드(Companion) — G2 패키지에는 포함되지 않는 별도 빌드(`npm run build:web`).
+ * 목록·상세·지도(OpenFreeMap → roads 약도 → 점 약도). 위치는 메모리에서만.
+ *  - 위치 없음 → 기본 지역(부산역)으로 대체하지 않고 "위치를 찾을 수 없음" + 재시도
+ *  - 위치 갱신은 디바운스(100m 이상 이동 + 15초 간격) — 매 갱신마다 재요청하지 않는다
+ *  - 요청 세대 번호로 늦게 온 옛 응답이 최신 화면을 덮지 않게
+ *  - 한국 우선 베타: 한국 밖이면 "아직 지원 전인 지역" 안내
  */
 import { OPENFREEMAP_ORIGIN } from '../config.ts'
 import type { DisplayFacility } from '../core/dedupe.ts'
-import { arrivalState, formatDistance, prefersImperial } from '../core/geo.ts'
+import { arrivalState, formatDistance, haversineM, prefersImperial } from '../core/geo.ts'
 import { sortByDistance, type NearbyFacility } from '../core/pack.ts'
 import { buildSketchModel } from '../core/roads.ts'
-import type { ToiletDataLoader } from '../data/loader.ts'
-import { detailStatusText, evaluationOf, facilityTags, shortStatus } from '../glasses/view.ts'
+import { isKorea, type ToiletDataLoader } from '../data/loader.ts'
+import { detailStatusText, evaluationOf, facilityTags, isExcludedAccess, shortStatus } from '../glasses/view.ts'
 import { formatClockInZone } from '../core/opening-hours.ts'
 import { SUPPORTED_LANGUAGES, resolveLanguage, t, type Lang } from '../i18n/index.ts'
 import type { GeoFix, LocationProvider } from './location.ts'
 import { PhoneMapController, type MapMode } from './map.ts'
 import { drawSketchToCanvas } from './sketch-canvas.ts'
 
-export const LANGUAGE_LABELS: Record<Lang, string> = {
-  en: 'English', de: 'Deutsch', fr: 'Français', es: 'Español', it: 'Italiano', zh: '中文', ja: '日本語', ko: '한국어',
-}
+export const LANGUAGE_LABELS: Record<Lang, string> = { en: 'English', ko: '한국어', ja: '日本語' }
 
-const DEFAULT_LOCATION: GeoFix = { latitude: 35.1152, longitude: 129.0422 } // 부산역(위치 없을 때 기본 표시)
+const DEBOUNCE_MIN_METERS = 100
+const DEBOUNCE_MIN_INTERVAL_MS = 15_000
+
+/** 위치 갱신으로 다시 불러올 가치가 있는가 — 100m 이상 이동 + 15초 이상 간격 */
+export function shouldReloadLocation(
+  last: { latitude: number; longitude: number; at: number } | null, fix: GeoFix, nowMs: number,
+  minMeters = DEBOUNCE_MIN_METERS, minIntervalMs = DEBOUNCE_MIN_INTERVAL_MS,
+): boolean {
+  if (!last) return true
+  if (nowMs - last.at < minIntervalMs) return false
+  return haversineM(last.latitude, last.longitude, fix.latitude, fix.longitude) >= minMeters
+}
 
 function h(tag: string, attrs: Record<string, unknown> = {}, ...children: Array<Node | string | null | undefined>): HTMLElement {
   const el = document.createElement(tag)
@@ -52,7 +65,7 @@ export class CompanionApp {
   private rawLangTag: string | null
 
   private fix: GeoFix | null = null
-  private usingDefaultLocation = false
+  private region: string | null = null
   private entries: Array<NearbyFacility<DisplayFacility>> = []
   private selectedId: string | null = null
   private view: 'list' | 'detail' | 'map' = 'list'
@@ -60,7 +73,10 @@ export class CompanionApp {
   private mapController: PhoneMapController | null = null
   private loading = true
   private error: string | null = null
+  private unsupportedRegion = false
   private stopWatch: (() => void) | null = null
+  private lastLoad: { latitude: number; longitude: number; at: number } | null = null
+  private requestSeq = 0
 
   constructor(deps: CompanionDeps) {
     this.root = deps.root
@@ -75,23 +91,22 @@ export class CompanionApp {
     return t(this.lang, key, params)
   }
 
-  private dist(m: number): string {
-    return formatDistance(m, { imperial: prefersImperial(this.rawLangTag) })
+  private dist(m: number, accuracyM = 0): string {
+    return formatDistance(m, { imperial: prefersImperial(this.rawLangTag), accuracyM })
   }
 
   async start(): Promise<void> {
     this.render()
-    this.fix = await this.location.getOnce()
-    if (!this.fix) {
-      this.fix = DEFAULT_LOCATION
-      this.usingDefaultLocation = true
-    }
-    await this.loadFacilities()
+    await this.locateAndLoad()
     try {
       this.stopWatch = await this.location.start((f) => {
         this.fix = f
-        this.usingDefaultLocation = false
-        void this.loadFacilities()
+        const nowMs = Date.now()
+        if (shouldReloadLocation(this.lastLoad, f, nowMs)) {
+          void this.locateAndLoad(f)
+        } else {
+          this.render()
+        }
       })
     } catch {
       /* ignore */
@@ -109,14 +124,53 @@ export class CompanionApp {
     this.render()
   }
 
+  /** 현재 위치 확인 후 주변 로드 — 위치가 없으면 기본 지역으로 대체하지 않는다 */
+  async locateAndLoad(prefetched?: GeoFix): Promise<void> {
+    this.loading = true
+    this.error = null
+    this.unsupportedRegion = false
+    this.render()
+    try {
+      this.fix = prefetched ?? (await this.location.getOnce())
+    } catch {
+      this.fix = null
+    }
+    if (!this.fix) {
+      this.entries = []
+      this.loading = false
+      this.error = this.tr('locationUnavailable')
+      this.render()
+      return
+    }
+    await this.loadFacilities()
+  }
+
   private async loadFacilities(): Promise<void> {
-    const fix = this.fix!
+    const fix = this.fix
+    if (!fix) return
+    const gen = ++this.requestSeq
     this.loading = true
     this.error = null
     this.render()
+    const nowMs = Date.now()
+    this.lastLoad = { latitude: fix.latitude, longitude: fix.longitude, at: nowMs }
+    if (!isKorea(fix.latitude, fix.longitude)) {
+      this.entries = []
+      this.unsupportedRegion = true
+      this.loading = false
+      this.render()
+      return
+    }
     try {
-      const res = await this.loader.loadFacilitiesAround(fix.latitude, fix.longitude)
-      this.entries = sortByDistance(res.facilities, fix.latitude, fix.longitude, 3000).slice(0, 30)
+      const res = await this.loader.loadFacilitiesAround(fix.latitude, fix.longitude, { radiusM: 3000 })
+      if (gen !== this.requestSeq) return // 늦게 온 옛 응답은 버린다
+      this.region = res.region
+      if (res.region !== 'kr') {
+        this.entries = []
+        this.unsupportedRegion = true
+      } else {
+        this.entries = sortByDistance(res.facilities.filter((f) => !isExcludedAccess(f)), fix.latitude, fix.longitude, 3000).slice(0, 30)
+      }
     } catch (e) {
       this.entries = []
       this.error = e instanceof Error ? e.message : String(e)
@@ -126,8 +180,11 @@ export class CompanionApp {
   }
 
   private selected(): NearbyFacility<DisplayFacility> | null {
-    if (!this.selectedId) return null
-    return this.entries.find((e) => e.facility.id === this.selectedId) ?? null
+    if (!this.selectedId || !this.fix) return null
+    const f = this.entries.find((e) => e.facility.id === this.selectedId)?.facility
+    if (!f) return null
+    const d = haversineM(this.fix.latitude, this.fix.longitude, f.lat, f.lon)
+    return { facility: f, distanceM: d, bearingDeg: 0 }
   }
 
   private openDetail(entry: NearbyFacility<DisplayFacility>): void {
@@ -138,24 +195,45 @@ export class CompanionApp {
 
   private async openMap(): Promise<void> {
     const sel = this.selected()
+    const fix = this.fix
+    if (!fix) return
     this.view = 'map'
     this.mapMode = null
-    this.render()
-    const container = this.root.querySelector<HTMLElement>('#tn-map')
-    const canvas = this.root.querySelector<HTMLCanvasElement>('#tn-sketch')
-    const fix = this.fix!
-    const center = sel ? { lat: sel.facility.lat, lon: sel.facility.lon } : { lat: fix.latitude, lon: fix.longitude }
     this.mapController?.destroy()
+    const wrap = h('div', {})
+    wrap.appendChild(h('button', { onclick: () => { this.view = 'detail'; this.render() } }, this.tr('back')))
+    // 지도 컨테이너를 먼저 만들어 DOM 에 붙인 뒤 MapLibre 를 시작한다(컨테이너 null 버그 수정)
+    const mapDiv = document.createElement('div')
+    mapDiv.id = 'tn-map'
+    mapDiv.className = 'tn-map'
+    mapDiv.style.width = '100%'
+    mapDiv.style.height = '320px'
+    wrap.appendChild(mapDiv)
+    const canvasWrap = document.createElement('div')
+    const canvas = document.createElement('canvas')
+    canvas.id = 'tn-sketch'
+    canvas.style.width = '100%'
+    canvas.style.maxWidth = '576px'
+    canvas.style.borderRadius = '10px'
+    canvas.style.background = '#000'
+    canvasWrap.appendChild(canvas)
+    wrap.appendChild(canvasWrap)
+    const hint = h('p', { class: 'tn-hint' }, '')
+    wrap.appendChild(hint)
+    wrap.appendChild(h('p', { class: 'tn-hint' }, `${this.tr('attributionOsm')} · ${OPENFREEMAP_ORIGIN.replace('https://', '')}`))
+    if (sel) wrap.appendChild(h('p', {}, `${sel.facility.name ?? this.tr('appTitle')} · ${this.dist(sel.distanceM)}`))
+    this.root.innerHTML = ''
+    this.root.appendChild(wrap)
+
+    const center = sel ? { lat: sel.facility.lat, lon: sel.facility.lon } : { lat: fix.latitude, lon: fix.longitude }
     const controller = new PhoneMapController({
       loadRoadLines: (lat, lon) => this.loader.loadRoadLinesAround(lat, lon),
-      renderSketch: (_mode, model) => {
-        if (canvas) drawSketchToCanvas(canvas, model)
-      },
+      renderSketch: (_mode, model) => drawSketchToCanvas(canvas, model),
     })
     this.mapController = controller
     try {
       this.mapMode = await controller.start({
-        container,
+        container: mapDiv,
         center,
         target: sel ? { lat: sel.facility.lat, lon: sel.facility.lon } : null,
         facilities: this.entries.map((e) => e.facility),
@@ -165,11 +243,18 @@ export class CompanionApp {
         },
       })
     } catch {
-      const model = buildSketchModel({ center, self: { lat: fix.latitude, lon: fix.longitude }, target: sel ? center : null, lines: null })
-      if (canvas) drawSketchToCanvas(canvas, model)
       this.mapMode = 'dot-sketch'
     }
-    this.render()
+    // 지도가 MapLibre 로 떴으면 DOM 을 유지한다(전체 재렌더 금지)
+    mapDiv.style.display = this.mapMode === 'maplibre' ? '' : 'none'
+    canvasWrap.style.display = this.mapMode === 'maplibre' ? 'none' : ''
+    if (this.mapMode === 'maplibre') {
+      hint.textContent = ''
+    } else {
+      const dotModel = buildSketchModel({ center, self: { lat: fix.latitude, lon: fix.longitude }, target: sel ? { lat: sel.facility.lat, lon: sel.facility.lon } : null, lines: null })
+      drawSketchToCanvas(canvas, controller.lastSketch ?? dotModel)
+      hint.textContent = `${this.mapMode === 'roads-sketch' ? this.tr('mapFallbackRoads') : this.tr('mapFallbackDots')} · ${this.tr('sketchDisclaimer')}`
+    }
   }
 
   render(): void {
@@ -179,26 +264,24 @@ export class CompanionApp {
       'div',
       { class: 'tn-header' },
       h('h1', {}, this.tr('companionTitle')),
-      h(
-        'label',
-        { class: 'tn-hint' },
-        `${this.tr('languageLabel')} `,
-        this.langSelect(),
-      ),
+      h('label', { class: 'tn-hint' }, `${this.tr('languageLabel')} `, this.langSelect()),
     )
     root.appendChild(header)
-    if (this.usingDefaultLocation) root.appendChild(h('p', { class: 'tn-hint' }, this.tr('unknownLocation')))
     if (this.loading) {
       root.appendChild(h('p', {}, this.tr('loading')))
+    } else if (this.unsupportedRegion) {
+      root.appendChild(h('p', {}, this.tr('koreaOnly')))
+      root.appendChild(h('button', { onclick: () => void this.locateAndLoad() }, this.tr('refresh')))
     } else if (this.error) {
       root.appendChild(h('p', {}, this.tr('loadError')))
-      root.appendChild(h('button', { onclick: () => void this.loadFacilities() }, this.tr('refresh')))
+      root.appendChild(h('p', { class: 'tn-hint' }, this.error))
+      root.appendChild(h('button', { onclick: () => void this.locateAndLoad() }, this.tr('refresh')))
     } else if (this.view === 'list') {
       root.appendChild(this.renderList())
     } else if (this.view === 'detail') {
       root.appendChild(this.renderDetail())
     } else {
-      root.appendChild(this.renderMapView())
+      root.appendChild(h('p', {}, this.tr('loading')))
     }
     root.appendChild(
       h(
@@ -230,7 +313,7 @@ export class CompanionApp {
     const wrap = h('div', {})
     wrap.appendChild(h('h2', { style: 'font-size:15px' }, `${this.tr('listTitle')} (${this.entries.length})`))
     if (this.entries.length === 0) {
-      wrap.appendChild(h('p', {}, this.tr('listEmpty')))
+      wrap.appendChild(h('p', {}, this.tr('noNearby')))
       return wrap
     }
     const ul = h('ul', { class: 'tn-list' })
@@ -246,7 +329,7 @@ export class CompanionApp {
       const li = h(
         'li',
         { class: 'tn-row', onclick: () => this.openDetail(e) },
-        h('div', {}, `${this.dist(e.distanceM)} · ${shortStatus(this.lang, ev)}${extra} `, badge),
+        h('div', {}, `${this.dist(e.distanceM, this.fix?.accuracy)} · ${shortStatus(this.lang, ev)}${extra} `, badge),
         h('div', {}, f.name ?? this.tr('appTitle')),
         tags ? h('div', { class: 'tn-sub' }, tags) : null,
       )
@@ -265,33 +348,15 @@ export class CompanionApp {
     const ev = evaluationOf(f, now)
     wrap.appendChild(h('button', { onclick: () => { this.view = 'list'; this.render() } }, this.tr('back')))
     wrap.appendChild(h('h2', {}, f.name ?? this.tr('appTitle')))
-    wrap.appendChild(h('p', {}, `${this.dist(e.distanceM)} · ${shortStatus(this.lang, ev)}`))
+    wrap.appendChild(h('p', {}, `${this.dist(e.distanceM, this.fix?.accuracy)} · ${shortStatus(this.lang, ev)}`))
     wrap.appendChild(h('p', { class: 'tn-sub' }, detailStatusText(this.lang, ev, f.timezone)))
     const tags = facilityTags(f, this.lang)
     if (tags.length) wrap.appendChild(h('p', {}, tags.join(' · ')))
     wrap.appendChild(h('p', {}, `${this.tr('detailHours')}: ${f.opening_hours ?? this.tr('noData')}`))
     wrap.appendChild(h('p', {}, `${this.tr('detailSource')}: ${f.sourceBadge === 'seoul-detail' ? this.tr('sourceSeoulBadge') : this.tr('sourceOsm')}${f.alsoIn?.includes('odbl') ? ` · ${this.tr('alsoInOsm')}` : ''}`))
-    const st = arrivalState(e.distanceM)
+    const st = arrivalState(e.distanceM, this.fix?.accuracy ?? 0)
     if (st !== 'approach') wrap.appendChild(h('p', {}, this.tr(st === 'arrived' ? 'arriveConfirm' : 'nearConfirm')))
     wrap.appendChild(h('button', { onclick: () => void this.openMap() }, this.tr('openMap')))
-    return wrap
-  }
-
-  private renderMapView(): HTMLElement {
-    const wrap = h('div', {})
-    wrap.appendChild(h('button', { onclick: () => { this.view = 'detail'; this.render() } }, this.tr('back')))
-    if (this.mapMode === 'maplibre') {
-      wrap.appendChild(h('div', { id: 'tn-map', class: 'tn-map' }))
-    } else {
-      wrap.appendChild(h('canvas', { id: 'tn-sketch', style: 'width:100%;max-width:576px;border-radius:10px;background:#000' }))
-      if (this.mapMode) {
-        wrap.appendChild(h('p', { class: 'tn-hint' }, this.mapMode === 'roads-sketch' ? this.tr('mapFallbackRoads') : this.tr('mapFallbackDots')))
-      }
-      wrap.appendChild(h('p', { class: 'tn-hint' }, this.tr('sketchDisclaimer')))
-    }
-    const sel = this.selected()
-    wrap.appendChild(h('p', { class: 'tn-hint' }, `${this.tr('attributionOsm')} · ${OPENFREEMAP_ORIGIN.replace('https://', '')}`))
-    if (sel) wrap.appendChild(h('p', {}, `${sel.facility.name ?? this.tr('appTitle')} · ${this.dist(sel.distanceM)}`))
     return wrap
   }
 }

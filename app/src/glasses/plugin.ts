@@ -1,12 +1,15 @@
 /**
  * G2 안경 표시 계층(Even Hub Plugin) — "폰이 계산·안경은 표시".
  *
- * 화면 흐름: 목록(가까운 순) → 상세 → [이동](`↗ 120m` + 도로 약도 B안, 실패 시 점 약도) → `도착 · 주변 확인`
- *  - 루트(목록)에서 더블탭 → shutDownPageContainer(1) 로 앱 종료
- *  - 목록 행: `120m · 열림 · 무료` (열림/시간 미상/닫힘 구분, 무료·휠체어·기저귀는 태그 있을 때만)
- *  - 상세: 이름·방위/거리/상태·태그·운영시간·출처(서울시 상세 배지)
- *  - 이동: `↗ 120m` + 288×144 4-bit 약도 이미지(북쪽 고정) + `약도 · 안내 아님`
- *  - 위치는 브리지(getAppLocation/startAppLocationUpdates)에서 받아 메모리에서만 쓴다(저장 0)
+ * 화면 흐름: 목록(가까운 순) → 상세 → 이동(화살표 + 거리 + 도로 약도) → `도착 · 주변 확인`
+ *  - **어느 화면에서든 더블탭 → shutDownPageContainer(1) 로 종료**(목록·상세·이동·로딩·오류).
+ *  - 목록: 탭 → 상세. 상세: 탭 → 이동, 길게 → 목록. 이동: 탭 → 상세(뒤로).
+ *  - 선택한 시설은 인덱스가 아니라 **시설 id** 로 고정 — 걸어가며 순서가 바뀌어도 대상이 바뀌지 않는다.
+ *  - 한국 우선 베타: 위치가 한국으로 신뢰성 있게 판정될 때만 검색하고, 아니면 "아직 지원 전인 지역" 안내.
+ *  - 위치 없음 → 부산역 같은 기본 지역으로 대체하지 않고 "위치를 찾을 수 없음" 안내(탭: 재시도).
+ *  - 반경 1.5km 안에 없으면 "주변에 없음" 안내 — 장거리 자동 추천 없음(탭해야 5km 로 확장).
+ *  - 출처 표시: 상세 화면에 `© OpenStreetMap contributors (ODbL)` + (서울이면) `서울: 공공누리 제1유형`.
+ *  - 위치는 브리지(getAppLocation/startAppLocationUpdates)에서 받아 메모리에서만 쓴다(저장 0).
  */
 import {
   CreateStartUpPageContainer,
@@ -19,22 +22,23 @@ import {
   TextContainerProperty,
   TextContainerUpgrade,
 } from '@evenrealities/even_hub_sdk'
-import { SKETCH_HEIGHT, SKETCH_WIDTH } from '../config.ts'
+import { EXPANDED_SEARCH_RADIUS_M, NEARBY_SEARCH_RADIUS_M, SKETCH_HEIGHT, SKETCH_WIDTH } from '../config.ts'
 import type { DisplayFacility } from '../core/dedupe.ts'
-import { haversineM } from '../core/geo.ts'
+import { bearingDeg, haversineM, headingIsFresh } from '../core/geo.ts'
 import { sortByDistance, type NearbyFacility } from '../core/pack.ts'
 import { buildSketchModel, type RoadLine, type SketchModel } from '../core/roads.ts'
-import { glassesLanguage, t } from '../i18n/index.ts'
+import { glassesLanguage, t, type MessageKey } from '../i18n/index.ts'
+import { isKorea } from '../data/loader.ts'
 import { sketchRawBytes } from './sketch.ts'
 import { guardText } from './text-guard.ts'
-import { buildDetailLines, buildListRows, buildMoveFooter, buildMoveHeader } from './view.ts'
+import { buildDetailLines, buildListRows, buildMoveFooter, buildMoveHeader, isExcludedAccess } from './view.ts'
 
 export interface AppLocationLike {
   latitude: number
   longitude: number
   accuracy?: number
   heading?: number
-  timestamp?: number
+  timestamp?: number | string
 }
 
 export interface GlassesBridgeLike {
@@ -50,25 +54,35 @@ export interface GlassesBridgeLike {
   onAppLocationChanged?(cb: (loc: AppLocationLike) => void): () => void
 }
 
+export interface LoadedFacilities {
+  facilities: DisplayFacility[]
+  region: string | null
+}
+
 export interface ToiletPluginDeps {
   bridge: GlassesBridgeLike
-  /** 주변 시설(레이어 로더 결과 — 표시 묶음 포함) */
-  loadFacilities: (lat: number, lon: number) => Promise<DisplayFacility[]>
+  /** 주변 시설(레이어 로더 결과 — 표시 묶음 포함). radiusM 반경 기준. */
+  loadFacilities: (lat: number, lon: number, radiusM?: number) => Promise<LoadedFacilities>
   /** 약도 도로선(현재 위치 주변). null/실패 → 점 약도 fallback */
   loadRoadLines?: (lat: number, lon: number) => Promise<RoadLine[] | null>
   lang?: string
   now?: () => Date
   imperial?: boolean
   unlockDelayMs?: number
+  /** 기본 검색 반경(m) — 이 안에 없으면 자동 확장하지 않는다 */
   radiusM?: number
-  /** 재그리기 최소 이동 거리(m) — 20~30m */
+  /** 사용자가 눌러 확장할 때의 반경(m) */
+  expandedRadiusM?: number
+  /** 재그리기 최소 이동 거리(m) — 25m */
   redrawDistanceM?: number
+  /** 이만큼 이동하면 현재 팩 범위를 벗어난 것으로 보고 다시 받는다(m) — 600m */
+  reloadDistanceM?: number
   /** 테스트용: 초기 위치 주입 */
   initialLocation?: AppLocationLike | null
 }
 
 export type PluginView = 'loading' | 'list' | 'detail' | 'move' | 'message'
-export type PluginEventResult = 'ignored' | 'locked' | 'opened' | 'moved' | 'back' | 'exited' | 'retried' | 'updated' | 'rendered'
+export type PluginEventResult = 'ignored' | 'locked' | 'opened' | 'moved' | 'back' | 'exited' | 'retried' | 'updated' | 'rendered' | 'expanded'
 
 interface TextSpec {
   id: number
@@ -171,7 +185,9 @@ export class ToiletGlassesPlugin {
   private now: () => Date
   private unlockDelayMs: number
   private radiusM: number
+  private expandedRadiusM: number
   private redrawDistanceM: number
+  private reloadDistanceM: number
 
   private started = false
   private unsubscribers: Array<() => void> = []
@@ -184,10 +200,18 @@ export class ToiletGlassesPlugin {
   private location: AppLocationLike | null = null
   private facilities: DisplayFacility[] = []
   private entries: Array<NearbyFacility<DisplayFacility>> = []
-  private selected = 0
-  private messageLines: string[] = []
+  private loadedCenter: { lat: number; lon: number } | null = null
+  private region: string | null = null
+  private searchRadiusM: number
+  private expanded = false
+  private selectedId: string | null = null
+  private selectedFacility: DisplayFacility | null = null
+  private messageMain: MessageKey = 'loading'
+  private messageSub: MessageKey | null = null
+  private messageAction: 'retry' | 'expand' = 'retry'
   private sketch: SketchModel | null = null
   private sketchKey = ''
+  private requestSeq = 0
 
   constructor(deps: ToiletPluginDeps) {
     this.deps = deps
@@ -195,21 +219,39 @@ export class ToiletGlassesPlugin {
     this.lang = deps.lang ?? 'en'
     this.now = deps.now ?? (() => new Date())
     this.unlockDelayMs = deps.unlockDelayMs ?? 400
-    this.radiusM = deps.radiusM ?? 1500
+    this.radiusM = deps.radiusM ?? NEARBY_SEARCH_RADIUS_M
+    this.expandedRadiusM = deps.expandedRadiusM ?? EXPANDED_SEARCH_RADIUS_M
     this.redrawDistanceM = deps.redrawDistanceM ?? 25
+    this.reloadDistanceM = deps.reloadDistanceM ?? 600
+    this.searchRadiusM = this.radiusM
   }
 
   snapshot() {
     return {
       view: this.view, created: this.created, locked: this.locked,
-      location: this.location, entries: this.entries.length, selected: this.selected,
-      sketchMode: this.sketch?.mode ?? null, messageLines: [...this.messageLines],
+      location: this.location, entries: this.entries.length, selected: this.selectedId,
+      sketchMode: this.sketch?.mode ?? null,
+      messageLines: this.messageLines(),
       lastKind: this.lastSpec?.kind ?? null,
+      region: this.region, expanded: this.expanded, searchRadiusM: this.searchRadiusM,
     }
   }
 
   private langOf() {
     return glassesLanguage(this.lang)
+  }
+
+  private messageLines(): string[] {
+    const lines = [t(this.langOf(), this.messageMain)]
+    if (this.messageSub) lines.push(t(this.langOf(), this.messageSub))
+    return lines
+  }
+
+  private showMessage(main: MessageKey, sub: MessageKey | null, action: 'retry' | 'expand' = 'retry'): void {
+    this.messageMain = main
+    this.messageSub = sub
+    this.messageAction = action
+    this.view = 'message'
   }
 
   /** 시작 — createStartUpPageContainer 는 정확히 1회 호출 */
@@ -235,8 +277,7 @@ export class ToiletGlassesPlugin {
       // 위치 실패는 아래에서 메시지로 안내
     }
     if (!this.location) {
-      this.messageLines = [t(this.langOf(), 'locationUnavailable'), t(this.langOf(), 'listEmpty')]
-      this.view = 'message'
+      this.showMessage('locationUnavailable', 'locationUnavailableSub')
       await this.renderPage()
       return
     }
@@ -266,26 +307,69 @@ export class ToiletGlassesPlugin {
     }, delayMs)
   }
 
+  /** 위치가 한국으로 신뢰성 있게 판정되는가 — 상자 밖이거나 정확도가 너무 나쁘면 false */
+  private reliablyInKorea(loc: AppLocationLike): boolean {
+    if (!isKorea(loc.latitude, loc.longitude)) return false
+    const acc = loc.accuracy
+    if (acc != null && Number.isFinite(acc) && acc > 50_000) return false
+    return true
+  }
+
   private async loadAndRenderList(): Promise<void> {
-    const loc = this.location!
-    try {
-      this.facilities = await this.deps.loadFacilities(loc.latitude, loc.longitude)
-      this.entries = sortByDistance(this.facilities, loc.latitude, loc.longitude, this.radiusM).slice(0, 30)
-      if (this.entries.length === 0) {
-        this.entries = sortByDistance(this.facilities, loc.latitude, loc.longitude).slice(0, 30)
-      }
-      if (this.entries.length === 0) {
-        this.messageLines = [t(this.langOf(), 'listEmpty')]
-        this.view = 'message'
-      } else {
-        this.view = 'list'
-      }
-    } catch {
+    const loc = this.location
+    if (!loc) {
+      this.showMessage('locationUnavailable', 'locationUnavailableSub')
+      await this.renderPage()
+      return
+    }
+    const gen = ++this.requestSeq
+    if (!this.reliablyInKorea(loc)) {
+      this.region = null
       this.entries = []
-      this.messageLines = [t(this.langOf(), 'loadError')]
-      this.view = 'message'
+      this.showMessage('koreaOnly', 'koreaOnlySub')
+      await this.renderPage()
+      return
+    }
+    try {
+      const res = await this.deps.loadFacilities(loc.latitude, loc.longitude, this.searchRadiusM)
+      if (gen !== this.requestSeq) return // 늦게 온 옛 응답은 버린다
+      this.region = res.region
+      if (res.region !== 'kr') {
+        this.entries = []
+        this.showMessage('koreaOnly', 'koreaOnlySub')
+        await this.renderPage()
+        return
+      }
+      this.facilities = res.facilities.filter((f) => !isExcludedAccess(f))
+      this.loadedCenter = { lat: loc.latitude, lon: loc.longitude }
+      this.entries = sortByDistance(this.facilities, loc.latitude, loc.longitude, this.searchRadiusM).slice(0, 30)
+      if (this.entries.length === 0) {
+        if (!this.expanded) {
+          this.showMessage('noNearby', 'noNearbySub', 'expand')
+        } else {
+          this.showMessage('noNearbyAll', 'noNearbyAllSub', 'retry')
+        }
+        await this.renderPage()
+        return
+      }
+      this.view = 'list'
+    } catch {
+      if (gen !== this.requestSeq) return
+      this.entries = []
+      this.showMessage('loadError', 'loadErrorSub')
     }
     await this.renderPage()
+  }
+
+  private selectedEntry(): NearbyFacility<DisplayFacility> | null {
+    const f = this.selectedFacility
+    const loc = this.location
+    if (!f || !loc) return null
+    return {
+      facility: f,
+      distanceM: haversineM(loc.latitude, loc.longitude, f.lat, f.lon),
+      bearingDeg: bearingDeg(loc.latitude, loc.longitude, f.lat, f.lon),
+    }
   }
 
   private async onLocation(loc: AppLocationLike): Promise<void> {
@@ -294,19 +378,71 @@ export class ToiletGlassesPlugin {
     this.location = loc
     const moved = prev ? haversineM(prev.latitude, prev.longitude, loc.latitude, loc.longitude) : Infinity
     if (moved < this.redrawDistanceM) return
+
+    // 현재 팩 범위를 벗어날 만큼 이동 → 다시 받기(세대 번호로 옛 응답 무시)
+    if (this.loadedCenter && haversineM(this.loadedCenter.lat, this.loadedCenter.lon, loc.latitude, loc.longitude) >= this.reloadDistanceM) {
+      // 선택 고정: selectedId/selectedFacility 는 건드리지 않는다
+      if (this.view === 'detail' || this.view === 'move') {
+        // 이동 화면이면 대상을 유지한 채 새 위치로 거리만 갱신하고, 목록 데이터는 백그라운드로 다시 받는다
+        const entry = this.selectedEntry()
+        if (entry && this.view === 'move') await this.prepareSketch(entry)
+        await this.renderPage()
+        void this.reloadAroundNewLocation()
+        return
+      }
+      if (this.view === 'list') {
+        await this.reloadAroundNewLocation()
+        return
+      }
+      return
+    }
+
     if (this.view === 'list') {
-      this.entries = sortByDistance(this.facilities, loc.latitude, loc.longitude, this.radiusM).slice(0, 30)
+      this.entries = sortByDistance(this.facilities, loc.latitude, loc.longitude, this.searchRadiusM).slice(0, 30)
       await this.renderPage()
     } else if (this.view === 'detail' || this.view === 'move') {
-      this.entries = sortByDistance(this.facilities, loc.latitude, loc.longitude, this.radiusM).slice(0, 30)
-      const sel = this.entries[this.selected]
-      if (!sel) return
-      if (this.view === 'move') await this.prepareSketch(sel)
+      // 재정렬은 하되, 선택 대상은 id 로 고정된 selectedFacility 를 그대로 쓴다
+      this.entries = sortByDistance(this.facilities, loc.latitude, loc.longitude, this.searchRadiusM).slice(0, 30)
+      if (!this.selectedFacility) return
+      const entry = this.selectedEntry()
+      if (!entry) return
+      if (this.view === 'move') await this.prepareSketch(entry)
       await this.renderPage()
     }
   }
 
+  /** 새 위치 주변을 다시 받아 목록만 갱신(상세·이동 화면이면 entries 만 교체) */
+  private async reloadAroundNewLocation(): Promise<void> {
+    const loc = this.location
+    if (!loc) return
+    const gen = ++this.requestSeq
+    try {
+      const res = await this.deps.loadFacilities(loc.latitude, loc.longitude, this.searchRadiusM)
+      if (gen !== this.requestSeq) return
+      if (res.region !== 'kr') return
+      this.region = res.region
+      this.facilities = res.facilities.filter((f) => !isExcludedAccess(f))
+      this.loadedCenter = { lat: loc.latitude, lon: loc.longitude }
+      this.entries = sortByDistance(this.facilities, loc.latitude, loc.longitude, this.searchRadiusM).slice(0, 30)
+      if (this.view === 'list') {
+        if (this.entries.length === 0) {
+          this.showMessage(this.expanded ? 'noNearbyAll' : 'noNearby', this.expanded ? 'noNearbyAllSub' : 'noNearbySub', this.expanded ? 'retry' : 'expand')
+        }
+        await this.renderPage()
+      }
+    } catch {
+      /* 재시도 실패는 현재 화면 유지 */
+    }
+  }
+
+  /** 메시지 화면에서 단일 탭 — 재시도 또는 반경 확장 */
   async retry(): Promise<PluginEventResult> {
+    if (this.view === 'message' && this.messageAction === 'expand' && !this.expanded) {
+      this.expanded = true
+      this.searchRadiusM = this.expandedRadiusM
+      await this.loadAndRenderList()
+      return 'expanded'
+    }
     if (!this.location) {
       try {
         const loc = await this.bridge.getAppLocation?.({ timeoutMs: 4000 })
@@ -315,14 +451,20 @@ export class ToiletGlassesPlugin {
         /* ignore */
       }
     }
-    if (!this.location) return 'ignored'
+    if (!this.location) {
+      this.showMessage('locationUnavailable', 'locationUnavailableSub')
+      await this.renderPage()
+      return 'ignored'
+    }
     await this.loadAndRenderList()
     return 'retried'
   }
 
   private async openDetail(index: number): Promise<void> {
-    if (!this.entries[index]) return
-    this.selected = index
+    const e = this.entries[index]
+    if (!e) return
+    this.selectedId = e.facility.id
+    this.selectedFacility = e.facility
     this.view = 'detail'
     await this.renderPage()
   }
@@ -344,7 +486,7 @@ export class ToiletGlassesPlugin {
   }
 
   private async openMove(): Promise<void> {
-    const entry = this.entries[this.selected]
+    const entry = this.selectedEntry()
     if (!entry) return
     await this.prepareSketch(entry)
     this.view = 'move'
@@ -374,7 +516,7 @@ export class ToiletGlassesPlugin {
     return 'exited'
   }
 
-  /** Even Hub 이벤트 처리(탭/더블탭) */
+  /** Even Hub 이벤트 처리(탭/더블탭/길게) — 더블탭은 어느 화면에서든 종료 */
   async handleEvent(event: any): Promise<PluginEventResult> {
     if (!event) return 'ignored'
     const listEvent = event.listEvent
@@ -383,25 +525,26 @@ export class ToiletGlassesPlugin {
     const typeOf = (e: any) => e.eventType ?? OsEventTypeList.CLICK_EVENT
     if (this.locked) return 'locked'
 
+    // 전역 규칙: 어느 화면이든 더블탭 → 종료(확인 대화상자, exitMode 1)
+    const anyEvent = listEvent ?? textEvent ?? sys
+    if (anyEvent && typeOf(anyEvent) === OsEventTypeList.DOUBLE_CLICK_EVENT) return this.exit()
+
     if (listEvent) {
       if (this.view !== 'list') return 'ignored'
-      const type = typeOf(listEvent)
-      if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) return this.exit()
-      if (type !== OsEventTypeList.CLICK_EVENT) return 'ignored'
+      if (typeOf(listEvent) !== OsEventTypeList.CLICK_EVENT) return 'ignored'
       const idx = resolveListEventIndex(listEvent.currentSelectItemIndex, this.entries.length)
       if (idx == null) return 'ignored'
       await this.openDetail(idx)
       return 'opened'
     }
     if (textEvent || sys) {
-      const ev = textEvent ?? sys
-      const type = typeOf(ev)
+      const type = typeOf(textEvent ?? sys)
       if (this.view === 'message') {
-        if (type === OsEventTypeList.CLICK_EVENT || type === OsEventTypeList.DOUBLE_CLICK_EVENT) return this.retry()
+        if (type === OsEventTypeList.CLICK_EVENT) return this.retry()
         return 'ignored'
       }
       if (this.view === 'detail') {
-        if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) return this.goBack()
+        if (type === OsEventTypeList.LONG_PRESS_EVENT) return this.goBack() // 길게: 목록
         if (type === OsEventTypeList.CLICK_EVENT) {
           await this.openMove()
           return 'moved'
@@ -409,7 +552,7 @@ export class ToiletGlassesPlugin {
         return 'ignored'
       }
       if (this.view === 'move') {
-        if (type === OsEventTypeList.DOUBLE_CLICK_EVENT || type === OsEventTypeList.CLICK_EVENT) return this.goBack()
+        if (type === OsEventTypeList.CLICK_EVENT) return this.goBack() // 탭: 뒤로(상세)
         return 'ignored'
       }
       return 'ignored'
@@ -419,12 +562,15 @@ export class ToiletGlassesPlugin {
 
   // ------------------------------------------------------------------------- page build
   private opts() {
+    const loc = this.location
+    const fresh = headingIsFresh(loc, this.now().getTime())
     return {
       lang: this.lang,
       now: this.now(),
       imperial: this.deps.imperial,
-      headingDeg: this.location?.heading ?? null,
-      accuracyM: this.location?.accuracy ?? 0,
+      headingFresh: fresh,
+      headingDeg: fresh ? loc?.heading ?? null : null,
+      accuracyM: loc?.accuracy ?? 0,
     }
   }
 
@@ -439,7 +585,7 @@ export class ToiletGlassesPlugin {
     if (this.view === 'message') {
       return {
         kind: 'text',
-        texts: [{ id: CONTAINER.body, name: 'body', x: 0, y: 0, w: 576, h: 288, content: guardText(this.messageLines.join('\n')), capture: true }],
+        texts: [{ id: CONTAINER.body, name: 'body', x: 0, y: 0, w: 576, h: 288, content: guardText(this.messageLines().join('\n')), capture: true }],
       }
     }
     if (this.view === 'list') {
@@ -447,13 +593,13 @@ export class ToiletGlassesPlugin {
       return {
         kind: 'list',
         texts: [
-          { id: CONTAINER.header, name: 'header', x: 0, y: 0, w: 576, h: 40, content: guardText(t(lang, 'listTitle')) },
+          { id: CONTAINER.header, name: 'header', x: 0, y: 0, w: 576, h: 40, content: guardText(t(lang, 'listTitle'), { maxBytes: 120 }) },
           { id: CONTAINER.hint, name: 'hint', x: 0, y: 248, w: 576, h: 36, content: guardText(t(lang, 'hintList'), { maxBytes: 200 }) },
         ],
         list: { id: CONTAINER.list, name: 'list', x: 0, y: 44, w: 576, h: 200, items: rows.map((r) => guardText(r, { maxBytes: 120, wrap: false })) },
       }
     }
-    const entry = this.entries[this.selected]
+    const entry = this.selectedEntry()
     if (this.view === 'detail' && entry) {
       const lines = buildDetailLines(entry, this.opts())
       return {
@@ -468,7 +614,7 @@ export class ToiletGlassesPlugin {
         kind: 'move',
         texts: [
           { id: CONTAINER.moveTop, name: 'moveTop', x: 0, y: 0, w: 576, h: 56, content: guardText(`${head.top}\n${head.sub}`, { maxBytes: 300 }), capture: true },
-          { id: CONTAINER.moveBottom, name: 'moveBottom', x: 0, y: 204, w: 576, h: 84, content: guardText(footer.join('\n'), { maxBytes: 500 }) },
+          { id: CONTAINER.moveBottom, name: 'moveBottom', x: 0, y: 200, w: 576, h: 88, content: guardText(footer.join('\n'), { maxBytes: 500 }) },
         ],
         image: { id: CONTAINER.image, name: 'sketch', x: (576 - SKETCH_WIDTH) / 2, y: 56, w: SKETCH_WIDTH, h: SKETCH_HEIGHT },
       }

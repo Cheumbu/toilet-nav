@@ -51,7 +51,7 @@ python3 -m unittest discover -s tests -v
 python3 scripts/verify_layer_separation.py --dist site
 python3 scripts/audit_public_repo.py
 
-# App: type-check, tests (11 files, 86 tests), production build
+# App: type-check, tests (14 files, 122 tests), production build
 cd app && npm ci && npm run typecheck && npm test && npm run build
 ```
 

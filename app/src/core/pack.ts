@@ -1,6 +1,7 @@
 /** 위경도 기반 거리 정렬 등 팩 디코딩 — 팩 JSON(gzip) → Facility[] */
 import type { Facility, LayerId } from '../data/types.ts'
 import { bearingDeg, haversineM, validLatLon } from './geo.ts'
+import { gunzipBytes } from './inflate.ts'
 
 export interface DecodedPack {
   packId: string
@@ -56,12 +57,29 @@ export function decodePack(data: unknown, layer: LayerId): DecodedPack {
   }
 }
 
-/** gzip 바이트 → JSON. 브라우저·Node 22 의 DecompressionStream 사용. */
+/**
+ * gzip 바이트 → JSON.
+ *  - `DecompressionStream('gzip')` 우선(브라우저·Node 22), 미지원·실패 시 순수 JS inflate 로 폴백.
+ *    (iOS 16.4 미만 WKWebView 등에서 전체 팩 로드가 실패하던 문제 대응)
+ */
 export async function gunzipJson(bytes: Uint8Array): Promise<unknown> {
-  const ds = new DecompressionStream('gzip')
-  const stream = new Blob([bytes as unknown as BlobPart]).stream().pipeThrough(ds)
-  const buf = await new Response(stream).arrayBuffer()
-  return JSON.parse(new TextDecoder('utf-8').decode(buf))
+  let raw: Uint8Array
+  let streamed = false
+  if (typeof DecompressionStream !== 'undefined') {
+    try {
+      const ds = new DecompressionStream('gzip')
+      const stream = new Blob([bytes as unknown as BlobPart]).stream().pipeThrough(ds)
+      const buf = await new Response(stream).arrayBuffer()
+      raw = new Uint8Array(buf)
+      streamed = true
+    } catch {
+      raw = gunzipBytes(bytes)
+    }
+  } else {
+    raw = gunzipBytes(bytes)
+  }
+  void streamed
+  return JSON.parse(new TextDecoder('utf-8').decode(raw))
 }
 
 export interface NearbyFacility<T extends Facility = Facility> {

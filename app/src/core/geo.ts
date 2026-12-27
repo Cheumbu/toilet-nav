@@ -1,4 +1,5 @@
 /** 지오 유틸 — 거리·방위·도착 판정·거리 표기 (Python `toiletnav.geo` 와 같은 공식). */
+import { APPROX_DISTANCE_ACCURACY_M, HEADING_MAX_AGE_MS } from '../config.ts'
 
 export const EARTH_R_M = 6371008.8
 
@@ -52,17 +53,35 @@ export type ArrivalState = 'approach' | 'near' | 'arrived'
 
 /**
  * 도착 판정 — 입구에 정확히 도착했다고 단정하지 않는다.
- *  - d ≤ 20m → 'arrived' ("도착 · 주변 확인")
- *  - d ≤ 30m 또는 (d - accuracy ≤ 20m) → 'near' (같은 안내 + 확인 강조)
+ *  - d ≤ 20m, 정확도 양호(≤ 60m) → 'arrived' ("도착 · 주변 확인")
+ *  - d ≤ 30m 또는 (d - accuracy ≤ 20m) 또는 정확도 나쁜 d ≤ 20m → 'near'
  *  - 그 밖 → 'approach'
  */
 export function arrivalState(distanceM: number, accuracyM = 0): ArrivalState {
   if (!Number.isFinite(distanceM)) return 'approach'
-  if (distanceM <= 20) return 'arrived'
-  if (distanceM <= 30) return 'near'
   const acc = Number.isFinite(accuracyM) && accuracyM > 0 ? accuracyM : 0
+  if (distanceM <= 20) return acc > 60 ? 'near' : 'arrived'
+  if (distanceM <= 30) return 'near'
   if (acc > 0 && distanceM - acc <= 20) return 'near'
   return 'approach'
+}
+
+/**
+ * heading 신선도 검사 — 오래된 heading(> 30초)이나 없는 heading 은 절대 방위(북쪽 고정)로
+ * 떨어지므로 true 를 돌려주지 않는다. 위치 객체에 heading 이 없으면 false.
+ */
+export function headingIsFresh(
+  loc: { heading?: number | null; timestamp?: number | string | null } | null | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!loc || loc.heading == null || !Number.isFinite(Number(loc.heading))) return false
+  const raw = loc.timestamp
+  if (raw == null) return true
+  let ts: number
+  if (typeof raw === 'number') ts = raw < 1e12 ? raw * 1000 : raw
+  else ts = Date.parse(String(raw))
+  if (!Number.isFinite(ts)) return true
+  return Math.abs(nowMs - ts) <= HEADING_MAX_AGE_MS
 }
 
 /** en-US 만 ft/mi, 나머지는 m/km */
@@ -71,17 +90,18 @@ export function prefersImperial(localeTag?: string | null): boolean {
   return /^en[-_]us\b/i.test(localeTag)
 }
 
-export function formatDistance(meters: number, opts: { imperial?: boolean } = {}): string {
+export function formatDistance(meters: number, opts: { imperial?: boolean; accuracyM?: number } = {}): string {
   const m = Math.max(0, meters)
+  const approx = (opts.accuracyM ?? 0) >= APPROX_DISTANCE_ACCURACY_M ? '~' : ''
   if (opts.imperial) {
     const feet = m * 3.28084
-    if (feet < 1000) return `${Math.round(feet / 10) * 10} ft`
+    if (feet < 1000) return `${approx}${Math.round(feet / 10) * 10} ft`
     const miles = m / 1609.344
-    return `${miles < 10 ? miles.toFixed(1) : Math.round(miles)} mi`
+    return `${approx}${miles < 10 ? miles.toFixed(1) : Math.round(miles)} mi`
   }
-  if (m < 1000) return `${Math.round(m)}m`
+  if (m < 1000) return `${approx}${Math.round(m)}m`
   const km = m / 1000
-  return `${km < 10 ? km.toFixed(1) : Math.round(km)} km`
+  return `${approx}${km < 10 ? km.toFixed(1) : Math.round(km)} km`
 }
 
 export interface LatLon {

@@ -1,11 +1,10 @@
 /**
- * App configuration — public deployment values are placeholders until the public
- * repository owner is confirmed. Run `python3 scripts/configure_owner.py --owner Cheumbu`
- * at the repository root to substitute `Cheumbu`, `toilet-nav`, `data-2026.12.27.1` and the package id.
+ * App configuration — public deployment values.
+ * `scripts/configure_owner.py` substitutes owner/repo/data tag/package id for forks.
  *
  * - `PUBLIC_OWNER` / `PUBLIC_REPO` build the GitHub Pages data base URL.
- * - `DATA_TAG` is the git tag (or branch) holding the published data on jsDelivr
- *   (fallback mirror), e.g. `data-2026.12.27.1`.
+ * - `DATA_TAG` is the git tag holding the published data on jsDelivr (fallback mirror),
+ *   e.g. `data-2026.12.27.2`. Published tags are immutable — never overwrite one; publish a new tag.
  */
 import type { LayerId } from './data/types.ts'
 
@@ -39,7 +38,12 @@ export const LAYER_PATHS: Record<LayerId, string> = {
 
 export const ROADS_KR_MANIFEST_PATH = 'roads/kr/manifest.json'
 
-/** Phone map: single OpenFreeMap origin (free, no API key) + MapLibre GL JS */
+/** Network timeouts (audit P1-6): per-host 4 s, whole request (all fallbacks) 15 s. */
+export const HOST_TIMEOUT_MS = 4000
+export const TOTAL_TIMEOUT_MS = 15000
+
+/** Phone map (web companion build only — never imported by the G2 entry).
+ *  Single OpenFreeMap origin (free, no API key) + MapLibre GL JS. */
 export const OPENFREEMAP_ORIGIN = 'https://tiles.openfreemap.org'
 export const OPENFREEMAP_STYLE_URL = `${OPENFREEMAP_ORIGIN}/styles/liberty`
 export const OPENFREEMAP_STYLE_FALLBACKS = [`${OPENFREEMAP_ORIGIN}/styles/bright`, `${OPENFREEMAP_ORIGIN}/styles/positron`]
@@ -57,7 +61,14 @@ export const SKETCH_HEIGHT = 144
 export const ARRIVE_CONFIRM_M = 20
 export const ARRIVE_NEAR_M = 30
 
-/** Default nearby search radius (m) */
+/** Nearby search radius (m). No automatic expansion beyond this — user must tap to expand. */
 export const NEARBY_SEARCH_RADIUS_M = 1500
+export const EXPANDED_SEARCH_RADIUS_M = 5000
+
+/** A heading older than this is treated as stale and the arrow falls back to north-up (absolute). */
+export const HEADING_MAX_AGE_MS = 30_000
+
+/** Accuracy above this gets an "~" prefix on distances. */
+export const APPROX_DISTANCE_ACCURACY_M = 50
 
 export const APP_LABEL = '공공 화장실 내비'

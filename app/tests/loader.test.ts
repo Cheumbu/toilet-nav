@@ -160,8 +160,9 @@ describe('지역·팩 선택', () => {
       ],
     }
     expect(selectPacksForPoint(idx, 37.5665, 126.978, 1500).map((p) => p.p)).toEqual(['near'])
-    // 반경 안에 없으면 가장 가까운 팩 1개로 확장
-    expect(selectPacksForPoint(idx, 35.1, 129.0, 1500, 6)).toHaveLength(1)
+    // 반경 안에 없으면 자동 확장하지 않는다(장거리 자동 추천 금지) — fallbackNearest=true 일 때만 1개
+    expect(selectPacksForPoint(idx, 35.1, 129.0, 1500, 6)).toHaveLength(0)
+    expect(selectPacksForPoint(idx, 35.1, 129.0, 1500, 6, true)).toHaveLength(1)
   })
 })
 

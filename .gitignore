@@ -8,6 +8,7 @@
 # Node / build
 node_modules/
 dist/
+dist-web/
 build/
 *.tsbuildinfo
 .ehpk

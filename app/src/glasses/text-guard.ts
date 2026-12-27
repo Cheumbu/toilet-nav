@@ -50,7 +50,7 @@ export function stripEmoji(text: string): string {
   return text.replace(EMOJI_RE, '').replace(/\s{2,}/g, ' ').trim()
 }
 
-/** 표시 폭 기준 줄바꿈 — `\n` 은 유지 */
+/** 표시 폭 기준 줄바꿈 — `\n` 은 유지, 가능하면 공백 위치에서 나눈다(줄 끝 공백은 남겨 둔다) */
 export function wrapText(text: string, maxUnits: number = G2_LINE_UNITS): string[] {
   const out: string[] = []
   for (const para of String(text ?? '').split('\n')) {
@@ -63,9 +63,22 @@ export function wrapText(text: string, maxUnits: number = G2_LINE_UNITS): string
     for (const ch of para) {
       const u = charUnits(ch)
       if (units + u > maxUnits && line.length > 0) {
-        out.push(line)
-        line = ''
-        units = 0
+        // 공백이 있으면 마지막 공백 뒤에서 나눈다(단어 중간 강제 분할 최소화)
+        const sp = line.lastIndexOf(' ')
+        if (sp > 0 && sp < line.length - 1) {
+          out.push(line.slice(0, sp + 1))
+          line = line.slice(sp + 1)
+          units = displayWidthUnits(line)
+        } else {
+          out.push(line)
+          line = ''
+          units = 0
+        }
+        if (units + u > maxUnits && line.length > 0) {
+          out.push(line)
+          line = ''
+          units = 0
+        }
       }
       line += ch
       units += u

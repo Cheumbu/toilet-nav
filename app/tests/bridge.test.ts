@@ -1,0 +1,151 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import { BRIDGE_ATTEMPT_MS, BRIDGE_MAX_ATTEMPTS, waitForBridge } from '../src/main.ts'
+import { DATA_SOURCES, DATA_TAG } from '../src/config.ts'
+import { fetchBinaryWithFallback, DataLoadError, dataUrl } from '../src/data/sources.ts'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+
+describe('Even Hub 브리지 대기 — 재시도(1.2초 1회 타임아웃 제거)', () => {
+  it('초기 시도가 실패/타임아웃해도 재시도해 붙으면 성공', async () => {
+    let calls = 0
+    const bridge = await waitForBridge({
+      attemptMs: 20,
+      maxAttempts: 4,
+      retryDelayMs: 1,
+      wait: async () => {
+        calls++
+        if (calls < 4) throw new Error('bridge not ready')
+        return { ok: true }
+      },
+    })
+    expect(bridge).toEqual({ ok: true })
+    expect(calls).toBe(4)
+  })
+
+  it('매번 타임아웃이어도 다른 시도에서 붙으면 성공', async () => {
+    let calls = 0
+    const bridge = await waitForBridge({
+      attemptMs: 10,
+      maxAttempts: 3,
+      retryDelayMs: 1,
+      wait: () => {
+        calls++
+        if (calls === 1) return new Promise(() => {}) // 영원히 안 옴 → 타임아웃
+        return Promise.resolve({ ok: true })
+      },
+    })
+    expect(bridge).toEqual({ ok: true })
+    expect(calls).toBe(2)
+  })
+
+  it('모든 시도 실패 → null (호출부는 재시도 가능한 오류 화면)', async () => {
+    let calls = 0
+    const bridge = await waitForBridge({
+      attemptMs: 5,
+      maxAttempts: 3,
+      retryDelayMs: 1,
+      wait: async () => {
+        calls++
+        throw new Error('no bridge')
+      },
+    })
+    expect(bridge).toBeNull()
+    expect(calls).toBe(3)
+  })
+
+  it('기본 시도 간격/횟수 — 3초 × 4회', () => {
+    expect(BRIDGE_ATTEMPT_MS).toBe(3000)
+    expect(BRIDGE_MAX_ATTEMPTS).toBe(4)
+  })
+})
+
+describe('G2 빌드 분리 — 진입점이 companion/MapLibre 를 끌어오지 않는다', () => {
+  const main = readFileSync(`${root}/src/main.ts`, 'utf-8')
+  const vite = readFileSync(`${root}/vite.config.ts`, 'utf-8')
+  const pkg = JSON.parse(readFileSync(`${root}/package.json`, 'utf-8'))
+
+  it('main.ts 는 companion·maplibre 를 import 하지 않는다', () => {
+    expect(main).not.toMatch(/from\s+['"][^'"]*companion/)
+    expect(main).not.toMatch(/from\s+['"][^'"]*maplibre/i)
+    expect(main).not.toMatch(/import\s+['"][^'"]*(maplibre|openfreemap)/i)
+    expect(main).not.toMatch(/from\s+['"][^'"]*(maplibre|web\.ts)/i)
+  })
+
+  it('기본 빌드는 G2(index.html → main.ts), 웹 동반은 별도 빌드(build:web → web.html)', () => {
+    expect(pkg.scripts.build).toContain('vite build')
+    expect(pkg.scripts.build).not.toContain('--config')
+    expect(pkg.scripts['build:web']).toContain('vite.web.config.ts')
+    expect(vite).not.toMatch(/web\.html/)
+  })
+
+  it('app.json 네트워크 허용 목록은 GitHub Pages·jsDelivr 2개뿐', () => {
+    const appJson = JSON.parse(readFileSync(`${root}/app.json`, 'utf-8'))
+    const net = appJson.permissions.find((p: any) => p.name === 'network')
+    expect(net.whitelist).toEqual([`https://${DATA_SOURCES[0].baseUrl.split('/')[2]}`, 'https://cdn.jsdelivr.net'])
+    expect(appJson.permissions.some((p: any) => JSON.stringify(p).includes('openfreemap'))).toBe(false)
+    expect(DATA_TAG).toBe('data-2026.12.27.2')
+  })
+})
+
+describe('소스 타임아웃 — 호스트 4초·전체 15초, AbortController', () => {
+  const src = { id: 'github-pages' as const, baseUrl: 'https://a.example' }
+  const src2 = { id: 'jsdelivr' as const, baseUrl: 'https://b.example' }
+
+  it('호스트가 응답 없으면 타임아웃 후 다음 소스로 폴백', async () => {
+    const seen: string[] = []
+    const fakeFetch = ((url: string, init?: RequestInit) => {
+      seen.push(String(url))
+      if (String(url).startsWith('https://a.example')) {
+        return new Promise<Response>((_res, rej) => {
+          init?.signal?.addEventListener('abort', () => {
+            const e = new Error('aborted')
+            e.name = 'AbortError'
+            rej(e)
+          })
+        })
+      }
+      return Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200 }))
+    }) as unknown as typeof fetch
+    const r = await fetchBinaryWithFallback('x.json', { sources: [src, src2], fetchImpl: fakeFetch, hostTimeoutMs: 30, totalTimeoutMs: 500 })
+    expect(r.source.id).toBe('jsdelivr')
+    expect(seen).toEqual(['https://a.example/x.json', 'https://b.example/x.json'])
+    expect(r.attempts[0].error).toContain('timeout')
+  })
+
+  it('전체 마감이 지나면 남은 소스를 기다리지 않고 실패', async () => {
+    const fakeFetch = ((_url: string, init?: RequestInit) => {
+      return new Promise<Response>((_res, rej) => {
+        init?.signal?.addEventListener('abort', () => {
+          const e = new Error('aborted')
+          e.name = 'AbortError'
+          rej(e)
+        })
+      })
+    }) as unknown as typeof fetch
+    await expect(
+      fetchBinaryWithFallback('x.json', { sources: [src, src2], fetchImpl: fakeFetch, hostTimeoutMs: 25, totalTimeoutMs: 40 }),
+    ).rejects.toBeInstanceOf(DataLoadError)
+  })
+
+  it('외부 signal 로 취소하면 즉시 중단', async () => {
+    const ctrl = new AbortController()
+    const fakeFetch = ((_url: string, init?: RequestInit) => {
+      return new Promise<Response>((_res, rej) => {
+        init?.signal?.addEventListener('abort', () => {
+          const e = new Error('aborted')
+          e.name = 'AbortError'
+          rej(e)
+        })
+      })
+    }) as unknown as typeof fetch
+    const p = fetchBinaryWithFallback('x.json', { sources: [src, src2], fetchImpl: fakeFetch, hostTimeoutMs: 5000, totalTimeoutMs: 10000, signal: ctrl.signal })
+    ctrl.abort()
+    await expect(p).rejects.toBeInstanceOf(DataLoadError)
+  })
+
+  it('dataUrl — 앞뒤 슬래시 정리', () => {
+    expect(dataUrl(src, '/a/b.json')).toBe('https://a.example/a/b.json')
+  })
+})
