@@ -21,6 +21,15 @@ const BASE = { lat: 35.1152, lon: 129.0422 } // 부산역
 const CLICK = 0
 const DOUBLE = 3
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/** 조건이 참이 될 때까지 폴링(느린 CI 대비 — 고정 sleep 뒤 단언 대신) */
+async function waitFor(cond: () => boolean, timeoutMs = 4000, stepMs = 5): Promise<boolean> {
+  const end = Date.now() + timeoutMs
+  while (Date.now() < end) {
+    if (cond()) return true
+    await sleep(stepMs)
+  }
+  return cond()
+}
 
 interface Deferred<T> {
   promise: Promise<T>
@@ -267,7 +276,12 @@ describe('v0.5.4 P0-1 — 단일 SDK 전송 실행기(직렬) · pageEpoch · �
     await s.plugin.handleEvent({ listEvent: { currentSelectItemIndex: 0, eventType: CLICK } })
     await sleep(20)
     await s.plugin.handleEvent({ sysEvent: { eventType: CLICK } })
-    await sleep(40)
+    // 느린 CI 에서도 충분하개: 모든 SDK 호출이 끝날 때까지 기다린다(고정 40ms 대기 금지)
+    const deadline = Date.now() + 4000
+    for (let quiet = 0; quiet < 2 && Date.now() < deadline; ) {
+      await sleep(10)
+      quiet = s.fb.stats().active === 0 ? quiet + 1 : 0
+    }
     expect(s.fb.stats().maxActive).toBe(1)
     expect(s.fb.stats().active).toBe(0)
     // 로그는 항상 +X 다음 -X (중첩 없음)
@@ -325,16 +339,17 @@ describe('v0.5.4 P0-1 — 단일 SDK 전송 실행기(직렬) · pageEpoch · �
       return d.promise
     }
     const p = offset(BASE.lat, BASE.lon, 25, 0)
+    const upBefore = s.fb.calls.upgrade.length
     s.fb.loc({ latitude: p[1], longitude: p[0], heading: 90, timestamp: NOW0 })
-    await sleep(8) // upgrade 대기 중
+    expect(await waitFor(() => s.fb.calls.upgrade.length > upBefore)).toBe(true) // upgrade 대기 중
     const upgradesDuringBlock = s.fb.calls.upgrade.length
     // 그 사이 더블탭 → 상세로 뒤로(화면 세대 pageEpoch 증가)
     const backP = s.plugin.handleEvent({ textEvent: { eventType: DOUBLE } })
-    await sleep(3)
-    expect(s.plugin.snapshot().view).toBe('detail')
+    expect(await waitFor(() => s.plugin.snapshot().view === 'detail')).toBe(true)
     d.resolve(false) // 늦게 끝난 업그레이드가 실패/중단돼도 새 화면은 살아 있어야 한다
     expect(await backP).toBe('back')
-    await sleep(25)
+    expect(await waitFor(() => (s.plugin as any).lastSpec?.kind === 'detail')).toBe(true)
+    await sleep(15)
     expect(s.plugin.snapshot().view).toBe('detail')
     expect((s.plugin as any).lastSpec.kind).toBe('detail')
     // 상세 화면으로 전체 재구축이 일어났고, 그 뒤에 이동 화면 텍스트 업그레이드가 더는 나가지 않는다
@@ -357,7 +372,8 @@ describe('v0.5.4 P0-1 — 단일 SDK 전송 실행기(직렬) · pageEpoch · �
       id: CID.loadingArt, name: 'loadingArt', key: 'loadingArt|96x110|stale', raw: () => [9, 9, 9], epoch: staleEpoch,
     })
     await s.plugin.renderPage()
-    await sleep(15)
+    expect(await waitFor(() => (s.plugin as any).pendingImages.size === 0)).toBe(true)
+    await sleep(10)
     expect((s.plugin as any).pendingImages.size).toBe(0)
     expect(s.fb.calls.image.filter((x) => x.containerID === CID.loadingArt)).toHaveLength(1) // 다시 보내지 않음
   })
@@ -378,7 +394,8 @@ describe('v0.5.4 P0-1 — 단일 SDK 전송 실행기(직렬) · pageEpoch · �
     expect(s.plugin.snapshot().view).toBe('detail')
     expect(s.plugin.snapshot().lastRenderOk).toBe(false)
     expect((s.plugin as any).lastSpec).toBeNull() // 성공으로 기록하지 않는다
-    await sleep(30) // 재시도 지연(5ms) 뒤 전체 재구축
+    // 재시도 지연(5ms) 뒤 전체 재구축
+    expect(await waitFor(() => (s.plugin as any).lastSpec?.kind === 'detail' && s.plugin.snapshot().lastRenderOk === true)).toBe(true)
     expect((s.plugin as any).lastSpec.kind).toBe('detail')
     expect(s.plugin.snapshot().lastRenderOk).toBe(true)
     expect(s.fb.calls.rebuild.length).toBeGreaterThanOrEqual(3) // list + 실패 + 재구축
@@ -399,8 +416,10 @@ describe('v0.5.4 P0-1 — 단일 SDK 전송 실행기(직렬) · pageEpoch · �
       return true
     }
     const p = offset(BASE.lat, BASE.lon, 25, 0)
+    const rbBefore = s.fb.calls.rebuild.length
     s.fb.loc({ latitude: p[1], longitude: p[0], heading: 90, timestamp: NOW0 })
-    await sleep(30)
+    // 업그레이드 false → lastSpec=null → 재시도(5ms) 뒤 전체 재구축으로 복구
+    expect(await waitFor(() => s.fb.calls.rebuild.length > rbBefore && (s.plugin as any).lastSpec?.kind === 'move' && s.plugin.snapshot().lastRenderOk === true)).toBe(true)
     expect(s.plugin.snapshot().view).toBe('move')
     expect(s.plugin.snapshot().lastRenderOk).toBe(true)
     expect((s.plugin as any).lastSpec.kind).toBe('move')
@@ -423,8 +442,9 @@ describe('v0.5.4 BUG-10 — 목록 표시 행 ↔ 선택 시설 정합성(displa
       return d.promise
     }
     const p = offset(BASE.lat, BASE.lon, -150, 0)
+    const rbBefore = s.fb.calls.rebuild.length
     s.fb.loc({ latitude: p[1], longitude: p[0], heading: 270, timestamp: NOW0 })
-    await sleep(10)
+    expect(await waitFor(() => s.fb.calls.rebuild.length > rbBefore)).toBe(true)
     // 아직 기기에 이전 목록이 떠 있다 — 인덱스 0 은 화면의 1위(부산역 화장실)여야 한다
     expect(s.plugin.snapshot().view).toBe('list')
     const tapP = s.plugin.handleEvent({ listEvent: { currentSelectItemIndex: 0, eventType: CLICK } })
@@ -433,17 +453,16 @@ describe('v0.5.4 BUG-10 — 목록 표시 행 ↔ 선택 시설 정합성(displa
     expect(s.plugin.snapshot().selected).toBe('osm:n1')
     d.resolve(true)
     expect(await tapP).toBe('opened')
-    await sleep(25)
+    expect(await waitFor(() => (s.plugin as any).lastSpec?.kind === 'detail')).toBe(true)
     expect(s.plugin.snapshot().view).toBe('detail')
     expect(textOf(s.plugin.buildSpec(), 'detailCard')).toContain('부산역 화장실')
     // 상세 → 목록으로 돌아가면 새 순서가 그려지고, 이제 인덱스 0 은 서면 화장실
-    await sleep(5)
+    await sleep(10) // rebuild 잠금(1ms) 해제
     await s.plugin.handleEvent({ textEvent: { eventType: DOUBLE } })
-    await sleep(10)
     spec = s.plugin.buildSpec()
     expect(spec.list!.items[0]).toContain('서면 화장실')
     await sleep(5)
-    await s.plugin.handleEvent({ listEvent: { currentSelectItemIndex: 0, eventType: CLICK } })
+    expect(await s.plugin.handleEvent({ listEvent: { currentSelectItemIndex: 0, eventType: CLICK } })).toBe('opened')
     expect(s.plugin.snapshot().selected).toBe('osm:n3')
   })
 
@@ -485,19 +504,18 @@ describe('v0.5.4 BUG-15·NEW-03 — 이동 세션 격리 (navEpoch + requestId)'
     await s.plugin.handleEvent({ sysEvent: { eventType: CLICK } }) // 다시 이동
     await sleep(5)
     const t2 = s.plugin.handleEvent({ textEvent: { eventType: CLICK } }) // 두 번째 요청
-    await sleep(3)
+    expect(await waitFor(() => s.routeCalls.length === 2)).toBe(true)
     expect(s.routeCalls).toHaveLength(2)
     expect(s.plugin.snapshot().routeStatus).toBe('requesting')
     // 첫(옛) 요청이 뒤늦게 성공해도 무시돼야 한다
     d1.resolve(syntheticRoute(s.routeCalls[0]))
     await t1
-    await sleep(5)
+    await sleep(10)
     expect(s.plugin.snapshot().routeStatus).toBe('requesting')
     expect(s.plugin.snapshot().moveMode).toBe('straight')
     // 새 요청이 성공하면 그때 반영된다
     d2.resolve(syntheticRoute(s.routeCalls[1]))
     expect(await t2).toBe('routed')
-    await sleep(5)
     expect(s.plugin.snapshot().routeStatus).toBe('active')
     expect(s.plugin.snapshot().moveMode).toBe('route')
   })
@@ -555,7 +573,7 @@ describe('v0.5.4 NEW-04·05·06 — 종료 대화상자 · 렌더 중지/재개 
       return d.promise
     }
     const exitP = s.plugin.handleEvent({ sysEvent: { eventType: DOUBLE } }) // 종료 확인 열림(대기)
-    await sleep(3)
+    expect(await waitFor(() => s.fb.calls.shutdown.length === 1)).toBe(true)
     const before = { rebuild: s.fb.calls.rebuild.length, upgrade: s.fb.calls.upgrade.length, image: s.fb.calls.image.length }
     // 대화상자가 열려 있는 동안 위치가 25m 이동 → 렌더는 미뤄진다
     const p = offset(BASE.lat, BASE.lon, 25, 0)
@@ -570,11 +588,10 @@ describe('v0.5.4 NEW-04·05·06 — 종료 대화상자 · 렌더 중지/재개 
     // "아니오" → 잠금 해제 + 미뤄 둔 렌더 1회
     d.resolve(false)
     expect(await exitP).toBe('ignored')
-    await sleep(20)
-    expect(s.fb.calls.rebuild.length + s.fb.calls.upgrade.length).toBeGreaterThan(before.rebuild + before.upgrade)
-    const fresh = s.plugin.buildSpec().list!.items[0]
     const d1 = formatDistance(haversineM(p[1], p[0], F1.lat, F1.lon))
-    expect(fresh).toContain(`${d1} · 부산역 화장실`)
+    expect(await waitFor(() => (s.plugin.buildSpec().list?.items[0] ?? '').includes(`${d1} · 부산역 화장실`))).toBe(true)
+    await sleep(15) // rebuild 잠금(1ms) 해제
+    expect(s.fb.calls.rebuild.length + s.fb.calls.upgrade.length).toBeGreaterThan(before.rebuild + before.upgrade)
     // 이후 종료 "예" → exited
     expect(await s.plugin.handleEvent({ sysEvent: { eventType: DOUBLE } })).toBe('exited')
   })
@@ -592,15 +609,14 @@ describe('v0.5.4 NEW-04·05·06 — 종료 대화상자 · 렌더 중지/재개 
       return d.promise
     }
     const openP = s.plugin.handleEvent({ listEvent: { currentSelectItemIndex: 0, eventType: CLICK } })
-    await sleep(3)
-    expect(s.plugin.snapshot().view).toBe('detail')
+    expect(await waitFor(() => s.plugin.snapshot().view === 'detail')).toBe(true)
     // 이전 목록 메뉴에서 고른 itemID 가 뒤늦게 도착 → 현재(상세) 메뉴에 같은 id 가 있어도 실행 금지
     const res = await s.plugin.handleEvent({ menuItemClickEvent: { itemID: refreshId } })
     expect(res).toBe('ignored')
     expect(s.plugin.snapshot().view).toBe('detail')
     d.resolve(true)
     await openP
-    await sleep(5)
+    await sleep(10) // rebuild 잠금 해제
     // 새 세대의 메뉴는 정상 동작한다(상세 → 목록으로)
     const detailMenu = s.plugin.currentMenu()
     const toList = detailMenu.find((m) => m.action === 'toList' || m.action === 'toDetail')!
@@ -632,17 +648,16 @@ describe('v0.5.4 BUG-03 — roadCacheKey 에 span 포함', () => {
     expect(sketchSpanForDistance(300)).toBe(1000)
     const entryFar = { facility: F3, distanceM: 300, bearingDeg: 270 }
     await p.prepareSketch(entryNear, null)
-    await sleep(8)
+    expect(await waitFor(() => p.roadLines !== undefined && p.roadCacheKey === p.roadKey(p.centerKeyFor(s.plugin.snapshot().location), 400))).toBe(true)
     expect(s.roadCalls.length).toBe(roadCallsBefore + 1)
     expect(s.roadCalls.at(-1)!.spanM).toBe(400)
     // 같은 중심·같은 span → 캐시 적중(새 요청 없음)
     await p.prepareSketch(entryNear, null)
-    await sleep(8)
+    await sleep(15)
     expect(s.roadCalls.length).toBe(roadCallsBefore + 1)
     // 다른 span(1000) → 같은 중심이라도 다시 받는다
     await p.prepareSketch(entryFar, null)
-    await sleep(8)
-    expect(s.roadCalls.length).toBe(roadCallsBefore + 2)
+    expect(await waitFor(() => s.roadCalls.length === roadCallsBefore + 2)).toBe(true)
     expect(s.roadCalls.at(-1)!.spanM).toBe(1000)
     expect(p.roadKey(p.centerKeyFor(s.plugin.snapshot().location ?? { latitude: BASE.lat, longitude: BASE.lon }), 400)).not.toBe(
       p.roadKey(p.centerKeyFor({ latitude: BASE.lat, longitude: BASE.lon }), 500),
@@ -663,16 +678,16 @@ describe('v0.5.4 BUG-03 — roadCacheKey 에 span 포함', () => {
     await sleep(5)
     await toDetail(s.plugin) // detail 은 도로선을 요청하지 않습니다? (detail 에서는 요청 안 함)
     await s.plugin.handleEvent({ sysEvent: { eventType: CLICK } }) // move → 도로선 요청 1(대기)
-    await sleep(5)
+    expect(await waitFor(() => call === 1)).toBe(true)
     expect(call).toBe(1)
     // 상세로 돌아가 취소
+    await sleep(10) // rebuild 잠금 해제
     await s.plugin.handleEvent({ textEvent: { eventType: DOUBLE } })
-    await sleep(5)
     expect(s.plugin.snapshot().view).toBe('detail')
     const sketchOk = (s.plugin as any).sketchKey
     // 옛 도로선 응답이 늦게 도착
     d1.resolve([{ classCode: 3, points: [[35.115, 129.042], [35.12, 129.05]] }])
-    await sleep(10)
+    await sleep(20)
     expect(s.plugin.snapshot().view).toBe('detail')
     expect((s.plugin as any).sketchKey).toBe(sketchOk) // 약도 모델이 덮이지 않았다
   })
@@ -698,13 +713,14 @@ describe('v0.5.4 UX-07 — noNearby 자동 재검색(100m 이동 + 15s 간격)',
     haveFacilities = true
     const far = offset(BASE.lat, BASE.lon, 150, 0)
     s.fb.loc({ latitude: far[1], longitude: far[0], heading: 90, timestamp: NOW0 })
-    await sleep(10)
+    await sleep(20)
     expect(loads).toBe(1)
     // 15초를 넘기자 자동 재검색 → 목록
     s.advance(11_000)
     const far2 = offset(BASE.lat, BASE.lon, 160, 0)
     s.fb.loc({ latitude: far2[1], longitude: far2[0], heading: 90, timestamp: NOW0 })
-    await sleep(10)
+    expect(await waitFor(() => loads === 2)).toBe(true)
+    expect(await waitFor(() => s.plugin.snapshot().view === 'list')).toBe(true)
     expect(loads).toBe(2)
     expect(s.plugin.snapshot().view).toBe('list')
   })
@@ -723,7 +739,7 @@ describe('v0.5.4 UX-07 — noNearby 자동 재검색(100m 이동 + 15s 간격)',
     s.advance(20_000)
     const near = offset(BASE.lat, BASE.lon, 60, 0)
     s.fb.loc({ latitude: near[1], longitude: near[0], heading: 90, timestamp: NOW0 })
-    await sleep(10)
+    await sleep(20)
     expect(loads).toBe(1)
   })
 })

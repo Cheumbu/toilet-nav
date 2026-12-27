@@ -234,7 +234,7 @@ describe('v0.5.4 P0-12 — 웹 동반 지도 DOM 유지 · OpenMapTiles 출처',
   it('지도 화면을 연 뒤 렌더·위치 갱신이 와도 지도 DOM 을 덮지 않고, 출처에 OpenMapTiles 를 표기한다', async () => {
     ;(FakeNode.prototype as any).getContext = () => null
     const root = new FakeNode('div')
-    const { loader } = loaderStub(async () => ({ facilities: [F1, F2], region: 'kr' }))
+    const { loader, calls } = loaderStub(async () => ({ facilities: [F1, F2], region: 'kr' }))
     const loc = locProvider({ ...SEOUL, accuracy: 15 })
     const app = new CompanionApp({ root: root as unknown as HTMLElement, loader, location: loc, langTag: 'ko' })
     await app.start()
@@ -243,15 +243,18 @@ describe('v0.5.4 P0-12 — 웹 동반 지도 DOM 유지 · OpenMapTiles 출처',
     const mapBtn = root.findByTag('button').find((b) => b.textContent.includes('지도 열기'))!
     expect(mapBtn).toBeTruthy()
     mapBtn.click()
-    await new Promise((r) => setTimeout(r, 20))
     const mapNode = () => root.findByTag('div').find((n) => n.id === 'tn-map')
+    for (let i = 0; i < 200 && !mapNode(); i++) await new Promise((r) => setTimeout(r, 5))
     expect(mapNode()).toBeTruthy()
     expect(root.textContent).toContain('OpenMapTiles')
     // 지도 화면에서 render() 가 다시 불려도(위치 갱신·백그라운드 재로드) 지도 DOM 이 유지된다
     ;(app as any).render()
     expect(mapNode()).toBeTruthy()
+    ;(app as any).lastLoad.at = Date.now() - 20_000 // 디바운스 간격(15s) 통과
     loc.emit({ latitude: SEOUL.latitude + 0.002, longitude: SEOUL.longitude, accuracy: 15 }) // ~220m
-    await new Promise((r) => setTimeout(r, 30))
+    for (let i = 0; i < 200 && calls.length < 2; i++) await new Promise((r) => setTimeout(r, 5))
+    expect(calls.length).toBeGreaterThanOrEqual(2) // 위치 갱신 → 재로드 → render()
+    await new Promise((r) => setTimeout(r, 20))
     expect(mapNode()).toBeTruthy()
     expect(root.textContent).toContain('OpenMapTiles')
   })
