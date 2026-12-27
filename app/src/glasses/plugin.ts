@@ -39,6 +39,7 @@ import {
   TextContainerUpgrade,
 } from '@evenrealities/even_hub_sdk'
 import {
+  DATA_TAG,
   DEFAULT_FEATURE_FLAGS,
   DIAL_HEIGHT,
   DIAL_WIDTH,
@@ -52,12 +53,17 @@ import {
   LOADING_DOTS_INTERVAL_MS,
   MOVE_REDRAW_DISTANCE_M,
   NEARBY_SEARCH_RADIUS_M,
+  NO_NEARBY_RESEARCH_INTERVAL_MS,
+  NO_NEARBY_RESEARCH_MOVE_M,
+  RENDER_RETRY_DELAY_MS,
+  ROUTE_NOTICE_MS,
   SKETCH_HEIGHT,
   SKETCH_MIN_ROTATE_DEG,
   SKETCH_WIDTH,
   type FeatureFlags,
 } from '../config.ts'
 import { createPluginDiag, errorText, osEventLabel, type PluginDiag } from '../diag.ts'
+import { diagText } from '../diag-i18n.ts'
 import type { DisplayFacility } from '../core/dedupe.ts'
 import { bearingDeg, haversineM, headingIsFresh, smoothHeading } from '../core/geo.ts'
 import { sortByDistance, type NearbyFacility } from '../core/pack.ts'
@@ -89,13 +95,16 @@ import { fitLinePx, wrapTextPx } from './metrics.ts'
 import {
   attributionKey,
   buildRouteMoveTexts,
+  routeNoticeText,
   straightBadgeStateLines,
   straightFallbackStateLines,
   straightRequestingStateLines,
+  type RouteNoticeKind,
 } from './route-view.ts'
 import { renderSketchGray4, sketchRawBytes } from './sketch.ts'
 import { guardText } from './text-guard.ts'
 import {
+  LIST_Y,
   LOADING_DOTS_FRAMES,
   LOADING_DOTS_Y,
   LOADING_HINT_Y,
@@ -193,6 +202,14 @@ export interface ToiletPluginDeps {
   routingManager?: RoutingManager
   /** v0.5.3 — 로딩 점 3개 순환 간격(ms). 0 이하면 순환하지 않고 첫 프레임만 보인다 */
   loadingDotsIntervalMs?: number
+  /** v0.5.4 UX-07 — `주변에 없음` 자동 재검색 이동 기준(m) 기본 100 */
+  noNearbyResearchM?: number
+  /** v0.5.4 UX-07 — `주변에 없음` 자동 재검색 간격(ms) 기본 15,000 */
+  noNearbyResearchMs?: number
+  /** v0.5.4 — rebuild/textContainerUpgrade 실패 후 재시도 지연(ms) 기본 300 */
+  renderRetryDelayMs?: number
+  /** v0.5.4 — 재탐색 거절·안내 표시 시간(ms) 기본 5,000 */
+  routeNoticeMs?: number
 }
 
 export type PluginView = 'loading' | 'list' | 'detail' | 'move' | 'message'
@@ -267,6 +284,10 @@ export interface PageSpec {
   images?: ImageSpec[]
   /** v0.5.1 — OS 컨텍스트 메뉴(menuObject). buildSpec 이 항상 채운다 */
   menu?: MenuEntrySpec[]
+  /** v0.5.4 — 이 화면을 빌드한 pageEpoch(화면 세대) — OS 메뉴 세대 검사에 쓴다 */
+  pageEpoch?: number
+  /** v0.5.4 — 목록 화면을 그린 시점의 entries 스냅샷(displayedEntries) — 탭 인덱스와 화면을 일치시킨다 */
+  listEntries?: Array<NearbyFacility<DisplayFacility>>
 }
 
 /** 컨테이너 ID — 페이지 안에서만 유일하면 된다 */
@@ -279,8 +300,8 @@ export const CID = {
   msgCard: 1, msgHint: 2,
   // 상세
   detailCard: 1, detailBody: 2, detailSep: 3, detailCredit: 4, detailHint: 5,
-  // 이동 (B안) — zOrderIndex 도 이 순서(0..7)
-  dial: 1, dirWord: 2, dirState: 3, dirBasis: 4, sketch: 5, bodyName: 6, bodyInfo: 7, hintMove: 8,
+  // 이동 (B안) — zOrderIndex 도 이 순서(0..8). v0.5.4: dirDist(9) 추가 — 방향/거리 2줄 분리
+  dial: 1, dirWord: 2, dirDist: 9, dirState: 3, dirBasis: 4, sketch: 5, bodyName: 6, bodyInfo: 7, hintMove: 8,
   // 이동 (v0.2.1 호환: largeArrow=false)
   moveTop: 1, sketchLegacy: 2, moveBottom: 3,
 } as const
@@ -439,6 +460,8 @@ interface ImageTask {
   name: string
   key: string
   raw: () => number[] | Uint8Array
+  /** v0.5.4 — 화면 세대. 현재 pageEpoch 와 다르면 전송하지 않는다(늦은 로딩 이미지·이전 화면 약도 차단) */
+  epoch?: number
 }
 
 export class ToiletGlassesPlugin {
@@ -456,6 +479,10 @@ export class ToiletGlassesPlugin {
   private createRetryDelayMs: number
   private imageMinIntervalMs: number
   private loadingDotsIntervalMs: number
+  private noNearbyResearchM: number
+  private noNearbyResearchMs: number
+  private renderRetryDelayMs: number
+  private routeNoticeMs: number
   private flags: FeatureFlags
 
   private diag: PluginDiag = createPluginDiag()
@@ -472,11 +499,25 @@ export class ToiletGlassesPlugin {
   private headingLost = false
 
   // 이미지 전송 큐(v0.3.0) — 동시 1건, 대기는 컨테이너별 최신 1개
+  // v0.5.4 — 단일 SDK 전송 실행기(직렬) + 화면 세대(pageEpoch) + 최신 렌더 병합
+  //  · 점 순환·이미지 전송·textContainerUpgrade·rebuildPageContainer 를 모두 이 실행기 하나로 돌린다.
+  //  · renderEpoch 는 요청 버전(병합), pageEpoch 는 화면 세대(다른 화면 작업 차단)다.
   private pendingImages = new Map<number, ImageTask>()
   private pushedImageKeys = new Map<number, string>()
   private lastImagePushAt = new Map<number, number>()
-  private imageSending = false
   private imageTimer: ReturnType<typeof setTimeout> | null = null
+  private sdkBusy = false
+  private renderDirty = false
+  private renderEpoch = 0
+  private appliedEpoch = 0
+  private pageEpoch = 0
+  private lastRenderOk = true
+  private renderWaiters: Array<{ epoch: number; resolve: (ok: boolean) => void }> = []
+  private renderRetryTimer: ReturnType<typeof setTimeout> | null = null
+  private pendingRenderAfterExit = false
+
+  // v0.5.4 BUG-10 — 화면에 실제로 그린 목록 스냅샷(탭 인덱스와 화면 일치)
+  private displayedEntries: Array<NearbyFacility<DisplayFacility>> = []
 
   private started = false
   private unsubscribers: Array<() => void> = []
@@ -539,6 +580,13 @@ export class ToiletGlassesPlugin {
   private routeState: TrackerState | null = null
   private routeFallbackKind: string | null = null
   private routeFallbackAt = 0
+  /** v0.5.4 BUG-15 — 도보 경로 요청 소유권(늦은 결과·늦은 finally 차단) */
+  private routeRequestSeq = 0
+  /** v0.5.4 UX-08·09 — 재탐색 거절·안내(기존 경로 유지) 독립 상태 */
+  private routeNotice: { kind: RouteNoticeKind; secs?: number; until: number } | null = null
+  private routeNoticeTimer: ReturnType<typeof setTimeout> | null = null
+  /** v0.5.4 UX-07 — `주변에 없음` 자동 재검색 기준(마지막 검색 위치·시각) */
+  private noNearbyAnchor: { lat: number; lon: number; at: number } | null = null
 
   constructor(deps: ToiletPluginDeps) {
     this.deps = deps
@@ -555,6 +603,10 @@ export class ToiletGlassesPlugin {
     this.createRetryDelayMs = deps.createRetryDelayMs ?? 400
     this.imageMinIntervalMs = Math.max(0, deps.imageMinIntervalMs ?? IMAGE_MIN_INTERVAL_MS)
     this.loadingDotsIntervalMs = deps.loadingDotsIntervalMs ?? LOADING_DOTS_INTERVAL_MS
+    this.noNearbyResearchM = deps.noNearbyResearchM ?? NO_NEARBY_RESEARCH_MOVE_M
+    this.noNearbyResearchMs = deps.noNearbyResearchMs ?? NO_NEARBY_RESEARCH_INTERVAL_MS
+    this.renderRetryDelayMs = deps.renderRetryDelayMs ?? RENDER_RETRY_DELAY_MS
+    this.routeNoticeMs = deps.routeNoticeMs ?? ROUTE_NOTICE_MS
     this.flags = { ...DEFAULT_FEATURE_FLAGS, ...(deps.flags ?? {}) }
     this.searchRadiusM = this.radiusM
     this.routingSettings = deps.routingSettings ?? new RoutingSettingsStore(null, { now: () => this.now() })
@@ -567,6 +619,8 @@ export class ToiletGlassesPlugin {
       exitPending: this.exitPending,
       menu: this.currentMenu().map((m) => ({ id: m.id, action: m.action, name: t(this.langOf(), m.labelKey) })),
       location: this.location, entries: this.entries.length, selected: this.selectedId,
+      displayedEntries: this.displayedEntries.length,
+      pageEpoch: this.pageEpoch,
       sketchMode: this.sketch?.mode ?? null,
       messageLines: this.messageLines(),
       lastKind: this.lastSpec?.kind ?? null,
@@ -580,12 +634,15 @@ export class ToiletGlassesPlugin {
       moveMode: this.moveMode,
       routeStatus: this.routeStatus,
       routeFallbackKind: this.routeFallbackKind,
+      routeNotice: this.routeNotice ? this.routeNotice.kind : null,
+      routeNoticeUntil: this.routeNotice ? this.routeNotice.until : null,
       routeRemainingM: this.routeState ? this.routeState.remainingM : null,
       routeNextManeuver: this.routeState ? this.routeState.nextManeuver : null,
       routeDistanceToNextM: this.routeState ? this.routeState.distanceToNextStepM : null,
       routeOffRoute: this.routeState ? this.routeState.offRoute : false,
       routeArrived: this.routeState ? this.routeState.arrived : false,
       routingAvailable: this.routingAvailable(),
+      lastRenderOk: this.lastRenderOk,
     }
   }
 
@@ -713,10 +770,30 @@ export class ToiletGlassesPlugin {
   }
 
   private showMessage(main: MessageKey, sub: MessageKey | null, action: 'retry' | 'expand' = 'retry'): void {
+    const changed = this.view !== 'message' || this.messageMain !== main || this.messageSub !== sub || this.messageAction !== action
     this.messageMain = main
     this.messageSub = sub
     this.messageAction = action
     this.view = 'message'
+    if (changed) this.pageEpoch++
+    // v0.5.4 UX-07 — `주변에 없음` 이면 자동 재검색 기준(위치·시각)을 잡아 둔다
+    if (main === 'noNearby' || main === 'noNearbyAll') this.armNoNearbyAnchor()
+    else this.noNearbyAnchor = null
+  }
+
+  /** 주변에 없음 자동 재검색 기준을 현재 위치·시각으로 잡는다(탭·확장 포함 모든 경로에서 같은 기준) */
+  private armNoNearbyAnchor(): void {
+    const loc = this.location
+    this.noNearbyAnchor = loc ? { lat: loc.latitude, lon: loc.longitude, at: this.now().getTime() } : null
+  }
+
+  /** v0.5.4 UX-07 — `주변에 없음` 상태에서 이동 100m 이상 + 15초 경과면 자동 재검색(반경·확장 유지, 도보 API 호출 없음) */
+  private shouldResearchNoNearby(loc: AppLocationLike): boolean {
+    const a = this.noNearbyAnchor
+    if (!a) return false
+    const nowMs = this.now().getTime()
+    if (nowMs - a.at < this.noNearbyResearchMs) return false
+    return haversineM(a.lat, a.lon, loc.latitude, loc.longitude) >= this.noNearbyResearchM
   }
 
   /** 시작 — createStartUpPageContainer 는 정확히 1회 호출(실패하면 재시도 후 폰 진단 화면에 오류를 남긴다) */
@@ -823,9 +900,16 @@ export class ToiletGlassesPlugin {
     this.unlockTimer = null
     if (this.imageTimer) clearTimeout(this.imageTimer)
     this.imageTimer = null
+    if (this.renderRetryTimer) clearTimeout(this.renderRetryTimer)
+    this.renderRetryTimer = null
+    if (this.routeNoticeTimer) clearTimeout(this.routeNoticeTimer)
+    this.routeNoticeTimer = null
     this.stopLoadingDots()
     this.exitPending = false
     this.pendingImages.clear()
+    this.renderDirty = false
+    for (const w of this.renderWaiters) w.resolve(false)
+    this.renderWaiters = []
     this.cancelRoadFetch()
     this.routingManager.cancelRoute()
     void this.bridge.stopAppLocationUpdates?.().catch(() => false)
@@ -840,14 +924,16 @@ export class ToiletGlassesPlugin {
     }, delayMs)
   }
 
-  /** 데이터 단계 진단 값 갱신(폰 진단 화면) */
+  /** 데이터 단계 진단 값 갱신(폰 진단 화면) — v0.5.4 UX-10 진단 문구도 화면 언어를 따른다 */
   private noteDataResult(res: LoadedFacilities, radiusM: number): void {
+    const T = diagText(this.lang)
     this.diag.dataFacilities = res.facilities.length
-    const parts: string[] = [`시설 ${res.facilities.length}곳`, `반경 ${Math.round((radiusM / 1000) * 10) / 10}km`]
+    const km = String(Math.round((radiusM / 1000) * 10) / 10)
+    const parts: string[] = [T.dataFacilities(res.facilities.length), T.dataRadius(km)]
     const regionText = res.regions && res.regions.length > 0 ? res.regions.join('+') : res.region
-    if (regionText) parts.push(`지역 ${regionText}`)
-    if (res.layersLoaded && res.layersLoaded.length > 0) parts.push(`레이어 ${res.layersLoaded.join('+')}`)
-    if (res.sourcesUsed && res.sourcesUsed.length > 0) parts.push(`소스 ${res.sourcesUsed.join('+')}`)
+    if (regionText) parts.push(T.dataRegion(regionText))
+    if (res.layersLoaded && res.layersLoaded.length > 0) parts.push(T.dataLayers(res.layersLoaded.join('+')))
+    if (res.sourcesUsed && res.sourcesUsed.length > 0) parts.push(T.dataSources(res.sourcesUsed.join('+')))
     this.diag.dataDetail = parts.join(' · ')
     this.diag.dataError = res.errors && res.errors.length > 0 ? res.errors.join(' | ') : null
     this.diag.data = res.facilities.length === 0 ? 'empty' : 'ok'
@@ -857,7 +943,7 @@ export class ToiletGlassesPlugin {
     const loc = this.location
     if (!loc) {
       this.diag.data = 'skipped'
-      this.diag.dataDetail = '위치가 없어 데이터를 요청하지 않았습니다'
+      this.diag.dataDetail = diagText(this.lang).dataNoLocation
       this.publishDiag()
       this.showMessage('locationUnavailable', 'locationUnavailableSub')
       await this.renderPage()
@@ -867,7 +953,7 @@ export class ToiletGlassesPlugin {
     const epoch = this.navEpoch
     try {
       this.diag.data = 'pending'
-      this.diag.dataDetail = `주변 ${Math.round(this.searchRadiusM / 100) / 10}km 데이터를 요청하는 중…`
+      this.diag.dataDetail = diagText(this.lang).dataRequesting(String(Math.round(this.searchRadiusM / 100) / 10))
       this.publishDiag()
       const res = await this.deps.loadFacilities(loc.latitude, loc.longitude, this.searchRadiusM)
       if (gen !== this.requestSeq || this.navEpoch !== epoch) return // 늦게 온 옛 응답은 버린다(새 요청·화면 이동)
@@ -885,7 +971,9 @@ export class ToiletGlassesPlugin {
         await this.renderPage()
         return
       }
+      if (this.view !== 'list') this.pageEpoch++
       this.view = 'list'
+      this.noNearbyAnchor = null
     } catch (e) {
       if (gen !== this.requestSeq || this.navEpoch !== epoch) return
       this.entries = []
@@ -954,7 +1042,11 @@ export class ToiletGlassesPlugin {
 
     // 위치가 없다가 처음 위치가 들어오면(권한 허용 직후 등) 자동으로 다시 불러온다
     if (this.view === 'message') {
-      if (this.messageMain === 'locationUnavailable') await this.loadAndRenderList()
+      if (this.messageMain === 'locationUnavailable') { await this.loadAndRenderList(); return }
+      // v0.5.4 UX-07 — `주변에 없음` 에서 100m 이상 이동 + 15초 경과면 자동으로 1회 재검색(반경·확장 유지)
+      if ((this.messageMain === 'noNearby' || this.messageMain === 'noNearbyAll') && this.shouldResearchNoNearby(loc)) {
+        await this.loadAndRenderList()
+      }
       return
     }
 
@@ -1085,10 +1177,12 @@ export class ToiletGlassesPlugin {
     return this.retryOnly()
   }
 
+  /** v0.5.4 BUG-10 — 열 인덱스는 항상 화면에 그린 스냅샷(displayedEntries)으로 푼다 */
   private async openDetail(index: number): Promise<void> {
-    const e = this.entries[index]
+    const e = this.displayedEntries[index]
     if (!e) return
     this.navEpoch++
+    this.pageEpoch++
     this.selectedId = e.facility.id
     this.selectedFacility = e.facility
     this.view = 'detail'
@@ -1097,6 +1191,11 @@ export class ToiletGlassesPlugin {
 
   private centerKeyFor(loc: { latitude: number; longitude: number }): string {
     return `${Math.round(loc.latitude * 1e4)}_${Math.round(loc.longitude * 1e4)}`
+  }
+
+  /** v0.5.4 BUG-03 — 약도 도로선 캐시 키에 span 을 포함한다(같은 중심·다른 폭이면 다시 받는다) */
+  private roadKey(centerKey: string, span: number): string {
+    return `${DATA_TAG}:${centerKey}:${Math.round(span)}`
   }
 
   /**
@@ -1110,7 +1209,7 @@ export class ToiletGlassesPlugin {
     const span = sketchSpanForDistance(entry.distanceM)
     let lines: RoadLine[] | null = null
     let haveLines = false
-    if (this.roadLines !== undefined && this.roadCacheKey === centerKey) {
+    if (this.roadLines !== undefined && this.roadCacheKey === this.roadKey(centerKey, span)) {
       lines = this.roadLines
       haveLines = true
     }
@@ -1147,18 +1246,21 @@ export class ToiletGlassesPlugin {
 
   /**
    * v0.5.2 — 도로선 비동기 로드(한국 roads/kr → 휴대폰 오프라인 팩 → OpenFreeMap 실시간 z13 → null).
-   * 요청 세대 번호와 AbortSignal 로 경쟁을 막는다 — 늦게 온 옛 응답은 현재 약도를 덮지 않는다.
+   * v0.5.4 — 요청 세대 번호 · AbortSignal · pageEpoch(화면 세대) 3중 검사로 늦게 온 응답
+   * (Abort 이후 디코딩이 끝난 OFM 결과 포함)이 현재 화면의 약도를 덮지 못하게 한다.
    */
   private requestRoadLines(center: { lat: number; lon: number }, centerKey: string, span: number): void {
-    if (this.roadPendingKey === centerKey) return
+    const key = this.roadKey(centerKey, span)
+    if (this.roadPendingKey === key) return
     const load = this.deps.loadRoadLines
     if (!load) {
-      this.roadCacheKey = centerKey
+      this.roadCacheKey = key
       this.roadLines = null
       return
     }
     const seq = ++this.roadFetchSeq
-    this.roadPendingKey = centerKey
+    const epoch = this.pageEpoch
+    this.roadPendingKey = key
     try {
       this.roadAbort?.abort()
     } catch {
@@ -1172,10 +1274,13 @@ export class ToiletGlassesPlugin {
       .then(() => load(center.lat, center.lon, opts))
       .catch(() => null)
       .then((lines) => {
+        // 3단 검사 — ① 취소 신호 ② 요청 세대 ③ 화면 세대(pageEpoch)
+        if (ctrl?.signal.aborted) return
         if (seq !== this.roadFetchSeq) return // 늦게 온 옛 응답은 버린다
+        if (epoch !== this.pageEpoch) return // 다른 화면 세대의 응답은 버린다
         this.roadPendingKey = ''
         this.roadAbort = null
-        this.roadCacheKey = centerKey
+        this.roadCacheKey = key
         this.roadLines = lines ?? null
         if (this.view !== 'move' || this.sketchCenterKey !== centerKey || !this.selectedFacility) return
         const entry = this.selectedEntry()
@@ -1185,7 +1290,7 @@ export class ToiletGlassesPlugin {
           void this.refreshRoute(this.selectedFacility).then(() => this.renderPage())
           return
         }
-        this.applySketch(entry, center, centerKey, sketchSpanForDistance(entry.distanceM), this.currentHeading(), this.roadLines)
+        this.applySketch(entry, center, centerKey, span, this.currentHeading(), this.roadLines)
         void this.renderPage()
       })
   }
@@ -1229,12 +1334,14 @@ export class ToiletGlassesPlugin {
     this.routeState = null
     this.routeFallbackKind = null
     this.routeFallbackAt = 0
+    this.clearRouteNotice()
   }
 
   private async openMove(): Promise<void> {
     const entry = this.selectedEntry()
     if (!entry) return
     this.navEpoch++
+    this.pageEpoch++
     this.resetRouteState()
     this.routingManager.beginTrip(entry.facility.id)
     this.moveStartDistanceM = entry.distanceM
@@ -1248,6 +1355,8 @@ export class ToiletGlassesPlugin {
     if (this.view === 'move') {
       // 이동 화면을 떠나면 진행 중인 경로 요청·도로선 요청을 취소하고 도보 경로 상태를 비운다(늦은 응답 무시).
       this.navEpoch++
+      this.pageEpoch++
+      this.routeRequestSeq++
       this.cancelRoadFetch()
       this.routingManager.cancelRoute()
       this.resetRouteState()
@@ -1257,6 +1366,7 @@ export class ToiletGlassesPlugin {
     }
     if (this.view === 'detail') {
       this.navEpoch++
+      this.pageEpoch++
       this.view = 'list'
       await this.renderPage()
       return 'back'
@@ -1264,10 +1374,43 @@ export class ToiletGlassesPlugin {
     return 'ignored'
   }
 
+  // ------------------------------------------------------------------------- v0.5.4 재탐색 거절·안내
+  private setRouteNotice(kind: RouteNoticeKind, secs?: number): void {
+    if (this.routeNoticeTimer) clearTimeout(this.routeNoticeTimer)
+    this.routeNotice = { kind, secs, until: this.now().getTime() + this.routeNoticeMs }
+    this.routeNoticeTimer = setTimeout(() => {
+      this.routeNoticeTimer = null
+      if (this.routeNotice && this.now().getTime() >= this.routeNotice.until) {
+        this.routeNotice = null
+        if (this.view === 'move') void this.renderPage()
+      }
+    }, this.routeNoticeMs + 20)
+    ;(this.routeNoticeTimer as unknown as { unref?: () => void }).unref?.()
+  }
+
+  private clearRouteNotice(): void {
+    if (this.routeNoticeTimer) clearTimeout(this.routeNoticeTimer)
+    this.routeNoticeTimer = null
+    this.routeNotice = null
+  }
+
+  /** 지금 표시할 재탐색 거절·안내 한 줄(없으면 null). 시간이 지났으면 비운다 */
+  private currentRouteNoticeLine(): string | null {
+    const n = this.routeNotice
+    if (!n) return null
+    if (this.now().getTime() >= n.until) {
+      this.routeNotice = null
+      return null
+    }
+    return routeNoticeText(this.lang, n.kind, n.secs)
+  }
+
   // ------------------------------------------------------------------------- v0.4.0 도보 경로
   /**
    * 도보 경로 1회 요청 — 명시적 행동(탭 · 메뉴 `경로 탐색`/`재시도`/`경로 재탐색`)으로만.
-   * 키·동의가 없으면 1줄 안내(폰에서 키 설정)만 띄우고 직선 방향을 그대로 유지한다. 실패 시 즉시 직선 폴백.
+   * v0.5.4 — 거절(cooldown·한도·오프라인·일일상한)과 재탐색 실패는 **기존 경로를 버리지 않는다**.
+   * 기존 경로가 없을 때만 직선 폴백으로 내려간다. 요청 소유권(navEpoch + requestId)을 검사해
+   * 화면을 떠났다가 같은 시설로 되돌아와도 늦은 결과·늦은 finally 가 새 요청 상태를 건드리지 못한다.
    */
   async requestWalkingRoute(reason: 'initial' | 'reroute' = 'initial'): Promise<PluginEventResult> {
     if (this.view !== 'move' || !this.selectedFacility) return 'ignored'
@@ -1278,9 +1421,22 @@ export class ToiletGlassesPlugin {
 
     const wasRoute = this.moveMode === 'route' && this.routeResult != null
     const previousStatus = this.routeStatus
-    if (!this.routingAvailable()) {
+    const navEpoch = this.navEpoch
+    const requestId = ++this.routeRequestSeq
+
+    /** 기존 경로가 있으면 유지 + 안내, 없으면 직선 폴백 */
+    const rejectOrFail = async (noticeKind: RouteNoticeKind, fallbackKind: string, secs?: number): Promise<PluginEventResult> => {
+      if (wasRoute) {
+        this.routeStatus = 'active'
+        this.routeFallbackKind = null
+        this.routeFallbackAt = 0
+        this.setRouteNotice(noticeKind, secs)
+        await this.renderPage()
+        return 'ignored'
+      }
+      this.clearRouteNotice()
       this.routeStatus = 'fallback'
-      this.routeFallbackKind = 'no_key'
+      this.routeFallbackKind = fallbackKind
       this.routeFallbackAt = this.now().getTime()
       this.moveMode = 'straight'
       this.routeResult = null
@@ -1291,18 +1447,11 @@ export class ToiletGlassesPlugin {
       return 'route_failed'
     }
 
+    this.clearRouteNotice()
+    if (!this.routingAvailable()) return rejectOrFail('no_key', 'no_key')
     // v0.5.0 — TMAP 은 한국 전용: 해외 위치에서는 호출하지 않고 직선 폴백 + 안내
     if (this.routingSettings.provider === 'tmap' && !isKorea(loc.latitude, loc.longitude)) {
-      this.routeStatus = 'fallback'
-      this.routeFallbackKind = 'tmap_abroad'
-      this.routeFallbackAt = this.now().getTime()
-      this.moveMode = 'straight'
-      this.routeResult = null
-      this.routeTracker = null
-      this.routeState = null
-      await this.prepareSketch(entry, this.currentHeading())
-      await this.renderPage()
-      return 'route_failed'
+      return rejectOrFail('tmap_abroad', 'tmap_abroad')
     }
 
     const reqReason: 'initial' | 'reroute' = reason === 'reroute' && wasRoute ? 'reroute' : 'initial'
@@ -1318,10 +1467,12 @@ export class ToiletGlassesPlugin {
       },
       { reason: reqReason },
     )
-    // 요청 중 화면을 떠났거나 목적지가 바뀌었으면 늦은 결과는 쓰지 않는다.
+    // 요청 중 화면을 떠났거나(같은 시설로 되돌아와도) 목적지·요청 세대가 바뀌었으면 늦은 결과는 쓰지 않는다.
+    if (navEpoch !== this.navEpoch || requestId !== this.routeRequestSeq) return 'ignored'
     if (this.view !== 'move' || !this.selectedFacility || this.selectedFacility.id !== entry.facility.id) return 'ignored'
 
     if (outcome.ok) {
+      this.clearRouteNotice()
       this.routeResult = outcome.result
       this.routeTracker = RouteTracker.fromRoute(outcome.result)
       this.moveMode = 'route'
@@ -1334,14 +1485,38 @@ export class ToiletGlassesPlugin {
       return 'routed'
     }
     const kind = outcome.kind
-    if (kind === 'busy' || kind === 'cooldown' || kind === 'cancelled') {
-      // 호출 없이 거절 — 직전 화면 유지
-      this.routeStatus = wasRoute ? 'active' : previousStatus === 'fallback' ? 'fallback' : 'idle'
+    if (kind === 'cancelled') {
+      // 취소(뒤로가기·요청 취소) — 상태 복원은 취소한 쪽이 맞춘다
+      return 'ignored'
+    }
+    if (kind === 'busy') {
+      this.routeStatus = wasRoute ? 'active' : previousStatus
+      if (wasRoute) this.setRouteNotice('busy')
+      await this.renderPage()
+      return 'ignored'
+    }
+    if (kind === 'cooldown') {
+      const secs = outcome.retryAfterMs != null ? Math.max(1, Math.ceil(outcome.retryAfterMs / 1000)) : undefined
+      if (wasRoute) return rejectOrFail('cooldown', 'cooldown', secs)
+      // 기존 경로 없음 — 직선·폴백 화면 유지(호출 없음)
+      this.routeStatus = previousStatus
+      await this.renderPage()
+      return 'ignored'
+    }
+    if (kind === 'manual_limit') return rejectOrFail('manual_limit', 'manual_limit')
+    if (kind === 'offline') return rejectOrFail('offline', 'offline')
+    if (kind === 'daily_cap') return rejectOrFail('daily_cap', 'daily_cap')
+    if (kind === 'no_key') return rejectOrFail('no_key', 'no_key')
+    // 실제 요청이 실패 — 기존 경로가 있으면 유지 + `재탐색 실패 · 경로 유지`, 없으면 직선 폴백
+    if (outcome.detail) this.recordError('route', outcome.detail)
+    if (wasRoute) {
+      this.routeStatus = 'active'
+      this.routeFallbackKind = null
+      this.setRouteNotice('network_error')
       await this.renderPage()
       return 'ignored'
     }
     // 실패 → 즉시 직선 폴백(자동 재시도·다른 provider 전환 없음)
-    if (outcome.detail) this.recordError('route', outcome.detail)
     this.moveMode = 'straight'
     this.routeStatus = 'fallback'
     this.routeFallbackKind = kind
@@ -1389,7 +1564,7 @@ export class ToiletGlassesPlugin {
     const heading = this.currentHeading()
     const span = routeSketchSpanForDistance(st.distanceToNextStepM)
     let lines: RoadLine[] | null = null
-    if (this.roadLines !== undefined && this.roadCacheKey === centerKey) {
+    if (this.roadLines !== undefined && this.roadCacheKey === this.roadKey(centerKey, span)) {
       lines = this.roadLines
     } else {
       // v0.5.2 — 경로 약도도 점 약도 먼저 → 도로선 비동기 로드 후 교체(요청 경쟁은 세대 번호로 막는다)
@@ -1430,14 +1605,14 @@ export class ToiletGlassesPlugin {
       if (ok === false) {
         this.exitPending = false
         this.publishDiag()
-        void this.drainImageQueue()
+        this.resumeAfterExit()
         return 'ignored'
       }
       return 'exited'
     } catch {
       this.exitPending = false
       this.publishDiag()
-      void this.drainImageQueue()
+      this.resumeAfterExit()
       return 'ignored'
     }
   }
@@ -1447,7 +1622,16 @@ export class ToiletGlassesPlugin {
     if (!this.exitPending) return
     this.exitPending = false
     this.publishDiag()
-    void this.drainImageQueue()
+    this.resumeAfterExit()
+  }
+
+  /** exitPending 해제 뒤 — 대기 중인 이미지·미뤄 둔 렌더를 이어서 보낸다 */
+  private resumeAfterExit(): void {
+    if (this.pendingRenderAfterExit) {
+      this.pendingRenderAfterExit = false
+      void this.requestRender()
+    }
+    this.kickDrain()
   }
 
   /** 더블탭 = 한 단계 뒤로. 루트 화면(목록·로딩·메시지)에서만 종료 확인(exitMode 1). */
@@ -1506,12 +1690,21 @@ export class ToiletGlassesPlugin {
     return items
   }
 
-  /** 메뉴 선택(itemID) → 현재 화면에서 허용된 행동만 실행(비동기 상태 변경 뒤에도 다시 대조) */
+  /**
+   * 메뉴 선택(itemID) → 현재 화면에서 허용된 행동만 실행(비동기 상태 변경 뒤에도 다시 대조).
+   * v0.5.4 NEW-06 — 메뉴는 **열었던 화면 세대에만** 적용한다: 마지막으로 기기에 보낸 page 의
+   * pageEpoch 가 현재 화면 세대와 같고, 그 메뉴 항목의 라벨이 지금 메뉴의 같은 순번 라벨과 같아야 한다.
+   * 메뉴가 열린 뒤 화면·메뉴가 바뀌었으면 그 선택은 무시한다(다른 화면에 적용 금지).
+   */
   private async onMenu(itemID: number): Promise<PluginEventResult> {
     if (this.exitPending) return 'ignored'
     if (this.locked) return 'locked'
+    const shown = this.lastSpec?.menu?.find((m) => m.id === itemID)
+    if (!shown) return 'ignored'
+    if (this.lastSpec?.pageEpoch !== this.pageEpoch) return 'ignored'
     const item = this.currentMenu().find((m) => m.id === itemID)
     if (!item) return 'ignored'
+    if (t(this.langOf(), item.labelKey) !== shown.name) return 'ignored'
     return this.runMenuAction(item.action)
   }
 
@@ -1607,10 +1800,11 @@ export class ToiletGlassesPlugin {
     const sys = event.sysEvent
     const evAny = menuClick ? null : (listEvent ?? textEvent ?? sys)
     const kind: GestureKind | 'menu' = menuClick ? 'menu' : gestureKindOf(eventTypeOf(evAny))
-    const source = menuClick ? '메뉴' : listEvent ? '목록' : textEvent ? '텍스트' : sys ? '시스템' : '기타'
     const evType = menuClick ? null : eventTypeOf(evAny)
+    const DT = diagText(this.lang)
+    const sourceText = menuClick ? DT.sourceMenu : listEvent ? DT.sourceList : textEvent ? DT.sourceText : sys ? DT.sourceSys : DT.sourceOther
     this.diag.eventsReceived++
-    this.diag.lastEvent = menuClick ? `${source} · 항목 선택` : `${source} · ${osEventLabel(evType ?? OsEventTypeList.CLICK_EVENT)}`
+    this.diag.lastEvent = menuClick ? `${sourceText} · ${DT.menuItemPicked}` : `${sourceText} · ${osEventLabel(evType ?? OsEventTypeList.CLICK_EVENT, this.lang)}`
     this.publishDiag()
 
     // 1) 종료 확인 대화상자가 열려 있는 동안(exitPending): 라이프사이클(5)만 해석하고 모든 입력을 소비한다.
@@ -1650,7 +1844,9 @@ export class ToiletGlassesPlugin {
     if (this.locked) return 'locked'
     if (listEvent) {
       if (this.view !== 'list') return 'ignored'
-      const idx = resolveListEventIndex(listEvent.currentSelectItemIndex, this.entries.length)
+      // v0.5.4 BUG-10 — 마지막으로 기기에 그린 것이 목록 화면일 때만, 그 화면의 스냅샷(displayedEntries)으로 연다
+      if (this.lastSpec?.kind !== 'list') return 'ignored'
+      const idx = resolveListEventIndex(listEvent.currentSelectItemIndex, this.displayedEntries.length)
       if (idx == null) return 'ignored'
       await this.openDetail(idx)
       return 'opened'
@@ -1721,32 +1917,27 @@ export class ToiletGlassesPlugin {
     this.loadingDotsTimer = null
   }
 
-  /** 다음 프레임(`● ○ ○` → `○ ● ○` → `○ ○ ●`)을 textContainerUpgrade 로 보낸다 — 종료 대화상자·다른 화면에서는 쉰다 */
-  private async advanceLoadingDots(): Promise<void> {
+  /**
+   * v0.5.4 — 로딩 점은 상태(프레임)만 바꾸고 렌더를 요청한다(직접 textContainerUpgrade 금지).
+   * 단일 SDK 전송 실행기가 중간 프레임을 병합하므로 기기가 바쁘면 점 프레임은 건너뛴다.
+   */
+  private advanceLoadingDots(): void {
     if (this.view !== 'loading' || !this.created || this.exitPending) return
     if (!this.lastSpec || this.lastSpec.kind !== 'loading') return
-    const next = (this.loadingDotFrame + 1) % LOADING_DOTS_FRAMES.length
-    this.loadingDotFrame = next
-    const content = LOADING_DOTS_FRAMES[next]
-    try {
-      const ok = await this.bridge.textContainerUpgrade(
-        new TextContainerUpgrade({ containerID: CID.loadingDots, containerName: 'loadingDots', content }),
-      )
-      if (ok === false) this.recordError('textContainerUpgrade(loadingDots)', 'false 반환')
-    } catch (e) {
-      this.recordError('textContainerUpgrade(loadingDots)', e)
-    }
+    this.loadingDotFrame = (this.loadingDotFrame + 1) % LOADING_DOTS_FRAMES.length
+    void this.requestRender()
   }
 
-  /** 안내·오류 화면 — 카드 제목(1줄) + 최하단 힌트 1줄(y=252, tc1). 힌트 문구는 메시지 종류별 messageSub 키 */
+  /** 안내·오류 화면 — 카드(제목 + v0.5.4 다음 행동 1줄) + 최하단 힌트 1줄(y=252, tc1). 힌트 문구는 메시지 종류별 messageSub 키 */
   private messageSpec(): PageSpec {
-    const v = buildMessageView(this.lang, this.messageMain, this.messageSub)
+    const v = buildMessageView(this.lang, this.messageMain, this.messageSub, this.messageAction)
     const hint = fitLinePx(v.sub || t(this.langOf(), 'hintList'), 572)
     return {
       kind: 'message',
       texts: [
         {
-          id: CID.msgCard, name: 'msgCard', x: 24, y: 92, w: 528, h: 92, content: v.title, textColor: 4, capture: true,
+          id: CID.msgCard, name: 'msgCard', x: 24, y: 92, w: 528, h: 92,
+          content: v.action ? `${v.title}\n${v.action}` : v.title, textColor: 4, capture: true,
           borderWidth: 1, borderColor: 9, borderRadius: 8, paddingLength: 14,
         },
         { id: CID.msgHint, name: 'msgHint', x: 0, y: 252, w: 576, h: 27, content: hint, textColor: 1 },
@@ -1755,9 +1946,12 @@ export class ToiletGlassesPlugin {
   }
 
   private listSpec(opts: ViewOpts): PageSpec {
-    const v = buildListView(this.entries, opts)
+    // v0.5.4 BUG-10 — 화면에 그릴 인원 스냅샷(최대 5줄)을 함께 담아 두고, 탭 인덱스도 이 스냅샷으로 푼다
+    const snapshot = this.entries.slice(0, 5)
+    const v = buildListView(snapshot, opts)
     return {
       kind: 'list',
+      listEntries: snapshot,
       texts: [
         { id: CID.listHeader, name: 'listHeader', x: 0, y: 0, w: 576, h: 27, content: v.header, textColor: 4 },
         { id: CID.listSep, name: 'listSep', x: 0, y: 27, w: 576, h: 27, content: v.separator, textColor: 2 },
@@ -1765,7 +1959,8 @@ export class ToiletGlassesPlugin {
         { id: CID.listHint, name: 'listHint', x: 0, y: 252, w: 576, h: 27, content: v.hint, textColor: 1 },
       ],
       list: {
-        id: CID.list, name: 'list', x: 0, y: 56, w: 576, h: v.listHeight,
+        // v0.5.4 UX-06 — LIST_Y 56 → 48: 5줄 끝 y=248, 힌트 y=252 와 4px 간격
+        id: CID.list, name: 'list', x: 0, y: LIST_Y, w: 576, h: v.listHeight,
         items: v.rows.map((r) => guardText(r, { maxBytes: 120, wrap: false })),
         borderWidth: 1, borderColor: 8, borderRadius: 6, paddingLength: 4,
       },
@@ -1812,6 +2007,8 @@ export class ToiletGlassesPlugin {
     this.prevArrowIndex = header.arrowIndex16 // 히스테리시스 기준 = 마지막으로 표시한 화살표 구간
     const body = buildMoveBody(entry, opts)
     let dirWord: string
+    /** v0.5.4 — 2줄 거리 구문(경로) · `직선 안내` 배지(직선). 없으면 '' */
+    let dirDist: string
     let stateLines: string[]
     let dirBasis: string
     let infoLines: string[]
@@ -1830,9 +2027,13 @@ export class ToiletGlassesPlugin {
       })
       this.dialModel = rt.dial
       dirWord = rt.dirWord
+      dirDist = rt.dirDist
       stateLines = rt.dirState.split('\n').slice(0, 2)
       dirBasis = rt.dirBasis
       infoLines = rt.bodyInfo.split('\n')
+      // v0.5.4 UX-08·09 — 재탐색 거절·안내 한 줄을 bodyInfo 3번째 줄에 표시
+      const notice = this.currentRouteNoticeLine()
+      if (notice) infoLines = [infoLines[0] ?? '', infoLines[1] ?? '', notice]
       // v0.5.1 — 요청 중이면 `경로 요청 중`, 도착이면 `도착 · 더블탭: 상세`, 그 밖에는 `탭: 재탐색`
       if (this.routeStatus === 'requesting') hint = fitLinePx(t(l, 'hintMoveRequesting'), 572)
       else if (this.routeState?.arrived) hint = fitLinePx(t(l, 'hintMoveArrived'), 572)
@@ -1843,16 +2044,19 @@ export class ToiletGlassesPlugin {
         ? { mode: 'target', arrowDeg: 0, distanceText: '' }
         : { mode: 'arrow', arrowDeg: header.arrowDeg, distanceText: header.distanceText }
       dirWord = fitLinePx(header.word, 156)
+      dirDist = header.arrived ? '' : fitLinePx(t(l, 'routeStraightGuide'), 156) // v0.5.4 — 직선 안내 배지
       stateLines = wrapTextPx(header.state, 156).slice(0, 2)
       dirBasis = fitLinePx(header.basis, 156)
       infoLines = [body.status, ...(body.progress ? [body.progress] : []), body.disclaimer]
       hint = body.hint // 직선 기본 — 키 없음: `탭: 키 안내`
       if (this.routeStatus === 'requesting') {
         // 첫 호출 — 직선 화면 위에 `경로 서비스로 좌표 전송 중…` 한 줄 안내
+        dirDist = ''
         stateLines = straightRequestingStateLines(this.lang)
         infoLines = [fitLinePx(t(l, 'routeSendingCoords'), 572), fitLinePx(t(l, attributionKey(this.routingSettings.provider)), 572)]
         hint = fitLinePx(t(l, 'hintMoveRequesting'), 572)
       } else if (this.routeStatus === 'fallback' && this.routeFallbackKind) {
+        dirDist = ''
         stateLines = straightFallbackStateLines(this.lang, this.routeFallbackKind, this.now().getTime(), this.routeFallbackAt)
         if (this.routeFallbackKind === 'tmap_abroad') hint = fitLinePx(t(l, 'routeTmapAbroadHint'), 572)
         else if (this.routingAvailable()) hint = fitLinePx(t(l, 'hintMoveRetry'), 572) // 실패 폴백: 탭: 재시도
@@ -1865,15 +2069,17 @@ export class ToiletGlassesPlugin {
       kind: 'move',
       texts: [
         { id: CID.dirWord, name: 'dirWord', x: 132, y: 0, w: 156, h: 27, content: dirWord, textColor: 4, zOrderIndex: 1 },
-        { id: CID.dirState, name: 'dirState', x: 132, y: 27, w: 156, h: 54, content: stateLines.join('\n'), textColor: 3, capture: true, zOrderIndex: 2 },
-        { id: CID.dirBasis, name: 'dirBasis', x: 132, y: 81, w: 156, h: 27, content: dirBasis, textColor: 2, zOrderIndex: 3 },
-        { id: CID.bodyName, name: 'bodyName', x: 0, y: 144, w: 576, h: 27, content: body.name, textColor: 3, zOrderIndex: 5 },
-        { id: CID.bodyInfo, name: 'bodyInfo', x: 0, y: 171, w: 576, h: 81, content: infoLines.join('\n'), textColor: 2, zOrderIndex: 6 },
-        { id: CID.hintMove, name: 'hintMove', x: 0, y: 252, w: 576, h: 27, content: hint, textColor: 1, zOrderIndex: 7 },
+        // v0.5.4 UX-15·16 — 방향과 거리를 2행으로 분리(둘 다 156px 이내)
+        { id: CID.dirDist, name: 'dirDist', x: 132, y: 27, w: 156, h: 27, content: dirDist, textColor: 3, zOrderIndex: 2 },
+        { id: CID.dirState, name: 'dirState', x: 132, y: 54, w: 156, h: 54, content: stateLines.join('\n'), textColor: 3, capture: true, zOrderIndex: 3 },
+        { id: CID.dirBasis, name: 'dirBasis', x: 132, y: 108, w: 156, h: 27, content: dirBasis, textColor: 2, zOrderIndex: 4 },
+        { id: CID.bodyName, name: 'bodyName', x: 0, y: 144, w: 576, h: 27, content: body.name, textColor: 3, zOrderIndex: 6 },
+        { id: CID.bodyInfo, name: 'bodyInfo', x: 0, y: 171, w: 576, h: 81, content: infoLines.join('\n'), textColor: 2, zOrderIndex: 7 },
+        { id: CID.hintMove, name: 'hintMove', x: 0, y: 252, w: 576, h: 27, content: hint, textColor: 1, zOrderIndex: 8 },
       ],
       images: [
         { id: CID.dial, name: 'dial', x: 0, y: 0, w: DIAL_WIDTH, h: DIAL_HEIGHT, zOrderIndex: 0 },
-        { id: CID.sketch, name: 'sketch', x: 288, y: 0, w: SKETCH_WIDTH, h: SKETCH_HEIGHT, zOrderIndex: 4 },
+        { id: CID.sketch, name: 'sketch', x: 288, y: 0, w: SKETCH_WIDTH, h: SKETCH_HEIGHT, zOrderIndex: 5 },
       ],
     }
   }
@@ -1882,6 +2088,8 @@ export class ToiletGlassesPlugin {
     const spec = this.buildSpecInner()
     // v0.5.1 — 모든 페이지에 OS 컨텍스트 메뉴(menuObject)를 싣는다
     spec.menu = this.currentMenuPayload()
+    // v0.5.4 NEW-06 — 이 화면의 세대(OS 메뉴 선택 검사용)
+    spec.pageEpoch = this.pageEpoch
     return spec
   }
 
@@ -1949,73 +2157,269 @@ export class ToiletGlassesPlugin {
     return false
   }
 
+  /**
+   * v0.5.4 — 단일 SDK 전송 실행기(P0-1). 렌더·텍스트 upgrade·이미지 전송·로딩 점·rebuild 를 모두
+   * 직렬로 실행하고, 요청은 최신 1회로 병합한다(renderEpoch). 각 SDK 호출 직전 pageEpoch(화면 세대)를
+   * 확인해 이전 화면의 늦은 작업이 새 화면을 덮지 못하게 한다. 전송이 실패하면 lastSpec=null 로
+   * 실제 기기 화면과 내부 상태를 끊고 같은 화면을 다시 적용(전체 재구축)한다.
+   */
   async renderPage(): Promise<boolean> {
-    const spec = this.buildSpec()
-    const page = toSdkPage(spec)
-    try {
-      if (!this.created) {
-        const ok = await this.createStartUpPage(page)
-        if (!ok) return false
-        this.lastSpec = spec
-        this.pushedImageKeys.clear()
-      } else {
-        const prev = this.lastSpec
-        const layoutChanged = !prev || this.layoutSignature(prev) !== this.layoutSignature(spec)
-        const listChanged = JSON.stringify(prev?.list?.items ?? null) !== JSON.stringify(spec.list?.items ?? null)
-        if (layoutChanged || listChanged) {
-          const rebuilt = await this.bridge.rebuildPageContainer(new RebuildPageContainer(toPagePayload(page)))
-          if (rebuilt === false) this.recordError('rebuildPageContainer', 'false 반환')
-          this.pushedImageKeys.clear()
-          this.lockFor()
-        } else if (prev) {
-          for (const tx of spec.texts) {
-            const old = prev.texts.find((o) => o.id === tx.id)
-            if (!old || old.content !== tx.content) {
-              try {
-                const upgraded = await this.bridge.textContainerUpgrade(
-                  new TextContainerUpgrade({ containerID: tx.id, containerName: tx.name, content: tx.content }),
-                )
-                if (upgraded === false) this.recordError('textContainerUpgrade', `${tx.name} false 반환`)
-              } catch (e) {
-                this.recordError('textContainerUpgrade', e)
-              }
-            }
-          }
-        }
-        this.lastSpec = spec
-      }
-      // v0.5.3 — 로딩 화면이면 로딩 점 순환 시작, 다른 화면이면 정지
-      if (spec.kind === 'loading' && this.created) this.startLoadingDots()
-      else this.stopLoadingDots()
-      if (spec.images && spec.images.length > 0) this.queuePageImages(spec)
-    } catch (e) {
-      this.recordError('renderPage', e)
+    if (this.exitPending) {
+      // v0.5.4 NEW-05 — 종료 확인 대화상자 동안 SDK 렌더 금지(취소되면 미뤄 둔 렌더를 한 번 보낸다)
+      this.pendingRenderAfterExit = true
       return false
     }
+    return this.requestRender()
+  }
+
+  /** 렌더 요청 — 버전(renderEpoch)을 올려 최신 상태로 병합하고, 이 요청 이상의 렌더가 끝나면 resolve 된다 */
+  private requestRender(): Promise<boolean> {
+    this.renderEpoch++
+    const want = this.renderEpoch
+    this.renderDirty = true
+    const p = new Promise<boolean>((resolve) => this.renderWaiters.push({ epoch: want, resolve }))
+    this.kickDrain()
+    return p
+  }
+
+  private resolveWaiters(): void {
+    if (this.renderWaiters.length === 0) return
+    const ready = this.renderWaiters.filter((w) => w.epoch <= this.appliedEpoch)
+    if (ready.length === 0) return
+    this.renderWaiters = this.renderWaiters.filter((w) => w.epoch > this.appliedEpoch)
+    for (const w of ready) w.resolve(this.lastRenderOk)
+  }
+
+  private kickDrain(): void {
+    if (this.sdkBusy) return
+    void this.drainSdkQueue()
+  }
+
+  /** 이미지 최소 간격 대기 뒤 실행기를 깨운다 */
+  private scheduleWake(ms: number): void {
+    if (this.imageTimer) return
+    const t = setTimeout(() => {
+      this.imageTimer = null
+      this.kickDrain()
+    }, Math.max(1, ms))
+    ;(t as unknown as { unref?: () => void }).unref?.()
+    this.imageTimer = t
+  }
+
+  /** rebuild·textContainerUpgrade 실패 뒤 한 번 더 같은 화면을 적용할 기회를 준다(전체 재구축) */
+  private scheduleRenderRetry(): void {
+    if (this.renderRetryTimer) return
+    const t = setTimeout(() => {
+      this.renderRetryTimer = null
+      if (this.exitPending) {
+        this.pendingRenderAfterExit = true
+        return
+      }
+      void this.requestRender()
+    }, Math.max(1, this.renderRetryDelayMs))
+    ;(t as unknown as { unref?: () => void }).unref?.()
+    this.renderRetryTimer = t
+  }
+
+  /**
+   * 단일 SDK 전송 실행기 — 한 번에 한 건씩만 SDK 를 호출한다.
+   *  · renderDirty → 최신 상태로 한 번 적용(epoch 확인, 실패 처리)
+   *  · 그 다음 컨테이너별 최신 이미지 1건 전송(최소 간격 준수)
+   */
+  private async drainSdkQueue(): Promise<void> {
+    if (this.sdkBusy) return
+    this.sdkBusy = true
+    try {
+      while (!this.exitPending) {
+        if (this.renderDirty) {
+          this.renderDirty = false
+          const epoch = this.renderEpoch
+          let ok = false
+          try {
+            ok = await this.applySpecForEpoch(epoch)
+          } catch (e) {
+            this.recordError('renderPage', e)
+            ok = false
+          }
+          this.lastRenderOk = ok
+          this.appliedEpoch = Math.max(this.appliedEpoch, epoch)
+          this.resolveWaiters()
+          // 적용 도중 새 요청이 들어왔으면(화면 변경·위치 갱신) 최신 상태로 다시 적용한다
+          if (epoch !== this.renderEpoch) this.renderDirty = true
+          continue
+        }
+        if (!this.bridge.updateImageRawData || this.pendingImages.size === 0) break
+        const pick = this.pickNextImage()
+        if (pick.task) {
+          await this.sendImageTask(pick.task)
+          continue
+        }
+        if (pick.waitMs != null) this.scheduleWake(pick.waitMs)
+        break
+      }
+    } finally {
+      this.sdkBusy = false
+      // 루프를 빠져나온 직후 새 렌더 요청이 들어온 경우만 이어서 처리한다
+      if (!this.exitPending && this.renderDirty) this.kickDrain()
+    }
+  }
+
+  /** 다음에 보낼 이미지 작업 — 다른 화면 세대(epoch)의 작업은 버리고, 최소 간격을 지킨다 */
+  private pickNextImage(): { task?: ImageTask; waitMs?: number } {
+    const nowMs = this.now().getTime()
+    let waitMs: number | null = null
+    for (const [id, task] of [...this.pendingImages.entries()]) {
+      // v0.5.4 NEW-01 — 늦은 로딩 이미지·이전 화면 약도는 보내지 않는다
+      if (task.epoch != null && task.epoch !== this.pageEpoch) {
+        this.pendingImages.delete(id)
+        continue
+      }
+      const last = this.lastImagePushAt.get(id)
+      if (last == null) return { task }
+      const elapsed = nowMs - last
+      if (elapsed >= this.imageMinIntervalMs) return { task }
+      const w = this.imageMinIntervalMs - elapsed
+      waitMs = waitMs == null ? w : Math.min(waitMs, w)
+    }
+    return waitMs != null ? { waitMs } : {}
+  }
+
+  /** 이미지 1건 전송 — updateImageRawData 는 동시 전송 금지(Even Hub 문서) */
+  private async sendImageTask(task: ImageTask): Promise<void> {
+    const send = this.bridge.updateImageRawData
+    if (!send) return
+    this.pendingImages.delete(task.id)
+    if (task.epoch != null && task.epoch !== this.pageEpoch) return
+    if (this.pushedImageKeys.get(task.id) === task.key) return
+    try {
+      const raw = task.raw()
+      await send.call(this.bridge, new ImageRawDataUpdate({ containerID: task.id, containerName: task.name, imageData: raw as number[] }))
+      // 전송 도중 화면이 바뀌었으면 성공 기록을 남기지 않는다(새 화면이 자기 이미지를 다시 보낸다)
+      if (task.epoch != null && task.epoch !== this.pageEpoch) return
+      this.pushedImageKeys.set(task.id, task.key)
+      this.lastImagePushAt.set(task.id, this.now().getTime())
+    } catch (e) {
+      /* 이미지 전송 실패는 화면 텍스트로 계속 동작 */
+      this.recordError('updateImageRawData', e)
+    }
+  }
+
+  /** 한 렌더 요청을 직렬로 적용한다 — 호출 직전마다 화면 세대(pageEpoch)를 확인한다 */
+  private async applySpecForEpoch(epoch: number): Promise<boolean> {
+    const spec = this.buildSpec()
+    const page = toSdkPage(spec)
+    if (epoch !== this.renderEpoch) return false
+    if (!this.created) {
+      const ok = await this.createStartUpPage(page)
+      if (!ok) return false
+      this.lastSpec = spec
+      this.pushedImageKeys.clear()
+      this.afterSpecApplied(spec)
+      return true
+    }
+    const prev = this.lastSpec
+    const layoutChanged = !prev || this.layoutSignature(prev) !== this.layoutSignature(spec)
+    const listChanged = JSON.stringify(prev?.list?.items ?? null) !== JSON.stringify(spec.list?.items ?? null)
+    if (layoutChanged || listChanged) {
+      if (epoch !== this.renderEpoch) return false
+      let rebuilt: boolean | undefined
+      try {
+        rebuilt = await this.bridge.rebuildPageContainer(new RebuildPageContainer(toPagePayload(page)))
+      } catch (e) {
+        this.recordError('rebuildPageContainer', e)
+        rebuilt = false
+      }
+      if (rebuilt === false) {
+        // v0.5.4 NEW-07 — 실패를 성공으로 기록하지 않는다: lastSpec=null → 다음 적용은 전체 재구축
+        this.recordError('rebuildPageContainer', 'false 반환')
+        this.lastSpec = null
+        this.pushedImageKeys.clear()
+        this.pendingImages.clear()
+        this.stopLoadingDots()
+        this.scheduleRenderRetry()
+        return false
+      }
+      // 기기에 새 레이아웃이 적용됐다 — 그 사이 화면이 또 바뀌었어도 lastSpec 은 실제 기기 상태로 기록한다
+      this.lastSpec = spec
+      this.pushedImageKeys.clear()
+      this.pendingImages.clear()
+      this.lockFor()
+      if (epoch !== this.renderEpoch) return false // 새 요청이 dirty 로 이어서 적용한다
+      this.afterSpecApplied(spec)
+      return true
+    }
+    if (prev) {
+      // 같은 레이아웃: 바뀐 텍스트만 textContainerUpgrade — 호출 전마다 화면 세대를 확인한다
+      for (const tx of spec.texts) {
+        const old = prev.texts.find((o) => o.id === tx.id)
+        if (old && old.content === tx.content) continue
+        if (epoch !== this.renderEpoch) {
+          // 일부만 바뀐 기기 화면을 신뢰할 수 없다 → 다음 적용을 전체 재구축으로
+          this.lastSpec = null
+          this.pushedImageKeys.clear()
+          return false
+        }
+        let upgraded: boolean | undefined
+        try {
+          upgraded = await this.bridge.textContainerUpgrade(
+            new TextContainerUpgrade({ containerID: tx.id, containerName: tx.name, content: tx.content }),
+          )
+        } catch (e) {
+          this.recordError('textContainerUpgrade', e)
+          upgraded = false
+        }
+        if (upgraded === false) {
+          this.recordError('textContainerUpgrade', `${tx.name} false 반환`)
+          this.lastSpec = null
+          this.pushedImageKeys.clear()
+          this.pendingImages.clear()
+          this.scheduleRenderRetry()
+          return false
+        }
+        if (old) old.content = tx.content
+      }
+      if (epoch !== this.renderEpoch) {
+        this.lastSpec = null
+        this.pushedImageKeys.clear()
+        return false
+      }
+    }
+    this.lastSpec = spec
+    this.afterSpecApplied(spec)
+    return true
+  }
+
+  /** 적용 성공 뒤 — 목록 스냅샷·로딩 점·이미지 대기열·진단 갱신 */
+  private afterSpecApplied(spec: PageSpec): void {
+    // v0.5.4 BUG-10 — 목록 화면이 실제로 그려진 시점에만 탭 기준 스냅샷을 교체한다
+    if (spec.kind === 'list') this.displayedEntries = spec.listEntries ?? []
+    if (spec.kind === 'loading' && this.created) this.startLoadingDots()
+    else this.stopLoadingDots()
+    if (spec.images && spec.images.length > 0) this.queuePageImages(spec)
     const loc = this.location
     if (loc) this.lastRenderedLoc = { lat: loc.latitude, lon: loc.longitude, heading: this.currentHeading() }
     this.diag.renderCount++
     this.diag.view = this.view
     this.diag.glassesSummary = summarizeSpec(spec)
     this.publishDiag()
-    return true
   }
 
   /** 이번 페이지의 이미지 컨테이너별로 최신 렌더 1건을 대기열에 넣는다(이미 같으면 생략) */
   private queuePageImages(spec: PageSpec): void {
+    const epoch = this.pageEpoch
     for (const im of spec.images ?? []) {
       if (im.name === 'dial' && this.dialModel) {
         const model: DialModel = { ...this.dialModel }
         const key = `${im.w}x${im.h}|${dialModelKey(model)}|${this.flags.largeArrow ? 'B' : 'L'}`
-        this.queueImage({ id: im.id, name: im.name, key, raw: () => dialRawBytes(model, im.w, im.h) })
+        this.queueImage({ id: im.id, name: im.name, key, raw: () => dialRawBytes(model, im.w, im.h), epoch })
       } else if (im.name === 'sketch' && this.sketch) {
         const model = this.sketch
         const key = `${this.sketchKey}|${im.x},${im.y},${im.w},${im.h}`
-        this.queueImage({ id: im.id, name: im.name, key, raw: () => sketchRawBytes(model, im.w, im.h) })
+        this.queueImage({ id: im.id, name: im.name, key, raw: () => sketchRawBytes(model, im.w, im.h), epoch })
       } else if (im.name === 'loadingArt') {
         // v0.5.3 — 로딩 1안 핀 아트(96×110 4-bit, 5,280B) — 한 번만 보내면 되므로 크기 키로 중복 전송을 건넌다
         const key = `loadingArt|${im.w}x${im.h}`
-        this.queueImage({ id: im.id, name: im.name, key, raw: () => loadingArtRawBytes(im.w, im.h) })
+        this.queueImage({ id: im.id, name: im.name, key, raw: () => loadingArtRawBytes(im.w, im.h), epoch })
       }
     }
   }
@@ -2026,64 +2430,7 @@ export class ToiletGlassesPlugin {
       this.pendingImages.delete(task.id)
       return
     }
-    // 컨테이너당 최신 1개만 대기
+    // 컨테이너당 최신 1개만 대기 — 전송은 단일 실행기(drainSdkQueue)가 맡는다
     this.pendingImages.set(task.id, task)
-    void this.drainImageQueue()
-  }
-
-  private scheduleImageDrain(waitMs: number): void {
-    if (this.imageTimer) return
-    this.imageTimer = setTimeout(() => {
-      this.imageTimer = null
-      void this.drainImageQueue()
-    }, Math.max(1, waitMs))
-  }
-
-  /**
-   * 이미지 전송 — updateImageRawData 는 동시 전송 금지(Even Hub 문서). 한 번에 1건만 보내고,
-   * 같은 컨테이너에서 대기 중인 것은 최신 1개로 합친다. 컨테이너별 최소 간격(기본 1초)을 지킨다.
-   */
-  private async drainImageQueue(): Promise<void> {
-    if (this.imageSending || !this.bridge.updateImageRawData) return
-    // v0.5.1 — 종료 확인 대화상자가 열려 있는 동안(exitPending)에는 이미지 전송을 보류한다.
-    // 취소(5)되면 대기 중인 최신 프레임만 다시 보낸다(대기열은 컨테이너당 최신 1개 유지).
-    if (this.exitPending) return
-    this.imageSending = true
-    const send = this.bridge.updateImageRawData.bind(this.bridge)
-    try {
-      while (this.pendingImages.size > 0) {
-        const nowMs = this.now().getTime()
-        let next: ImageTask | null = null
-        let waitMs = Infinity
-        for (const task of this.pendingImages.values()) {
-          const last = this.lastImagePushAt.get(task.id)
-          if (last == null) {
-            next = task
-            break
-          }
-          const elapsed = nowMs - last
-          if (elapsed >= this.imageMinIntervalMs) {
-            next = task
-            break
-          }
-          waitMs = Math.min(waitMs, this.imageMinIntervalMs - elapsed)
-        }
-        if (!next) {
-          this.scheduleImageDrain(waitMs)
-          break
-        }
-        this.pendingImages.delete(next.id)
-        if (this.pushedImageKeys.get(next.id) === next.key) continue
-        const raw = next.raw()
-        await send(new ImageRawDataUpdate({ containerID: next.id, containerName: next.name, imageData: raw as number[] }))
-        this.pushedImageKeys.set(next.id, next.key)
-        this.lastImagePushAt.set(next.id, this.now().getTime())
-      }
-    } catch (e) {
-      /* 이미지 전송 실패는 화면 텍스트로 계속 동작 */
-      this.recordError('updateImageRawData', e)
-    } finally {
-      this.imageSending = false
-    }
   }
 }

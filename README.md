@@ -3,8 +3,8 @@
 [한국어 README](README.ko.md) · Source: `https://github.com/Cheumbu/toilet-nav` · Site: `https://cheumbu.github.io/toilet-nav/`
 
 > **Unofficial community project.** Not affiliated with or endorsed by Even Realities, OpenStreetMap, Seoul Metropolitan Government,
-> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.5.3, data `2026.12.27.4`) — public repository and Pages, plus private
-> (not public) Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 / v0.5.1 / v0.5.2 / v0.5.3 for testing on the author's own glasses.**
+> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.5.4, data `2026.12.27.4`) — public repository and Pages, plus private
+> (not public) Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 / v0.5.1 / v0.5.2 / v0.5.3 / v0.5.4 for testing on the author's own glasses.**
 
 **Toilet Nav** is a free, open-source companion app for Even Realities G2 smart glasses.
 The phone does the computing (through the Even Hub bridge); the glasses show a short list, distance and direction, and a tiny road sketch.
@@ -12,7 +12,7 @@ No account, no ads, and **in the default mode (no API key) your exact location i
 The optional **walking-directions mode is BYOK** (bring your own key): if you save your own ORS/HeiGIT or TMAP key, start and end coordinates go
 **directly from your phone to that provider only when you start a route** — no developer server, no bundled key, no shared free routing server.
 
-## What it does (v0.5.3 G2 build · worldwide 212 regions · overseas road sketch (live z13 · offline packs) · loading screen 1안 · gesture contract v1 + BYOK walking directions)
+## What it does (v0.5.4 G2 build · worldwide 212 regions · overseas road sketch (live z13 · offline packs) · loading screen 1안 · two-line turn guidance · gesture contract v1 + BYOK walking directions)
 
 1. **Nearest public toilets first** — sorted from the phone's location in any of the 212 covered regions. Opening status is *hours-based*:
    derived from each facility's published schedule in its own timezone — *Hours-based open* / *Hours-based closed* /
@@ -64,9 +64,11 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
    minimum interval). Heading uses a circular EMA (α 0.3), a 5° arrow hysteresis, a 15° minimum sketch rotation and a
    2-fix recovery rule. Rollback flags (`largeArrow` · `headingUp` · `measuredTextLayout`, default true) restore the v0.2.1
    screens.
-9. **Loading screen 1안 (v0.5.3) with the v0.5.2 notice** — the loading screen shows a centred **location pin + restroom pictogram** art image (96×110, 4-bit, `loading-art.ts`: pin ring · man/woman pictogram · divider · two floor-ripple ellipses; 5,280 B), the app name, **three loading dots** (`● ○ ○` → `○ ● ○` → `○ ○ ●`, 600 ms cycle via `textContainerUpgrade`) and the v0.5.2 two-line notice with **word-boundary line breaks and centre alignment** (ko `더 자세한 안내를 위해 휴대폰에서` / `지역 팩을 받아 두시는 걸 권장합니다.`, en `For more detailed maps, we recommend` / `downloading a region pack in the phone app.`, ja `より詳しい案内のため、スマホアプリで` / `地域パックのダウンロードをおすすめします。`). Every text container is centred by measured width (`x = floor((576 − textW) / 2)`), including the bottom B+ hint (`Double-tap: exit`, y=252 · tc1).
+9. **Loading screen 1안 (v0.5.3) with the v0.5.2 notice** — the loading screen shows a centred **location pin + restroom pictogram** art image (96×110, 4-bit, `loading-art.ts`: pin ring · man/woman pictogram · divider · two floor-ripple ellipses; 5,280 B), the app name, **three loading dots** (`● ○ ○` → `○ ● ○` → `○ ○ ●`, 1,000 ms cycle via `textContainerUpgrade`, v0.5.4) and the v0.5.2 two-line notice with **word-boundary line breaks and centre alignment** (ko `더 자세한 안내를 위해 휴대폰에서` / `오프라인 도로 팩을 받아 두시는 걸 권장합니다.`, en `For more detailed maps, we recommend` / `downloading offline road packs in the phone app.`, ja `より詳しい案内のため、スマホアプリで` / `オフライン道路パックのダウンロードをおすすめします。` (v0.5.4 wording)). Every text container is centred by measured width (`x = floor((576 − textW) / 2)`), including the bottom B+ hint (`Double-tap: exit`, y=252 · tc1).
 10. **Overseas road sketch — OpenFreeMap live z13 (v0.5.2)** — overseas (outside Korea) the app fetches **only the z13 tiles intersecting the sketch bbox** (1–4 tiles · concurrency ≤ 2 · no 3×3 bulk fetch · no z14/z15), extracts the `transportation` layer's five arterial classes (`motorway/trunk/primary/secondary/tertiary`, `ramp` → `*_link`), simplifies with Douglas-Peucker 20 m and draws the existing 288×144 4-bit sketch. Only the minimal `pbf` + `@mapbox/vector-tile` parser is bundled (no MapLibre). **Dot sketch shown immediately → replaced by the road sketch** (kept on failure/offline); no re-request on 15° rotation (memory + the general 20 MiB LRU tile cache reused); a request generation number and AbortSignal keep late responses from overwriting the current sketch. One origin added to the whitelist: `https://tiles.openfreemap.org` (data © OpenStreetMap contributors, ODbL · OpenFreeMap · OpenMapTiles).
 11. **Offline road packs + phone settings screen (v0.5.2)** — small arterial packs for **15 overseas travel destinations** (Tokyo · Osaka · Kyoto · Fukuoka · Taipei · Hong Kong · Singapore · Bangkok · Paris · London · New York · Sydney · Rome · Madrid · Berlin) are prebuilt under `roads/regions/` (15 regions · 38 bundles · 760 tiles · 352,537 lines · **2.90 MB gzip**, same encoding and DP 20 m as `roads/kr`). The phone WebView has a separate **`[오프라인 도로 팩]`** section (distinct from diagnostics and routing settings, high-contrast dark, AA 4.5:1+) with the `자동 도로 정보 받기 (OFM 실시간)` ON/OFF toggle, `사용량 / 50.0 MB`, per-city flag · name · expected size · `저장됨` badge · `% / MB` progress · `다운로드` / `다시 받기` / `삭제` buttons and the `© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles` credit. The store is a **separate IndexedDB `toilet-nav-offline-roads` (50 MiB cap)** and best-effort (the OS may clear it; just download again). With the toggle OFF no live request is sent — only saved offline packs are used.
+
+12. **Stability & clarity patch (v0.5.4)** — from the four-agent v0.5.3 audit: one serial SDK transport executor for every create/rebuild/`textContainerUpgrade`/image/loading-dot send, with a screen generation (`pageEpoch`) checked before each SDK call so late work from a previous screen can never overwrite the current one, and latest-render coalescing; list taps resolve against the exact rows drawn on the glass (`displayedEntries`); reroute refusal or failure keeps an existing route and shows a short notice (`18초 후 재탐색 가능`, `재탐색 한도 · 경로 유지`, `연결 안 됨 · 경로 유지`, `재탐색 실패 · 경로 유지` …) instead of falling back; navigation requests are owned by `navEpoch` + a request id; the exit dialog and OS-menu generation are guarded and a failed rebuild/text upgrade resets and re-applies the screen; overnight closing rules (`Fr 20:00-02:00 off`) apply to the following day; the road cache key includes the sketch span; corrupt cached packs are deleted and fetched once more; turn guidance is split into two 156 px lines (direction word / distance phrase) with no truncation; list rows are `25m · name · status · tag` at `LIST_Y` 48; the `주변에 없음` screen re-searches after moving 100 m and 15 s; the detail body order is status → hours → tags; message cards carry a one-line next action; the phone diagnostic page is localised (ko/en/ja); the phone companion map keeps its DOM and shows `© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles`.
 
 ## Architecture
 
@@ -181,12 +183,15 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
   errors) — the app then says “No toilets within 1.5 km”. Hong Kong/Macau facilities are stored in the `cn` region packs (no
   separate `hk`/`mo` code). TMAP walking routes are Korea only (ORS works worldwide).
 - **Not yet verified on hardware:** Even Hub WebView location bridge, 4-bit sketch upload, G2 glyph wrapping, lock-screen
-  behaviour and `.ehpk` install. **v0.5.3 on-device checks still open:** the loading pin art (image container 96×110 at x=240,
+  behaviour and `.ehpk` install. **v0.5.4 on-device checks open:** two-line turn guidance on the 156 px column (direction word / distance phrase), list rows
+  with the facility name (`25m · name · status · tag`) on the 5-row list, the 1,000 ms dot cycle, the reroute refusal notice line
+  (`18초 후 재탐색 가능` etc.) and the `주변에 없음` auto re-search.
+  **v0.5.3 on-device checks still open:** the loading pin art (image container 96×110 at x=240,
   y=12 — placement, crispness over BLE, 4-bit nibble order) and the 3-dot cycle timing/centring in the G2 font.
   **v0.5.2 on-device checks still open:** direct OpenFreeMap z13 GET (whitelist · CORS ·
   Referer/UA), overseas road sketch legibility, IndexedDB 50 MiB offline pack store/eviction, the phone `[오프라인 도로 팩]`
-  screen, and the centred two-line loading notice. Private Even Hub builds (v0.2.0 … v0.5.3) are uploaded for the author's own
-  glasses; nothing has been submitted to Beta or Public yet.
+  screen, and the centred two-line loading notice. Private Even Hub builds (v0.2.0 … v0.5.4) are uploaded for the author's own
+  glasses; nothing has been submitted to Beta or Public yet (Public/Beta submission stays on hold until the v0.6.0 cache/meta-store work).
 
 ## Repository layout
 

@@ -11,6 +11,7 @@
  * Toilet Nav — phone WebView diagnostics (v0.2.1) and shared error/diag text (v0.4.0 redaction).
  */
 import { redactSecrets } from './core/routing/redact.ts'
+import { diagLang, diagText } from './diag-i18n.ts'
 
 export type DiagStatus = 'pending' | 'ok' | 'warn' | 'fail' | 'skip'
 
@@ -103,195 +104,138 @@ export function errorText(e: unknown): string {
   return redactSecrets(raw)
 }
 
-export function describeStartupResult(code: number | null): string {
+export function describeStartupResult(code: number | null, lang?: string | null): string {
+  const l = diagLang(lang)
   switch (code) {
     case 0:
-      return '성공(0)'
+      return l === 'en' ? 'success(0)' : l === 'ja' ? '成功(0)' : '성공(0)'
     case 1:
-      return 'invalid(1) — 컨테이너 구성이 잘못됨'
+      return l === 'en' ? 'invalid(1) — bad container layout' : l === 'ja' ? 'invalid(1) — コンテナ構成が不正' : 'invalid(1) — 컨테이너 구성이 잘못됨'
     case 2:
-      return 'oversize(2) — 화면 크기 초과'
+      return l === 'en' ? 'oversize(2) — screen size exceeded' : l === 'ja' ? 'oversize(2) — 画面サイズ超過' : 'oversize(2) — 화면 크기 초과'
     case 3:
-      return 'outOfMemory(3) — 안경 메모리 부족'
+      return l === 'en' ? 'outOfMemory(3) — glasses out of memory' : l === 'ja' ? 'outOfMemory(3) — グラスのメモリ不足' : 'outOfMemory(3) — 안경 메모리 부족'
     default:
-      return code == null ? '응답 없음' : `알 수 없는 코드(${code})`
+      if (code == null) return l === 'en' ? 'no response' : l === 'ja' ? '応答なし' : '응답 없음'
+      return l === 'en' ? `unknown code(${code})` : l === 'ja' ? `不明なコード(${code})` : `알 수 없는 코드(${code})`
   }
 }
 
-/** OS 이벤트 번호(OsEventTypeList) → 사람이 읽는 이름 */
-export function osEventLabel(type: number | null | undefined): string {
-  switch (type) {
-    case 0:
-      return '탭'
-    case 1:
-      return '위로 스크롤'
-    case 2:
-      return '아래로 스크롤'
-    case 3:
-      return '더블탭'
-    case 4:
-      return '포그라운드 진입'
-    case 5:
-      return '포그라운드 이탈'
-    case 6:
-      return '비정상 종료'
-    case 7:
-      return '시스템 종료'
-    case 8:
-      return 'IMU 보고'
-    case 9:
-      return '길게 누르기'
-    case 10:
-      return '길게 누르기 해제'
-    default:
-      return `이벤트 ${type == null ? '?' : type}`
-  }
+/** OS 이벤트 번호(OsEventTypeList) → 사람이 읽는 이름 (v0.5.4 — lang 지원, 기본 ko) */
+export function osEventLabel(type: number | null | undefined, lang?: string | null): string {
+  return diagText(lang).osEventLabel(type)
 }
 
-export function viewLabel(view: string): string {
-  switch (view) {
-    case 'loading':
-      return '로딩 화면'
-    case 'list':
-      return '목록 화면'
-    case 'detail':
-      return '상세 화면'
-    case 'move':
-      return '이동 화면'
-    case 'message':
-      return '안내 메시지'
-    default:
-      return view || '화면 없음'
-  }
+export function viewLabel(view: string, lang?: string | null): string {
+  return diagText(lang).viewLabel(view)
 }
 
-function secs(ms: number): string {
-  return `${(Math.max(0, ms) / 1000).toFixed(1)}초`
+function secs(ms: number, lang?: string | null): string {
+  return diagText(lang).secs(ms)
 }
 
-function bridgeStep(b: BridgeDiag): DiagStep {
+function bridgeStep(b: BridgeDiag, lang?: string | null): DiagStep {
+  const T = diagText(lang)
   if (b.status === 'ok') {
-    return { key: 'bridge', label: 'Even Hub 브리지', status: 'ok', text: `연결됨 · 시도 ${b.attempts}회 · ${secs(b.elapsedMs)}` }
+    return { key: 'bridge', label: T.bridgeLabel, status: 'ok', text: T.bridgeOk(b.attempts, secs(b.elapsedMs, lang)) }
   }
   if (b.status === 'fail') {
-    return {
-      key: 'bridge',
-      label: 'Even Hub 브리지',
-      status: 'fail',
-      text: `연결 실패 · 시도 ${b.attempts}회 · ${secs(b.elapsedMs)} — ${b.error ?? 'Even Hub 브리지가 응답하지 않았습니다'}`,
-    }
+    return { key: 'bridge', label: T.bridgeLabel, status: 'fail', text: T.bridgeFail(b.attempts, secs(b.elapsedMs, lang), b.error) }
   }
-  return {
-    key: 'bridge',
-    label: 'Even Hub 브리지',
-    status: 'pending',
-    text: `연결 확인 중… (시도 ${b.attempts}회 · ${secs(b.elapsedMs)} 경과)`,
-  }
+  return { key: 'bridge', label: T.bridgeLabel, status: 'pending', text: T.bridgePending(b.attempts, secs(b.elapsedMs, lang)) }
 }
 
-function startupStep(p: PluginDiag): DiagStep {
+function startupStep(p: PluginDiag, lang?: string | null): DiagStep {
+  const T = diagText(lang)
   if (p.startup === 'ok') {
-    return {
-      key: 'startup',
-      label: '안경 시작 화면',
-      status: 'ok',
-      text: `생성 성공 · 결과 0 · 컨테이너 ${p.startupContainerTotalNum ?? '-'}개 · 시도 ${p.startupAttempts}회`,
-    }
+    return { key: 'startup', label: T.startupLabel, status: 'ok', text: T.startupOk(String(p.startupContainerTotalNum ?? '-'), p.startupAttempts) }
   }
   if (p.startup === 'fail') {
     return {
       key: 'startup',
-      label: '안경 시작 화면',
+      label: T.startupLabel,
       status: 'fail',
-      text: `생성 실패 · 시도 ${p.startupAttempts}회 · 결과 코드 ${p.startupResultCode ?? '-'} — ${p.startupError ?? describeStartupResult(p.startupResultCode)}`,
+      text: T.startupFail(p.startupAttempts, String(p.startupResultCode ?? '-'), p.startupError ?? describeStartupResult(p.startupResultCode, lang)),
     }
   }
   return {
     key: 'startup',
-    label: '안경 시작 화면',
+    label: T.startupLabel,
     status: 'pending',
-    text: p.startupAttempts > 0 ? `createStartUpPageContainer 호출 중… (시도 ${p.startupAttempts}회)` : '시작 화면을 만드는 중…',
+    text: p.startupAttempts > 0 ? T.startupPending(p.startupAttempts) : T.startupStarting,
   }
 }
 
-function locationStep(p: PluginDiag): DiagStep {
+function locationStep(p: PluginDiag, lang?: string | null): DiagStep {
+  const T = diagText(lang)
   if (p.location === 'ok') {
-    const acc = p.locationAccuracyM == null ? '정확도 정보 없음' : `정확도 ±${Math.round(p.locationAccuracyM)}m`
-    const extra = p.locationUpdatesActive === false ? ' · 자동 위치 갱신 시작 안 됨' : ''
+    const acc = p.locationAccuracyM == null ? T.locationAccUnknown : T.locationAccKnown(Math.round(p.locationAccuracyM))
     return {
       key: 'location',
-      label: '위치',
+      label: T.locationLabel,
       status: p.locationUpdatesActive === false ? 'warn' : 'ok',
-      text: `확인됨 · ${acc} · 갱신 ${p.locationUpdates}회${extra}`,
+      text: T.locationOk(acc, p.locationUpdates, p.locationUpdatesActive === false),
     }
   }
   if (p.location === 'unavailable') {
-    return {
-      key: 'location',
-      label: '위치',
-      status: 'warn',
-      text: p.locationError
-        ? `응답 없음 — ${p.locationError}`
-        : '응답 없음 (위치 권한이 거부됐거나 시간 초과) · 안경에 "위치를 찾을 수 없음"이 뜨고, 안경을 탭하면 다시 시도합니다',
-    }
+    return { key: 'location', label: T.locationLabel, status: 'warn', text: T.locationUnavailable(p.locationError) }
   }
-  return { key: 'location', label: '위치', status: 'pending', text: '위치를 요청하는 중…' }
+  return { key: 'location', label: T.locationLabel, status: 'pending', text: T.locationPending }
 }
 
-function dataStep(p: PluginDiag): DiagStep {
+function dataStep(p: PluginDiag, lang?: string | null): DiagStep {
+  const T = diagText(lang)
   if (p.data === 'ok') {
-    return {
-      key: 'data',
-      label: '데이터',
-      status: p.dataError ? 'warn' : 'ok',
-      text: `받음 · ${p.dataDetail}${p.dataError ? ` · 일부 오류: ${p.dataError}` : ''}`,
-    }
+    return { key: 'data', label: T.dataLabel, status: p.dataError ? 'warn' : 'ok', text: T.dataOk(p.dataDetail, p.dataError) }
   }
   if (p.data === 'empty') {
-    return { key: 'data', label: '데이터', status: 'warn', text: `받았지만 표시할 시설 없음 · ${p.dataDetail}` }
+    return { key: 'data', label: T.dataLabel, status: 'warn', text: T.dataEmpty(p.dataDetail) }
   }
   if (p.data === 'error') {
-    return { key: 'data', label: '데이터', status: 'fail', text: `실패 — ${p.dataError ?? '원인 문자열 없음'}` }
+    return { key: 'data', label: T.dataLabel, status: 'fail', text: T.dataError(p.dataError) }
   }
   if (p.data === 'skipped') {
-    return { key: 'data', label: '데이터', status: 'skip', text: p.dataDetail || '검색을 건너뜀' }
+    return { key: 'data', label: T.dataLabel, status: 'skip', text: T.dataSkipped(p.dataDetail) }
   }
-  return { key: 'data', label: '데이터', status: 'pending', text: p.dataDetail || '주변 화장실 데이터를 요청하는 중…' }
+  return { key: 'data', label: T.dataLabel, status: 'pending', text: T.dataPending(p.dataDetail) }
 }
 
-function glassesStep(p: PluginDiag): DiagStep {
+function glassesStep(p: PluginDiag, lang?: string | null): DiagStep {
+  const T = diagText(lang)
   if (p.startup === 'fail') {
-    return { key: 'glasses', label: '안경 화면', status: 'fail', text: '시작 화면 생성에 실패해 안경에 그리지 못했습니다' }
+    return { key: 'glasses', label: T.glassesLabel, status: 'fail', text: T.glassesStartupFail }
   }
   const summary = p.glassesSummary ? ` — ${p.glassesSummary}` : ''
   return {
     key: 'glasses',
-    label: '안경 화면',
+    label: T.glassesLabel,
     status: p.startup === 'ok' ? 'ok' : 'pending',
-    text: `${viewLabel(p.view)}${summary} · 화면 전송 ${p.renderCount}회`,
+    text: T.glassesOk(T.viewLabel(p.view), summary, p.renderCount),
   }
 }
 
-function eventsStep(p: PluginDiag): DiagStep {
+function eventsStep(p: PluginDiag, lang?: string | null): DiagStep {
+  const T = diagText(lang)
   if (p.eventsReceived === 0) {
-    return { key: 'events', label: '안경 이벤트', status: 'pending', text: '아직 없음 (안경 탭 · 더블탭을 기다리는 중)' }
+    return { key: 'events', label: T.eventsLabel, status: 'pending', text: T.eventsPending }
   }
-  return { key: 'events', label: '안경 이벤트', status: 'ok', text: `${p.eventsReceived}회 수신 · 마지막: ${p.lastEvent ?? '알 수 없음'}` }
+  return { key: 'events', label: T.eventsLabel, status: 'ok', text: T.eventsOk(p.eventsReceived, p.lastEvent ?? T.lastUnknown) }
 }
 
-/** 폰 진단 화면에 보여 줄 단계 목록(고정 6단계). */
-export function buildDiagSteps(s: DiagSnapshot): DiagStep[] {
-  const steps: DiagStep[] = [bridgeStep(s.bridge)]
+/** 폰 진단 화면에 보여 줄 단계 목록(고정 6단계). v0.5.4 — lang(ko/en/ja), 기본 ko */
+export function buildDiagSteps(s: DiagSnapshot, lang?: string | null): DiagStep[] {
+  const T = diagText(lang)
+  const steps: DiagStep[] = [bridgeStep(s.bridge, lang)]
   const p = s.plugin
   if (!p) {
-    steps.push({ key: 'startup', label: '안경 시작 화면', status: 'pending', text: '브리지 연결을 기다리는 중…' })
-    steps.push({ key: 'location', label: '위치', status: 'pending', text: '대기 중…' })
-    steps.push({ key: 'data', label: '데이터', status: 'pending', text: '대기 중…' })
-    steps.push({ key: 'glasses', label: '안경 화면', status: 'pending', text: '대기 중…' })
-    steps.push({ key: 'events', label: '안경 이벤트', status: 'pending', text: '대기 중…' })
+    steps.push({ key: 'startup', label: T.startupLabel, status: 'pending', text: T.waitingBridge })
+    steps.push({ key: 'location', label: T.locationLabel, status: 'pending', text: T.waiting })
+    steps.push({ key: 'data', label: T.dataLabel, status: 'pending', text: T.waiting })
+    steps.push({ key: 'glasses', label: T.glassesLabel, status: 'pending', text: T.waiting })
+    steps.push({ key: 'events', label: T.eventsLabel, status: 'pending', text: T.waiting })
     return steps
   }
-  steps.push(startupStep(p), locationStep(p), dataStep(p), glassesStep(p), eventsStep(p))
+  steps.push(startupStep(p, lang), locationStep(p, lang), dataStep(p, lang), glassesStep(p, lang), eventsStep(p, lang))
   return steps
 }
 
@@ -302,19 +246,8 @@ export function overallStatus(steps: DiagStep[]): DiagStatus {
   return 'ok'
 }
 
-export function diagStatusLabel(st: DiagStatus): string {
-  switch (st) {
-    case 'ok':
-      return '정상'
-    case 'warn':
-      return '주의'
-    case 'fail':
-      return '실패'
-    case 'skip':
-      return '건너뜀'
-    default:
-      return '대기'
-  }
+export function diagStatusLabel(st: DiagStatus, lang?: string | null): string {
+  return diagText(lang).statusLabel(st)
 }
 
 /** 모든 오류 문자열(진단 화면의 '오류' 칸 · 복사용). 원문 그대로. */
@@ -332,15 +265,16 @@ export function collectDiagErrors(s: DiagSnapshot): string[] {
   return [...new Set(out)].map((x) => redactSecrets(x))
 }
 
-/** 복사용 평문 — 그대로 붙여 보내면 진단에 필요한 모든 값이 된다. */
-export function diagReportText(s: DiagSnapshot): string {
+/** 복사용 평문 — 그대로 붙여 보내면 진단에 필요한 모든 값이 된다. (v0.5.4 — lang, 기본 ko) */
+export function diagReportText(s: DiagSnapshot, lang?: string | null): string {
+  const T = diagText(lang)
   const lines: string[] = []
-  lines.push(`공공 화장실 내비 v${s.version} 진단`)
-  lines.push(`갱신 ${new Date(s.updatedAt).toISOString()} · 시작 후 ${secs(s.updatedAt - s.startedAt)}`)
-  for (const st of buildDiagSteps(s)) lines.push(`[${diagStatusLabel(st.status)}] ${st.label}: ${st.text}`)
+  lines.push(T.reportTitle(s.version))
+  lines.push(T.reportUpdated(new Date(s.updatedAt).toISOString(), secs(s.updatedAt - s.startedAt, lang)))
+  for (const st of buildDiagSteps(s, lang)) lines.push(`[${T.statusLabel(st.status)}] ${st.label}: ${st.text}`)
   const errs = collectDiagErrors(s)
   if (errs.length > 0) {
-    lines.push('--- 오류 ---')
+    lines.push(T.reportErrorsHeader)
     for (const e of errs) lines.push(e)
   }
   return redactSecrets(lines.join('\n'))

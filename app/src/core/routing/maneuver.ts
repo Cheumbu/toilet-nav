@@ -116,6 +116,39 @@ export function instructionFor(type: ManeuverType, distanceM: number): Localized
   }
 }
 
+/** v0.5.4 UX-15·16 — 안경 방향 열 156px 를 넘지 않는 2줄 지침(방향 어휘 / 거리 구문) */
+export interface ApproachParts {
+  /** 1줄: 방향 어휘(`우회전` · `Sharp right` · `右折`) — 156px 이내 */
+  dir: string
+  /** 2줄: 거리 구문(`50m 후` · `In 50m` · `50m先` · `곧` · `Soon` · `まもなく`) — 없으면 빈 문자열 */
+  dist: string
+}
+
+/**
+ * 2줄 회전 지침 — 방향과 거리를 분리해 핵심 지시가 156px 에서 잘리지 않게 한다.
+ *  - 도착: dir=arriveWord, dist=''
+ *  - 알 수 없는 코드: dir=`경로 확인`, dist=''
+ *  - 직진형(직진·회전교차로·계단·횡단보도): dir=어휘, dist=거리 구문(≤5m 이면 없음)
+ *  - 회전류: ≤15m 이면 dist=`곧`/`Soon`/`まもなく`, 그 외 거리 구문
+ */
+export function approachParts(type: ManeuverType, distanceM: number, lang: Lang3): ApproachParts {
+  if (type === 'arrive') return { dir: arriveWord(lang), dist: '' }
+  if (type === 'unknown') return { dir: MANEUVER_WORDS.unknown[lang], dist: '' }
+  const word = maneuverWord(type === 'depart' ? 'straight' : type, lang)
+  const straightLike = type === 'straight' || type === 'depart' || type === 'roundabout' || type === 'stairs' || type === 'crossing'
+  const distPhrase = (d: string): string => (lang === 'ko' ? `${d} 후` : lang === 'en' ? `In ${d}` : `${d}先`)
+  if (straightLike) {
+    const dir = lang === 'en' && word === 'Go straight' ? 'Straight' : word
+    if (!Number.isFinite(distanceM) || distanceM <= 5) return { dir, dist: '' }
+    return { dir, dist: distPhrase(formatStepDistance(distanceM)) }
+  }
+  if (distanceM <= MANEUVER_IMMINENT_M) {
+    const soon = lang === 'ko' ? '곧' : lang === 'en' ? 'Soon' : 'まもなく'
+    return { dir: word, dist: soon }
+  }
+  return { dir: word, dist: distPhrase(formatStepDistance(distanceM)) }
+}
+
 /** 다이얼 화살표 회전(도, 0=위·시계 방향) — 다음 회전 방향 */
 export function maneuverArrowDeg(type: ManeuverType): number {
   switch (type) {

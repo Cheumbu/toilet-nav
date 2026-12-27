@@ -23,11 +23,11 @@ import {
 import { LOADING_ART_HEIGHT, LOADING_ART_WIDTH, LOADING_ART_Y, LOADING_DOTS_INTERVAL_MS } from '../src/config.ts'
 import { LOADING_ART_LEVELS, loadingArtRawBytes, renderLoadingArtGray4 } from '../src/glasses/loading-art.ts'
 
-/** 브리프 확정 문구 — 한 글자도 바뀌면 안 된다 */
+/** v0.5.4 UX-01 — 용어 통일: 휴대폰의 [오프라인 도로 팩] 과 같은 낱말 */
 const EXPECTED: Record<'ko' | 'en' | 'ja', [string, string]> = {
-  ko: ['더 자세한 안내를 위해 휴대폰에서', '지역 팩을 받아 두시는 걸 권장합니다.'],
-  en: ['For more detailed maps, we recommend', 'downloading a region pack in the phone app.'],
-  ja: ['より詳しい案内のため、スマホアプリで', '地域パックのダウンロードをおすすめします。'],
+  ko: ['더 자세한 안내를 위해 휴대폰에서', '오프라인 도로 팩을 받아 두시는 걸 권장합니다.'],
+  en: ['For more detailed maps, we recommend', 'downloading offline road packs in the phone app.'],
+  ja: ['より詳しい案内のため、スマホアプリで', 'オフライン道路パックのダウンロードをおすすめします。'],
 }
 
 function fakeBridge(): GlassesBridgeLike {
@@ -164,7 +164,7 @@ describe('v0.5.2 로딩 화면 안내 2줄 — ko/en/ja 확정 문구 · 어절 
     expect(buildLoadingView('ko').fits).toBe(true)
     expect(buildLoadingView('en').fits).toBe(true)
     expect(buildLoadingView('ja').fits).toBe(true)
-    expect(LOADING_DOTS_INTERVAL_MS).toBe(600)
+    expect(LOADING_DOTS_INTERVAL_MS).toBe(1000) // v0.5.4 UX-02 — 600 → 1,000 ms(G2 ≈800ms 갱신)
   })
 
   it('v0.5.3 핀 아트 렌더 — 96×110 4비트 · 밝기 겹별 값 · raw 바이트 5,280B · 캐시', () => {
@@ -224,10 +224,15 @@ describe('v0.5.2 로딩 화면 안내 2줄 — ko/en/ja 확정 문구 · 어절 
     expect(renderLoadingArtGray4()).toBe(px) // 캐시
   })
 
-  it('휴대폰으로 표기 — `폰에서` 가 아니라 `휴대폰에서` (확정 문구)', () => {
+  it('휴대폰으로 표기 — `폰에서` 가 아니라 `휴대폰에서`, `오프라인 도로 팩` 용어 통일 (v0.5.4)', () => {
     expect(EXPECTED.ko[0]).toContain('휴대폰에서')
     expect(EXPECTED.ko.join(' ')).not.toMatch(/(^|\s)폰에서/)
     const notice = buildLoadingNotice('ko')
     expect(notice.lines.map((l) => l.text).join(' ')).toContain('휴대폰에서')
+    // v0.5.4 UX-01 — `지역 팩` → `오프라인 도로 팩`(폰 [오프라인 도로 팩] 화면과 같은 낱말)
+    expect(notice.lines[1].text).toContain('오프라인 도로 팩')
+    expect(notice.lines.join(' ')).not.toContain('지역 팩')
+    expect(buildLoadingNotice('en').lines.map((l) => l.text).join(' ')).not.toContain('region pack')
+    expect(buildLoadingNotice('ja').lines.map((l) => l.text).join(' ')).not.toContain('地域パック')
   })
 })

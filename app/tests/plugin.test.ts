@@ -115,17 +115,19 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     const rows = spec.list!.items
     expect(rows).toHaveLength(5) // 6곳이 있어도 목록은 5줄
     const d = (f: DisplayFacility) => formatDistance(haversineM(35.1152, 129.0422, f.lat, f.lon))
-    expect(rows[0]).toBe(`${d(F1)} · 열림 · 무료`)
-    expect(rows[1]).toBe(`${d(F3)} · 닫힘 09:00에 열림`)
-    expect(rows[2]).toBe(`${d(F2)} · 시간 미상`) // 요금·휠체어 미확인 → 목록 태그 없음
+    expect(rows[0]).toBe(`${d(F1)} · 부산역 화장실 · 열림 · 무료`)
+    expect(rows[1]).toBe(`${d(F3)} · 서면 화장실 · 닫힘 09:00에 열림 · 무료`)
+    expect(rows[2]).toBe(`${d(F2)} · 초량 화장실 · 시간 미상`) // 요금·휠체어 미확인 → 목록 태그 없음
     expect(d(F1)).toBe('100m')
     expect(d(F3)).toBe('200m')
     expect(d(F2)).toBe('250m')
-    expect(spec.list).toMatchObject({ x: 0, y: 56, w: 576, borderWidth: 1, borderColor: 8, borderRadius: 6, paddingLength: 4 })
+    // v0.5.4 UX-06 — LIST_Y 56 → 48 (5줄 끝 y=248, 힌트 y=252 와 4px 간격)
+    expect(spec.list).toMatchObject({ x: 0, y: 48, w: 576, borderWidth: 1, borderColor: 8, borderRadius: 6, paddingLength: 4 })
+    expect(spec.list!.y + spec.list!.h).toBeLessThanOrEqual(252 - 4)
     expect(spec.list!.h).toBe(5 * 40)
   })
 
-  it('상세: 카드(이름·방향/거리/상태) + 본문(상태·태그·운영시간) + 구분선 + 출처(ODbL+KOGL) + 힌트, 텍스트 8줄 이내', async () => {
+  it('상세: 카드(이름·방향/거리/상태) + 본문(상태·운영시간·태그) + 구분선 + 출처(ODbL+KOGL) + 힌트, 텍스트 8줄 이내', async () => {
     const fb = fakeBridge()
     const plugin = makePlugin(fb, [F1, F2, F3])
     await plugin.start()
@@ -142,6 +144,10 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(detail).toContain('운영시간상 열림')
     expect(detail).toContain('무료 · 휠체어 가능 · 공공 이용')
     expect(detail).toContain('운영시간: 24/7')
+    // v0.5.4 UX-11 — 본문 순서: 상태 → 운영시간 → 태그
+    const body = textOf(spec, 'detailBody')
+    expect(body.indexOf('운영시간상 열림')).toBeLessThan(body.indexOf('운영시간: 24/7'))
+    expect(body.indexOf('운영시간: 24/7')).toBeLessThan(body.indexOf('무료 · 휠체어 가능 · 공공 이용'))
     expect(detail).toContain('© OpenStreetMap contributors (ODbL)')
     expect(detail).toContain('탭: 이동 · 더블탭: 뒤로')
     // 구분선 제외 텍스트 줄 수 = 카드 2 + 본문 ≤3 + 출처 ≤2 + 힌트 1 ≤ 8
@@ -176,15 +182,16 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(plugin.snapshot().sketchMode).toBe('roads')
     const spec = plugin.buildSpec()
     expect(spec.kind).toBe('move')
-    // 컨테이너 8개: 이미지 2 + 텍스트 6, 캡처 1개, 모두 zOrderIndex 명시
+    // v0.5.4 — 컨테이너 9개: 이미지 2 + 텍스트 7(방향·거리 2줄 분리 dirDist 추가), 캡처 1개, 모두 zOrderIndex 명시
     expect(spec.images).toHaveLength(2)
-    expect(spec.texts).toHaveLength(6)
+    expect(spec.texts).toHaveLength(7)
     expect(spec.images).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: 'dial', x: 0, y: 0, w: 132, h: 144 }),
       expect.objectContaining({ name: 'sketch', x: 288, y: 0, w: 288, h: 144 }),
     ]))
     // heading 0(북) 기준: 목표가 동쪽(90°) → 상대 8구간 '오른쪽'
     expect(textOf(spec, 'dirWord')).toBe('오른쪽')
+    expect(textOf(spec, 'dirDist')).toBe('직선 안내') // v0.5.4 — 직선 모드 배지
     expect(textOf(spec, 'dirState')).toBe('이동 중')
     expect(textOf(spec, 'dirBasis')).toBe('진행 방향')
     expect(textOf(spec, 'bodyName')).toBe('부산역 화장실')
@@ -200,24 +207,31 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(spec.texts.find((x) => x.name === 'bodyName')!.textColor).toBe(3)
     expect(spec.texts.find((x) => x.name === 'bodyInfo')!.textColor).toBe(2)
     expect(spec.texts.find((x) => x.name === 'hintMove')!.textColor).toBe(1)
-    // zOrderIndex 0..7 유일
+    // zOrderIndex 0..8 유일 (v0.5.4 — dirDist 추가로 9컨테이너)
     const zs = [...spec.texts.map((x) => x.zOrderIndex), ...(spec.images ?? []).map((x) => x.zOrderIndex)].sort((a, b) => (a as number) - (b as number))
-    expect(zs).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
+    expect(zs).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8])
+    // 방향/거리 2줄 분리 — dirWord y=0, dirDist y=27, dirState y=54, dirBasis y=108 (모두 156px 열, y≤135)
+    expect(spec.texts.find((x) => x.name === 'dirWord')).toMatchObject({ x: 132, y: 0, w: 156, h: 27, textColor: 4 })
+    expect(spec.texts.find((x) => x.name === 'dirDist')).toMatchObject({ x: 132, y: 27, w: 156, h: 27, textColor: 3 })
+    expect(spec.texts.find((x) => x.name === 'dirState')).toMatchObject({ x: 132, y: 54, w: 156, h: 54 })
+    expect(spec.texts.find((x) => x.name === 'dirBasis')).toMatchObject({ x: 132, y: 108, w: 156, h: 27 })
     // 캡처 정확히 1개 (dirState)
     expect(spec.texts.filter((x) => x.capture)).toHaveLength(1)
     expect(spec.texts.find((x) => x.capture)!.name).toBe('dirState')
     await sleep(10)
-    // 이미지: dial 132×144 → 9,504B · sketch 288×144 → 20,736B (v0.5.2 — 점 약도 먼저 → 도로 약도로 교체하므로 sketch 2장)
+    // 이미지: dial 132×144 → 9,504B · sketch 288×144 → 20,736B
+    // v0.5.4 단일 SDK 실행기 — 즉시 끝나는 도로선이면 점 약도 프레임은 최신(도로) 약도로 합쳐질 수 있다(1~2장, 마지막은 도로 약도)
     const dial = fb.calls.image.find((x) => x.containerID === CID.dial)
     const sketches = fb.calls.image.filter((x) => x.containerID === CID.sketch)
     const sketch = sketches[sketches.length - 1]
     expect(dial.imageData).toHaveLength((132 * 144) / 2)
     expect(sketch.imageData).toHaveLength(20736)
-    expect(sketches).toHaveLength(2)
-    // v0.5.3 — 첫 로딩 화면의 핀 아트(loadingArt) 1장이 더해져 총 4장
-    expect(fb.calls.image).toHaveLength(4)
+    expect(sketches.length).toBeGreaterThanOrEqual(1)
+    expect(sketches.length).toBeLessThanOrEqual(2)
+    // v0.5.3 — 첫 로딩 화면의 핀 아트(loadingArt) 1장 + 다이얼 + 약도
     expect(fb.calls.image.filter((x) => x.containerID === CID.loadingArt)).toHaveLength(1)
-    expect(fb.calls.image.filter((x) => x.containerID !== CID.loadingArt)).toHaveLength(3)
+    expect(fb.calls.image.length).toBe(1 + 1 + sketches.length)
+    expect(fb.calls.image.filter((x) => x.containerID !== CID.loadingArt && x.containerID !== CID.dial && x.containerID !== CID.sketch)).toHaveLength(0)
     const lastPage = fb.calls.rebuild.at(-1) ?? fb.calls.create.at(-1)
     expect(lastPage.imageObject).toHaveLength(2)
     expect(lastPage.imageObject.map((x: any) => x.width)).toEqual([132, 288])
@@ -357,7 +371,7 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(textOf(spec, 'loadingTitle')).toBe('공공 화장실 내비')
     expect(textOf(spec, 'loadingDots')).toBe('● ○ ○')
     expect(textOf(spec, 'loadingNotice1')).toBe('더 자세한 안내를 위해 휴대폰에서')
-    expect(textOf(spec, 'loadingNotice2')).toBe('지역 팩을 받아 두시는 걸 권장합니다.')
+    expect(textOf(spec, 'loadingNotice2')).toBe('오프라인 도로 팩을 받아 두시는 걸 권장합니다.') // v0.5.4 UX-01 — 용어 통일
     expect(textOf(spec, 'loadingHint')).toBe('더블탭: 종료')
     expect(spec.texts.find((x) => x.name === 'loadingHint')).toMatchObject({ y: 252, h: 27, textColor: 1 })
     // v0.5.3 1안 — 텍스트 5개(앱 이름·로딩 점·안내 2줄·힌트) + 핀 아트 이미지 1개(96×110 · 가운데 x=240 · y=12)
@@ -443,7 +457,8 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(plugin.snapshot().view).toBe('message')
     const spec = plugin.buildSpec()
     expect(spec.kind).toBe('message')
-    expect(textOf(spec, 'msgCard')).toBe('위치를 찾을 수 없음')
+    // v0.5.4 — 카드에 다음 행동 한 줄 추가
+    expect(textOf(spec, 'msgCard')).toBe('위치를 찾을 수 없음\n탭하면 다시 시도해요')
     expect(textOf(spec, 'msgHint')).toBe('탭: 다시 시도 · 더블탭: 종료')
     // 테두리 카드(제목 tc4) + 최하단 힌트 1줄(y=252, tc1)
     expect(spec.texts[0]).toMatchObject({ textColor: 4, borderWidth: 1, borderColor: 9, borderRadius: 8, paddingLength: 14, capture: true })
@@ -544,7 +559,7 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     const after = plugin.buildSpec().list!.items
     expect(fb.calls.rebuild.length).toBeGreaterThan(rebuilds)
     expect(after[0]).not.toBe(before[0])
-    expect(after[0]).toBe('45m · 열림 · 무료')
+    expect(after[0]).toBe('45m · 부산역 화장실 · 열림 · 무료')
   })
 
   it('반경 1.5km 에 없으면 "주변에 없음" — 자동 장거리 추천 없음, 탭하면 5km 로 확장', async () => {
@@ -596,7 +611,7 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     const fb = fakeBridge()
     const plugin = makePlugin(fb, [lim])
     await plugin.start()
-    expect(plugin.buildSpec().list!.items[0]).toBe('100m · 열림 · 휠체어 제한')
+    expect(plugin.buildSpec().list!.items[0]).toBe('100m · 제한 화장실 · 열림 · 휠체어 제한')
     await sleep(5)
     await plugin.handleEvent({ listEvent: { currentSelectItemIndex: 0, eventType: CLICK } })
     const detail = flat(allText(plugin.buildSpec()))

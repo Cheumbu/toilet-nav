@@ -98,8 +98,8 @@ export const DIAL_HEIGHT = 144
 export const LOADING_ART_WIDTH = 96
 export const LOADING_ART_HEIGHT = 110
 export const LOADING_ART_Y = 12
-/** v0.5.3 — 로딩 점 3개(`● ○ ○` → `○ ● ○` → `○ ○ ●`) 순환 간격(ms) */
-export const LOADING_DOTS_INTERVAL_MS = 600
+/** v0.5.3 — 로딩 점 3개(`● ○ ○` → `○ ● ○` → `○ ○ ●`) 순환 간격(ms). v0.5.4 — 600→1,000 ms (G2 ≈800 ms 갱신보다 느리게, 요청 40% 감소) */
+export const LOADING_DOTS_INTERVAL_MS = 1000
 
 /** v0.3.0 방향 스무딩·지터 방지 기본값 */
 /** 원형 EMA 계수(sin/cos 평활 → atan2) */
@@ -142,7 +142,17 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.5.3'
+export const APP_VERSION = '0.5.4'
+
+/** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
+export const NO_NEARBY_RESEARCH_MOVE_M = 100
+export const NO_NEARBY_RESEARCH_INTERVAL_MS = 15_000
+
+/** v0.5.4 — 재탐색 거절·안내(routeNotice)를 보여 주는 시간(ms) */
+export const ROUTE_NOTICE_MS = 5000
+
+/** v0.5.4 — rebuild/textContainerUpgrade 실패 후 안전 재시도까지 기다리는 시간(ms) */
+export const RENDER_RETRY_DELAY_MS = 300
 
 /**
  * Move-screen follow (v0.2.1): redraw after about this much walking (~8 m), or when the

@@ -43,7 +43,7 @@ jobs:
       - run: npm ci
       - name: Type-check (tsc --noEmit)
         run: npm run typecheck
-      - name: Tests (vitest, 41 files / 485 tests incl. site/ global integration + geoindex + BYOK routing + gesture contract v1 + OFM z13 parser + offline road packs + phone road-pack UI + loading screen 1안 + dark-theme contrast)
+      - name: Tests (vitest, 42 files / 518 tests incl. site/ global integration + geoindex + BYOK routing + gesture contract v1 + OFM z13 parser + offline road packs + phone road-pack UI + loading screen 1안 + dark-theme contrast + v0.5.4 SDK queue/pageEpoch + reroute refusal + navigation session isolation + corrupt-cache repair + phone-diag i18n)
         run: npm test
       - name: Production build (vite build)
         run: npm run build

@@ -38,6 +38,31 @@ describe('opening_hours 평가 (Python 파서 이식)', () => {
     expect(isOpen('Fr-Sa 20:00-02:00', KST('2026-12-25T21:00:00+09:00'), tz)).toBe('open') // Fri
   })
 
+  it('v0.5.4 BUG-11 — 자정 넘김 닫힘 규칙: Fr 20:00-02:00 off 는 금요일 밤~토요일 새벽에만 닫는다', () => {
+    const tz = 'Asia/Seoul'
+    const expr = '24/7; Fr 20:00-02:00 off'
+    // 2026-12-25 = Friday, 2026-12-26 = Saturday, 2026-12-27 = Sunday
+    expect(isOpen(expr, KST('2026-12-25T04:00:00+09:00'), tz)).toBe('open') // Fri 04:00 — 전날(목) 규칙 아님
+    expect(isOpen(expr, KST('2026-12-25T19:59:00+09:00'), tz)).toBe('open') // Fri 19:59
+    expect(isOpen(expr, KST('2026-12-25T20:00:00+09:00'), tz)).toBe('closed') // Fri 20:00
+    expect(isOpen(expr, KST('2026-12-25T23:59:00+09:00'), tz)).toBe('closed') // Fri 23:59
+    expect(isOpen(expr, KST('2026-12-26T00:00:00+09:00'), tz)).toBe('closed') // Sat 00:00 (금요일 규칙 연장)
+    expect(isOpen(expr, KST('2026-12-26T01:59:00+09:00'), tz)).toBe('closed') // Sat 01:59
+    expect(isOpen(expr, KST('2026-12-26T02:00:00+09:00'), tz)).toBe('open') // Sat 02:00
+    expect(isOpen(expr, KST('2026-12-26T20:00:00+09:00'), tz)).toBe('open') // Sat night — 토요일은 규칙 없음
+    // 열린 규칙과 섞여도 같은 전날 평가를 쓴다
+    const mixed = 'Fr-Sa 20:00-02:00; Fr 23:00-02:00 off'
+    expect(isOpen(mixed, KST('2026-12-25T22:30:00+09:00'), tz)).toBe('open')
+    expect(isOpen(mixed, KST('2026-12-25T23:30:00+09:00'), tz)).toBe('closed')
+    expect(isOpen(mixed, KST('2026-12-26T01:30:00+09:00'), tz)).toBe('closed')
+    expect(isOpen(mixed, KST('2026-12-26T02:00:00+09:00'), tz)).toBe('closed')
+    // 닫힘 규칙의 다음 전환: 토 02:00 에 다시 열린다
+    const ev = evaluateOpeningHours(expr, KST('2026-12-26T01:00:00+09:00'), tz)
+    expect(ev.status).toBe('closed')
+    expect(ev.nextChange?.status).toBe('open')
+    expect(formatClockInZone(ev.nextChange!.at, tz)).toBe('02:00')
+  })
+
   it('닫힘 규칙 24/7; Su off', () => {
     const tz = 'Asia/Seoul'
     expect(isOpen('24/7; Su off', KST('2026-12-27T12:00:00+09:00'), tz)).toBe('closed') // Sun

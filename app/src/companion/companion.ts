@@ -6,7 +6,6 @@
  *  - 요청 세대 번호로 늦게 온 옛 응답이 최신 화면을 덮지 않게
  *  - v0.5.0 글로벌: 어느 좌표에서든 글로벌 공간 인덱스로 주변 팩을 찾는다(서울 레이어는 한국일 때만).
  */
-import { OPENFREEMAP_ORIGIN } from '../config.ts'
 import type { DisplayFacility } from '../core/dedupe.ts'
 import { arrivalState, formatDistance, haversineM, prefersImperial } from '../core/geo.ts'
 import { sortByDistance, type NearbyFacility } from '../core/pack.ts'
@@ -206,7 +205,7 @@ export class CompanionApp {
     wrap.appendChild(canvasWrap)
     const hint = h('p', { class: 'tn-hint' }, '')
     wrap.appendChild(hint)
-    wrap.appendChild(h('p', { class: 'tn-hint' }, `${this.tr('attributionOsm')} · ${OPENFREEMAP_ORIGIN.replace('https://', '')}`))
+    wrap.appendChild(h('p', { class: 'tn-hint' }, this.tr('attributionMapCredit'))) // v0.5.4 P0-12 — OpenMapTiles 출처
     if (sel) wrap.appendChild(h('p', {}, `${facilityName(sel.facility, this.lang)} · ${this.dist(sel.distanceM)}`))
     this.root.innerHTML = ''
     this.root.appendChild(wrap)
@@ -245,6 +244,8 @@ export class CompanionApp {
 
   render(): void {
     const root = this.root
+    // v0.5.4 P0-12 — 지도 화면은 MapLibre/스케치 DOM 을 그대로 유지한다(전체 재렌더로 지도가 사라지지 않게)
+    if (this.view === 'map') return
     root.innerHTML = ''
     const header = h(
       'div',
@@ -271,6 +272,7 @@ export class CompanionApp {
         'div',
         { class: 'tn-footer' },
         h('div', {}, this.tr('attributionOsm')),
+        h('div', {}, this.tr('attributionMapCredit')), // v0.5.4 P0-12 — OpenMapTiles 출처
         h('div', {}, this.tr('attributionSeoul')),
         h('div', {}, this.tr('privacyNote')),
         h('div', {}, this.tr('footerNote')),

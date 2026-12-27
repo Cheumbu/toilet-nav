@@ -16,9 +16,12 @@ import {
 } from './diag.ts'
 import { mountPhoneRoutingSettings, type PhoneRoutingDeps, type PhoneRoutingView } from './phone-routing-settings.ts'
 import { mountPhoneRoadPacks, type PhoneRoadPacksDeps, type PhoneRoadPacksView } from './phone-road-packs.ts'
+import { diagLang, diagText } from './diag-i18n.ts'
 
 export interface PhoneDiagOptions {
   onRetry: () => void
+  /** v0.5.4 UX-10 — 진단 화면 언어(ko/en/ja). 없으면 ko(기존 문구 호환) */
+  lang?: string
   /** v0.4.0 BYOK 도보 경로 — 폰 설정 3단계 온보딩(선택). 없으면 진단 화면만. */
   routing?: PhoneRoutingDeps
   /** v0.5.2 — `[오프라인 도로 팩]` 섹션(진단·도보 경로 설정과 분리). 없으면 표시하지 않는다. */
@@ -74,9 +77,10 @@ async function copyToClipboard(text: string): Promise<boolean> {
   }
 }
 
-function timeText(ms: number): string {
+function timeText(ms: number, lang?: string): string {
+  const locale = diagLang(lang) === 'ko' ? 'ko-KR' : diagLang(lang) === 'ja' ? 'ja-JP' : 'en-US'
   try {
-    return new Date(ms).toLocaleTimeString('ko-KR', { hour12: false })
+    return new Date(ms).toLocaleTimeString(locale, { hour12: false })
   } catch {
     return new Date(ms).toISOString().slice(11, 19)
   }
@@ -84,6 +88,8 @@ function timeText(ms: number): string {
 
 export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): PhoneDiagView {
   root.replaceChildren()
+  const T = diagText(opts.lang)
+  const L = opts.lang
   let lastSnapshot: DiagSnapshot | null = null
   let copiedTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -91,24 +97,24 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
 
   const header = el('header', 'tn-diag-head')
   const titleRow = el('div', 'tn-diag-title-row')
-  const title = el('h1', 'tn-diag-title', '공공 화장실 내비')
+  const title = el('h1', 'tn-diag-title', T.appTitle)
   const ver = el('span', 'tn-diag-ver', '')
   titleRow.append(title, ver)
-  const lead = el('p', 'tn-diag-lead', '안경(G2)에 화면이 뜨는 게 정상 동작입니다. 이 화면은 폰에서 진행 단계와 오류를 보여 주는 진단 화면이에요.')
+  const lead = el('p', 'tn-diag-lead', T.lead)
   const overall = el('div', 'tn-diag-overall', '')
   header.append(titleRow, lead, overall)
 
   const list = el('ol', 'tn-diag-steps')
 
   const actions = el('div', 'tn-diag-actions')
-  const retryBtn = el('button', 'tn-diag-btn tn-diag-btn-primary', '다시 시도')
+  const retryBtn = el('button', 'tn-diag-btn tn-diag-btn-primary', T.retryBtn)
   retryBtn.type = 'button'
-  const copyBtn = el('button', 'tn-diag-btn', '진단 복사')
+  const copyBtn = el('button', 'tn-diag-btn', T.copyBtn)
   copyBtn.type = 'button'
   actions.append(retryBtn, copyBtn)
 
   const errorsBox = el('section', 'tn-diag-errors')
-  const errorsTitle = el('h2', 'tn-diag-errors-title', '오류 (원문 그대로)')
+  const errorsTitle = el('h2', 'tn-diag-errors-title', T.errorsTitle)
   const errorsPre = el('pre', 'tn-diag-errors-pre', '')
   errorsBox.append(errorsTitle, errorsPre)
   errorsBox.hidden = true
@@ -135,11 +141,11 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
   retryBtn.addEventListener('click', () => opts.onRetry())
   copyBtn.addEventListener('click', () => {
     if (!lastSnapshot) return
-    void copyToClipboard(diagReportText(lastSnapshot)).then((ok) => {
-      copyBtn.textContent = ok ? '복사됨 ✓' : '복사 실패'
+    void copyToClipboard(diagReportText(lastSnapshot, L)).then((ok) => {
+      copyBtn.textContent = ok ? T.copiedBtn : T.copyFailedBtn
       if (copiedTimer) clearTimeout(copiedTimer)
       copiedTimer = setTimeout(() => {
-        copyBtn.textContent = '진단 복사'
+        copyBtn.textContent = T.copyBtn
       }, 1800)
     })
   })
@@ -156,7 +162,7 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
       if (label) label.textContent = step.label
       if (text) text.textContent = step.text
     }
-    li.setAttribute('aria-label', `${step.label}: ${diagStatusLabel(step.status)} — ${step.text}`)
+    li.setAttribute('aria-label', `${step.label}: ${diagStatusLabel(step.status, L)} — ${step.text}`)
   }
 
   function makeStep(step: DiagStep): HTMLLIElement {
@@ -172,7 +178,7 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
   function update(snapshot: DiagSnapshot): void {
     lastSnapshot = snapshot
     ver.textContent = `v${snapshot.version}`
-    const steps = buildDiagSteps(snapshot)
+    const steps = buildDiagSteps(snapshot, L)
     while (list.children.length > steps.length) list.removeChild(list.lastElementChild as Element)
     for (let i = 0; i < steps.length; i++) {
       let li = list.children[i] as HTMLLIElement | undefined
@@ -185,7 +191,7 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
     }
     const st = overallStatus(steps)
     overall.dataset.status = st
-    overall.textContent = `전체 상태: ${diagStatusLabel(st)}`
+    overall.textContent = `${T.overallPrefix}${diagStatusLabel(st, L)}`
 
     const errs = collectDiagErrors(snapshot)
     if (errs.length > 0) {
@@ -197,7 +203,7 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
     }
 
     const elapsed = Math.max(0, snapshot.updatedAt - snapshot.startedAt)
-    footer.textContent = `갱신 ${timeText(snapshot.updatedAt)} · 시작 후 ${(elapsed / 1000).toFixed(1)}초`
+    footer.textContent = T.footer(timeText(snapshot.updatedAt, L), (elapsed / 1000).toFixed(1))
   }
 
   return {

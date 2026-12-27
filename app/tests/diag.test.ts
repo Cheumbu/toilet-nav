@@ -151,8 +151,65 @@ describe('폰 진단 상태 — 단계 목록(폰 화면용)', () => {
 
 describe('v0.4.0 설정 값 · v0.4.2 버전', () => {
   it('버전·이동 화면 재그리기 기준(8m · 15°)', () => {
-    expect(APP_VERSION).toBe('0.5.3')
+    expect(APP_VERSION).toBe('0.5.4')
     expect(MOVE_REDRAW_DISTANCE_M).toBe(8)
     expect(HEADING_REDRAW_DEG).toBe(15)
+  })
+})
+
+describe('v0.5.4 UX-10 — 폰 진단 화면 다국어(ko/en/ja)', () => {
+  it('영어·일본어 단계 라벨과 문구가 번역되고, 기본(언어 생략)은 기존 한국어 그대로', () => {
+    const snap = snapshot({ bridge: { status: 'ok', attempts: 1, elapsedMs: 120, error: null }, startedAt: 1000, updatedAt: 4000 }, {
+      startup: 'ok', startupResultCode: 0, startupAttempts: 1, startupContainerTotalNum: 5,
+      location: 'ok', locationAccuracyM: 12, locationUpdates: 2, locationUpdatesActive: true,
+      data: 'ok', dataFacilities: 3, dataDetail: '시설 3곳 · 반경 1.5km · 지역 kr', view: 'list', glassesSummary: '3줄', renderCount: 2, eventsReceived: 1, lastEvent: '목록 · 탭',
+    })
+    const ko = buildDiagSteps(snap)
+    const en = buildDiagSteps(snap, 'en')
+    const ja = buildDiagSteps(snap, 'ja')
+    expect(ko[0].label).toBe('Even Hub 브리지')
+    expect(en[0].label).toBe('Even Hub bridge')
+    expect(en[0].text).toBe('Connected · attempt 1 · 0.1s')
+    expect(en[1].text).toBe('Created · result 0 · 5 containers · attempt 1')
+    expect(en[2].text).toContain('accuracy ±12m')
+    expect(en[4].text).toBe('List screen — 3줄 · 2 screen sends')
+    expect(ja[0].label).toBe('Even Hub ブリッジ')
+    expect(ja[0].text).toContain('接続済み')
+    expect(ja[2].text).toContain('精度 ±12m')
+    expect(ja[4].text).toContain('一覧画面')
+    for (const steps of [ko, en, ja]) {
+      expect(steps.map((s) => s.key)).toEqual(['bridge', 'startup', 'location', 'data', 'glasses', 'events'])
+    }
+    // 보조 라벨
+    expect(diagStatusLabel('ok', 'en')).toBe('OK')
+    expect(diagStatusLabel('fail', 'ja')).toBe('失敗')
+    expect(diagStatusLabel('pending', 'en')).toBe('Pending')
+    expect(viewLabel('move', 'en')).toBe('Move screen')
+    expect(viewLabel('message', 'ja')).toBe('案内メッセージ')
+    expect(osEventLabel(3, 'en')).toBe('double-tap')
+    expect(osEventLabel(9, 'ja')).toBe('長押し')
+    // 복사용 리포트 — 언어별 제목·헤더
+    const enReport = diagReportText(snap, 'en')
+    expect(enReport).toContain('Toilet Nav v0.2.1 diagnostics')
+    expect(enReport).toContain('[OK] Even Hub bridge: Connected')
+    expect(enReport).toContain('3.0s since start')
+    expect(diagReportText(snap, 'ja')).toContain('公衆トイレナビ v0.2.1 診断')
+    // 기본은 한국어
+    expect(diagReportText(snap)).toContain('공공 화장실 내비 v0.2.1 진단')
+    expect(diagReportText(snap)).toContain('[정상] Even Hub 브리지: 연결됨 · 시도 1회 · 0.1초')
+  })
+
+  it('실패·대기 상태 문구도 언어별로 나온다', () => {
+    const snap = snapshot({ bridge: { status: 'fail', attempts: 3, elapsedMs: 3000, error: 'no bridge' }, startedAt: 1000, updatedAt: 4000 }, { startup: 'fail', startupResultCode: 1, startupAttempts: 3, startupError: 'invalid(1)', location: 'pending', data: 'pending', eventsReceived: 0 })
+    const en = buildDiagSteps(snap, 'en')
+    expect(en[0].text).toContain('Connection failed · attempt 3 · 3.0s — no bridge')
+    expect(en[1].text).toContain('Create failed · attempt 3 · result code 1 — invalid(1)')
+    expect(en[2].text).toBe('Requesting location…')
+    expect(en[3].text).toBe('Requesting nearby toilet data…')
+    expect(en[5].text).toBe('None yet (waiting for a glasses tap · double-tap)')
+    const ja = buildDiagSteps(snap, 'ja')
+    expect(ja[0].text).toContain('接続失敗')
+    expect(ja[1].text).toContain('作成失敗')
+    expect(ja[2].text).toBe('位置を要求中…')
   })
 })

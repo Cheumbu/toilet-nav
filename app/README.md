@@ -1,6 +1,8 @@
 # toilet-nav app — Even Hub app (G2 glasses UI + source-only web companion)
 
-> **v0.5.3** replaces the loading screen with the confirmed **1안 design** (`위치 핀 + 화장실 픽토그램`):
+> **v0.5.4** — stability & clarity patch (4-agent audit P0-13 + core UX): one serial SDK transport executor for create/rebuild/`textContainerUpgrade`/image/loading-dot sends with `pageEpoch` screen-generation checks and latest-render coalescing; `displayedEntries` list snapshot; reroute refusal/failure keeps the route and shows a `routeNotice` line; `navEpoch` + request-id session isolation; exit-dialog & OS-menu generation guards; rebuild/text-upgrade recovery (`lastSpec=null`); overnight closing rule; `roadCacheKey` with span; corrupt gzip/JSON cache repair; two-line turn guidance (`dirWord` / `dirDist`); list rows `25m · name · status · tag` at `LIST_Y` 48; loading notice `오프라인 도로 팩` and 1,000 ms dots; `주변에 없음` auto re-search; detail body status → hours → tags; message-card next action; diagnostics ko/en/ja; companion map DOM + OpenMapTiles credit.
+>
+> **v0.5.3** replaced the loading screen with the confirmed **1안 design** (`위치 핀 + 화장실 픽토그램`):
 > - **Pin art** (`src/glasses/loading-art.ts`, new): pure pixel renderer → **96×110 4-bit grayscale (5,280 B, `updateImageRawData`)**,
 >   crisp pixel art (3×3 supersampling majority, no anti-aliasing) traced from `01-pin-wc-centered.png`: map-pin ring (centre (48,48),
 >   outer r 36.5 · hole r 28.5) + teardrop tail to y 99.3 (brightness 14) · man/woman restroom pictogram (15) · 2 px centre divider (8)
@@ -113,13 +115,14 @@ app/
 │   │   ├── view.ts             list (5 rows) / detail (≤ 8 lines) / move (relative 8-sector words, progress bar) models
 │   │   ├── sketch.ts           288×144 4-bit sketch renderer: heading-up rotation, segment clipping, ◎/◆ 13 px markers, dotted line, north arrow, packer
 │   │   ├── loading-art.ts      v0.5.3 loading 1안 96×110 4-bit renderer: pin ring + teardrop tail, restroom pictogram, divider, floor ripples (5,280 B)
+│   │   ├── diag-i18n.ts        v0.5.4 phone-diagnostics copy in ko / en / ja
 │   │   └── plugin.ts           Even Hub plugin (v0.3.0 B plan + v0.4.0 BYOK walking route): heading EMA/hysteresis, container split, image queue; double-tap exits (1) on every screen
 │   └── companion/              (build:web only)
 │       ├── location.ts         getAppLocation / startAppLocationUpdates + navigator.geolocation fallback (memory only)
 │       ├── map.ts              MapLibre GL JS + OpenFreeMap → road sketch → point sketch fallback chain
 │       ├── sketch-canvas.ts    draws the sketch model on the phone canvas
 │       └── companion.ts        phone UI (list, detail, map, language, credits, privacy text); no default city; debounced updates (100 m / 15 s); request generation guard
-└── tests/                      vitest — 41 files, 485 tests (incl. ofm, roads-regions, phone-road-packs, loading-notice, road-settings, roads-async)
+└── tests/                      vitest — 42 files, 518 tests (incl. ofm, roads-regions, phone-road-packs, loading-notice, road-settings, roads-async, v054-regression)
 ```
 
 ## Glasses screen flow (src/glasses/plugin.ts) — gesture contract v1 (v0.5.1)
@@ -198,6 +201,8 @@ app/
 - Actual G2 glyph count per line, line wrapping, and the 999-byte simulator
 - Long-press back from detail and double-tap exit on a real G2 device; `.ehpk` install and the lock-screen test
 - OpenFreeMap tiles/glyphs/sprites CORS and MapLibre WebGL performance on a phone (web companion only)
+- v0.5.4 on device: two-line turn guidance on the 156 px column, list rows with the facility name (5 rows, LIST_Y 48), the 1,000 ms dot
+  cycle, the reroute refusal notice line and the `주변에 없음` auto re-search.
 - v0.5.3 on device: the loading pin art (`loadingArt` image container 96×110 at x=240, y=12 — placement, crispness over BLE,
   4-bit nibble order), the 3-dot cycle timing and text centring in the G2 font.
 - v0.5.2 on device: OpenFreeMap z13 GET from the Even Hub WebView (whitelist/CORS/Referer), overseas road sketch legibility,

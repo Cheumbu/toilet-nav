@@ -37,7 +37,7 @@ export type RouteFailureKind = RoutingErrorKind | RouteRejectKind
 
 export type RouteOutcome =
   | { ok: true; result: RouteResult; cached: boolean; requestId: number }
-  | { ok: false; kind: RouteFailureKind; requestId: number; status?: number; detail?: string }
+  | { ok: false; kind: RouteFailureKind; requestId: number; status?: number; detail?: string; retryAfterMs?: number }
 
 export interface RouteInput {
   origin: Coord
@@ -128,7 +128,6 @@ export class RoutingManager {
           : tmapProvider),
     }
     this.now = now
-    this.now = deps.now ?? (() => new Date())
     this.timeoutMs = deps.timeoutMs ?? ROUTE_TIMEOUT_MS
     this.dailyCap = deps.dailyCap ?? ROUTE_DAILY_CAP
     this.minIntervalMs = deps.minIntervalMs ?? ROUTE_MIN_INTERVAL_MS
@@ -214,11 +213,9 @@ export class RoutingManager {
       this.tripDestinationId = input.destinationId
       this.manualReroutes = 0
     }
-    if (reason === 'reroute') {
-      if (this.manualReroutes >= this.maxManualReroutes) {
-        return { ok: false, kind: 'manual_limit', requestId: this.activeRequestId }
-      }
-      this.manualReroutes++
+    // v0.5.4 BUG-06 — 수동 재탐색 횟수는 **실제 API 요청을 보낼 때만** 차감한다(사전 검사만 먼저)
+    if (reason === 'reroute' && this.manualReroutes >= this.maxManualReroutes) {
+      return { ok: false, kind: 'manual_limit', requestId: this.activeRequestId }
     }
 
     const provider = this.settings.provider
@@ -236,9 +233,12 @@ export class RoutingManager {
 
     const nowMs = this.now().getTime()
     if (this.lastRequestAt != null && nowMs - this.lastRequestAt < this.minIntervalMs) {
-      return { ok: false, kind: 'cooldown', requestId: this.activeRequestId }
+      const retryAfterMs = Math.max(1, this.minIntervalMs - (nowMs - this.lastRequestAt))
+      return { ok: false, kind: 'cooldown', requestId: this.activeRequestId, retryAfterMs }
     }
 
+    // 여기서부터는 실제 요청 — 수동 재탐색이면 여기서 1회 차감한다
+    if (reason === 'reroute') this.manualReroutes++
     this.inFlight = true
     const rid = ++this.activeRequestId
     this.lastRequestAt = nowMs
@@ -289,7 +289,8 @@ export class RoutingManager {
     } finally {
       clearTimeout(timer)
       if (this.activeController === ctrl) this.activeController = null
-      this.inFlight = false
+      // v0.5.4 BUG-15·NEW-03 — 취소 후 시작된 새 요청의 inFlight 를 늦은 finally 가 풀지 않게 한다
+      if (rid === this.activeRequestId) this.inFlight = false
     }
   }
 
@@ -337,7 +338,7 @@ export class RoutingManager {
     } finally {
       clearTimeout(timer)
       if (this.activeController === ctrl) this.activeController = null
-      this.inFlight = false
+      if (rid === this.activeRequestId) this.inFlight = false
     }
   }
 }

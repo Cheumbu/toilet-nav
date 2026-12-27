@@ -154,3 +154,43 @@ describe('폰 진단 화면 mountPhoneDiag (가짜 DOM)', () => {
     expect(root.children).toHaveLength(0)
   })
 })
+
+describe('v0.5.4 UX-10 — 폰 진단 화면 다국어(en/ja)', () => {
+  let root: FakeEl
+  const origDocument = (globalThis as any).document
+  beforeEach(() => {
+    root = new FakeEl('div')
+    ;(globalThis as any).document = { createElement: (tag: string) => new FakeEl(tag), body: new FakeEl('body') }
+  })
+  afterEach(() => {
+    ;(globalThis as any).document = origDocument
+  })
+
+  it('lang: en — 제목·안내·버튼·전체 상태·단계 라벨이 영어로 바뀐다', () => {
+    const view = mountPhoneDiag(root as any, { onRetry: () => {}, lang: 'en' })
+    view.update(snapshot())
+    expect(root.find((e) => e.className === 'tn-diag-title')!.textContent).toBe('Public Toilet Navigator')
+    const btn = root.find((e) => e.className.includes('tn-diag-btn-primary'))!
+    expect(btn.textContent).toBe('Try again')
+    expect(root.find((e) => e.className === 'tn-diag-overall')!.textContent).toBe('Overall: OK')
+    expect(root.textContent).toContain('Even Hub bridge')
+    expect(root.textContent).not.toContain('전체 상태')
+    expect(root.textContent).not.toContain('다시 시도')
+  })
+
+  it('lang: ja — 日本語の見出しとボタン。指定なしは従来の韓国語', () => {
+    const jaRoot = new FakeEl('div')
+    root = jaRoot
+    const view = mountPhoneDiag(root as any, { onRetry: () => {}, lang: 'ja' })
+    view.update(snapshot())
+    expect(jaRoot.find((e) => e.className === 'tn-diag-title')!.textContent).toBe('公衆トイレナビ')
+    expect(jaRoot.find((e) => e.className.includes('tn-diag-btn-primary'))!.textContent).toBe('再試行')
+    expect(jaRoot.find((e) => e.className === 'tn-diag-overall')!.textContent).toBe('全体状態: 正常')
+    const koRoot = new FakeEl('div')
+    root = koRoot
+    const koView = mountPhoneDiag(koRoot as any, { onRetry: () => {} })
+    koView.update(snapshot())
+    expect(koRoot.find((e) => e.className === 'tn-diag-title')!.textContent).toBe('공공 화장실 내비')
+    expect(koRoot.find((e) => e.className === 'tn-diag-overall')!.textContent).toBe('전체 상태: 정상')
+  })
+})

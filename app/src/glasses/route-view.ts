@@ -3,15 +3,17 @@
  *
  * 안경 8컨테이너 레이아웃은 v0.3.0 그대로 두고 텍스트·다이얼 의미만 모드별로 바꾼다:
  *  - 다이얼: 다음 회전 방향 화살표 + 다음 회전까지 거리 (도착 ≤20m 경로 기준이면 ◆)
- *  - dirWord(tc4): `50m 후 우회전` · `곧 우회전` · `직진 120m` · `도착 · 주변 확인`
+ *  - dirWord(tc4): 1줄 방향 어휘 — `우회전` · `Sharp right` · `右折` · `직진` · `도착 · 주변 확인` (v0.5.4 2줄 분리)
+ *  - dirDist(tc3): 2줄 거리 구문 — `50m 후` · `In 50m` · `50m先` · `곧` · `Soon` · `まもなく` (v0.5.4)
  *  - dirState(tc3): 2줄 — `경로 탐색` 배지 + `경로 추적` / `경로 이탈 · 재탐색` / `재탐색 중…`
  *  - dirBasis(tc2): `진행 방향` / `북쪽 기준`
- *  - bodyInfo(tc2): `남은 320m · 약 5분` + 축약 출처(`ORS · OSM 도보경로` / `TMAP 보행자`)
+ *  - bodyInfo(tc2): `남은 320m · 약 5분` + 축약 출처(`ORS · OSM 도보경로` / `TMAP 보행자`) (+ 3줄째 재탐색 거절·안내 notice)
  *  - hintMove(tc1, y=252): `탭: 재탐색` (요청 중 `경로 요청 중` · 도착 `도착 · 더블탭: 상세` — v0.5.1 제스처 계약)
+ *  - v0.5.4 — 경로 이탈 상태에서는 회전 지시를 정상처럼 보여 주지 않는다(dirWord=`경로 이탈`, 다이얼 거리 숫자 숨김).
  */
 import { ROUTE_FALLBACK_SWITCH_MS } from '../config.ts'
 import { formatDistance } from '../core/geo.ts'
-import { approachInstruction, arriveText, arriveWord, maneuverArrowDeg } from '../core/routing/maneuver.ts'
+import { approachParts, arriveText, arriveWord, maneuverArrowDeg } from '../core/routing/maneuver.ts'
 import type { TrackerState } from '../core/routing/tracker.ts'
 import type { ProviderId } from '../core/routing/types.ts'
 import { glassesLanguage, t, type MessageKey } from '../i18n/index.ts'
@@ -71,6 +73,8 @@ export type RouteMoveStatus = 'active' | 'requesting' | 'rerouting'
 
 export interface RouteMoveTexts {
   dirWord: string
+  /** v0.5.4 — 2줄 거리 구문(`50m 후` · `In 50m` · `50m先`). 없으면 빈 문자열 */
+  dirDist: string
   dirState: string
   dirBasis: string
   bodyInfo: string
@@ -78,6 +82,43 @@ export interface RouteMoveTexts {
   arrived: boolean
   offRoute: boolean
   statusLine: string
+}
+
+/** v0.5.4 — 재탐색 거절·안내의 종류(기존 경로를 유지한 채 표시) */
+export type RouteNoticeKind =
+  | 'cooldown'
+  | 'manual_limit'
+  | 'offline'
+  | 'daily_cap'
+  | 'network_error'
+  | 'no_key'
+  | 'tmap_abroad'
+  | 'busy'
+  | 'off_route'
+  | 'no_route'
+
+const ROUTE_NOTICE_KEYS: Record<RouteNoticeKind, MessageKey> = {
+  cooldown: 'routeNoticeCooldown',
+  manual_limit: 'routeNoticeManualLimit',
+  offline: 'routeNoticeOffline',
+  daily_cap: 'routeNoticeDailyCap',
+  network_error: 'routeNoticeNetwork',
+  no_key: 'routeNoticeNoKey',
+  tmap_abroad: 'routeNoticeTmapAbroad',
+  busy: 'routeNoticeBusy',
+  off_route: 'routeNoticeOffRoute',
+  no_route: 'routeNoticeNoRoute',
+}
+
+/** 재탐색 거절·안내 문구(572px 본문용) — cooldown 은 남은 초를 채운다 */
+export function routeNoticeText(lang: string, kind: RouteNoticeKind, secs?: number): string {
+  const l = glassesLanguage(lang)
+  const key = ROUTE_NOTICE_KEYS[kind]
+  if (kind === 'cooldown') {
+    const sec = Math.max(1, Math.ceil(Number.isFinite(secs ?? NaN) ? (secs as number) : 1))
+    return fitLinePx(t(l, key, { sec }), ROUTE_TEXT_PX)
+  }
+  return fitLinePx(t(l, key), ROUTE_TEXT_PX)
 }
 
 export function buildRouteMoveTexts(args: {
@@ -90,7 +131,9 @@ export function buildRouteMoveTexts(args: {
   const l = glassesLanguage(args.lang)
   const st = args.state
   const arrived = st.arrived
-  const word = arrived ? arriveWord(l) : approachInstruction(st.nextManeuver, st.distanceToNextStepM, l)
+  const parts = arrived ? { dir: arriveWord(l), dist: '' } : approachParts(st.nextManeuver, st.distanceToNextStepM, l)
+  // v0.5.4 — 경로 이탈 상태에서는 오래된 회전 지시를 정상 경로처럼 표시하지 않는다
+  const offRoute = !arrived && st.offRoute
   const statusLine =
     args.status === 'requesting'
       ? t(l, 'routeRequesting')
@@ -108,16 +151,17 @@ export function buildRouteMoveTexts(args: {
     : {
         mode: 'arrow',
         arrowDeg: maneuverArrowDeg(st.nextManeuver),
-        distanceText: formatDistance(Math.max(0, st.distanceToNextStepM), {}),
+        distanceText: offRoute ? '' : formatDistance(Math.max(0, st.distanceToNextStepM), {}),
       }
   return {
-    dirWord: fitLinePx(word, ROUTE_DIR_WIDTH_PX),
+    dirWord: fitLinePx(offRoute ? t(l, 'routeOffRouteWord') : parts.dir, ROUTE_DIR_WIDTH_PX),
+    dirDist: offRoute ? '' : fitLinePx(parts.dist, ROUTE_DIR_WIDTH_PX),
     dirState: `${fitLinePx(t(l, 'routeBadge'), ROUTE_DIR_WIDTH_PX)}\n${fitLinePx(statusLine, ROUTE_DIR_WIDTH_PX)}`,
     dirBasis: fitLinePx(args.headingFresh ? t(l, 'basisHeading') : t(l, 'basisNorth'), ROUTE_DIR_WIDTH_PX),
     bodyInfo: `${fitLinePx(remainingLine, ROUTE_TEXT_PX)}\n${fitLinePx(attribution, ROUTE_TEXT_PX)}`,
     dial,
     arrived,
-    offRoute: st.offRoute,
+    offRoute,
     statusLine,
   }
 }

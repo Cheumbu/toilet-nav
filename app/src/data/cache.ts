@@ -12,6 +12,8 @@ export interface LayerCacheStore {
   readonly maxBytes: number
   get(layer: CacheLayer, key: string): Promise<Uint8Array | null>
   put(layer: CacheLayer, key: string, bytes: Uint8Array): Promise<void>
+  /** v0.5.4 P0-9 — 손상된 캐시 항목을 즉시 지운다(깨진 gzip·JSON 을 다시 사용하지 않도록) */
+  delete?(layer: CacheLayer, key: string): Promise<void>
   bytesUsed(): Promise<number>
   layerBytes(layer: CacheLayer): Promise<number>
   clear(layer?: CacheLayer): Promise<void>
@@ -66,6 +68,10 @@ export class MemoryLayerCache implements LayerCacheStore {
     const evict = planEviction(list, this.maxBytes, bytes.byteLength)
     for (const e of evict) this.entries.delete(cacheKey(e.layer, e.key))
     this.entries.set(k, { layer, key, bytes, at: ++this.clock })
+  }
+
+  async delete(layer: CacheLayer, key: string): Promise<void> {
+    this.entries.delete(cacheKey(layer, key))
   }
 
   async bytesUsed(): Promise<number> {
@@ -156,6 +162,16 @@ export class IndexedDbLayerCache implements LayerCacheStore {
     const copy = bytes.slice()
     const rec: IdbRecord = { k: cacheKey(layer, key), layer, key, size: copy.byteLength, at, bytes: copy.buffer }
     store.put(rec)
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+  }
+
+  async delete(layer: CacheLayer, key: string): Promise<void> {
+    const db = await this.open()
+    const tx = db.transaction('entries', 'readwrite')
+    tx.objectStore('entries').delete(cacheKey(layer, key))
     await new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve()
       tx.onerror = () => reject(tx.error)

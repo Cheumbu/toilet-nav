@@ -33,7 +33,7 @@ import { evaluateOpeningHours, formatClockInZone, type OpeningEvaluation } from 
 import { glassesLanguage, t, type MessageKey } from '../i18n/index.ts'
 import { MOVE_START_PROGRESS_MIN_M, PROGRESS_BAR_CELLS } from '../config.ts'
 import { fitLinePx, fitTextPx, LINE_HEIGHT, textWidthPx, wrapTextPx } from './metrics.ts'
-import { displayWidthUnits, fitText, wrapText } from './text-guard.ts'
+import { displayWidthUnits, fitBytes, fitText, utf8ByteLength, wrapText } from './text-guard.ts'
 
 export type DisplayEntry = NearbyFacility<DisplayFacility>
 
@@ -153,25 +153,48 @@ function distanceText(entry: NearbyFacility, opts: ViewOpts): string {
   return formatDistance(entry.distanceM, { imperial: opts.imperial, accuracyM: opts.accuracyM ?? 0 })
 }
 
-/** 목록 한 줄: `25m · 열림 · 휠체어 가능` — 실측 폭 560px 안에 들어가는 첫 태그만 붙이고, 안 들어가면 태그를 생략 */
+/** 목록 한 줄 — v0.5.4: `25m · 시설명 · 열림 · 무료` (거리 → 이름 → 상태/태그).
+ *  - 이름은 거리·상태(첫 태그 포함) 자리를 먼저 예약한 뒤 남은 폭에서 축약한다(실측 폭).
+ *  - 이름이 없으면 \`이름 없는 화장실\` 표기를 쓰고 남은 폭에서 축약한다. */
 export function listRow(entry: DisplayEntry, opts: ViewOpts): string {
   const lang = viewLang(opts)
   const now = opts.now ?? new Date()
   const ev = evaluationOf(entry.facility, now)
   const dist = distanceText(entry, opts)
   const measured = isMeasured(opts)
-  const fits = (s: string) => (measured ? textWidthPx(s) <= LIST_ROW_TEXT_PX : displayWidthUnits(s) <= 26)
-  const fit = (s: string) => (measured ? fitTextPx(s, LIST_ROW_TEXT_PX) : fitText(s, 26))
-  if (ev.status === 'closed' && ev.nextChange?.status === 'open') {
-    const time = formatClockInZone(ev.nextChange.at, entry.facility.timezone)
-    return fit(`${dist} · ${shortStatus(lang, ev)} ${t(lang, 'opensAt', { time })}`)
+  const sep = ' · '
+  const statusText =
+    ev.status === 'closed' && ev.nextChange?.status === 'open'
+      ? `${shortStatus(lang, ev)} ${t(lang, 'opensAt', { time: formatClockInZone(ev.nextChange.at, entry.facility.timezone) })}`
+      : shortStatus(lang, ev)
+  const tags = listTagCandidates(entry.facility, lang)
+  if (!measured) {
+    // v0.2.1 26단위 가드(롤백)
+    const base = `${dist}${sep}${statusText}`
+    for (const tag of tags) {
+      const full = `${base}${sep}${tag}`
+      if (displayWidthUnits(full) <= 26) return full
+    }
+    return displayWidthUnits(base) <= 26 ? base : fitText(base, 26)
   }
-  const base = `${dist} · ${shortStatus(lang, ev)}`
-  for (const tag of listTagCandidates(entry.facility, lang)) {
-    const full = `${base} · ${tag}`
-    if (fits(full)) return full
+  const budget = LIST_ROW_TEXT_PX
+  const sepW = textWidthPx(sep)
+  const distW = textWidthPx(dist)
+  const minNamePx = 72 // 이름에 최소한 남기는 폭(한글 4자)
+  const tails = [...tags.map((tag) => `${statusText}${sep}${tag}`), statusText]
+  let tail = statusText
+  for (const cand of tails) {
+    if (distW + sepW + minNamePx + sepW + textWidthPx(cand) <= budget) {
+      tail = cand
+      break
+    }
   }
-  return fits(base) ? base : fit(base)
+  const nameBudget = Math.max(minNamePx, budget - distW - sepW * 2 - textWidthPx(tail))
+  // SDK 목록 항목 이름 상한 63 UTF-8바이트 — 남는 바이트 안에서도 이름을 축약한다
+  const byteBudget = Math.max(4, 63 - utf8ByteLength(dist) - utf8ByteLength(sep) * 2 - utf8ByteLength(tail))
+  let name = fitTextPx(facilityName(entry.facility, lang), nameBudget)
+  if (utf8ByteLength(name) > byteBudget) name = fitBytes(name, byteBudget)
+  return `${dist}${sep}${name}${sep}${tail}`
 }
 
 /** 목록 행(기본 5줄) */
@@ -201,7 +224,7 @@ export interface ListView {
 
 export const LIST_HEADER_H = LINE_HEIGHT // 27
 export const LIST_SEP_Y = LINE_HEIGHT // 27
-export const LIST_Y = 56
+export const LIST_Y = 48
 export const LIST_ROW_H = 40
 export const LIST_HINT_Y = 260
 
@@ -232,7 +255,7 @@ export interface DetailView {
 
 /**
  * 상세 화면 모델 — 실측 폭(한글 18px·줄높이 27px) 줄바꿈.
- * 카드 2줄(이름 / 방향·거리·상태) + 본문 ≤3줄(상태·태그·운영시간) + 출처 ≤2줄 + 힌트 1줄 = 텍스트 8줄 이내.
+ * 카드 2줄(이름 / 방향·거리·상태) + 본문 ≤3줄(v0.5.4 순서: 상태 → 운영시간 → 태그) + 출처 ≤2줄 + 힌트 1줄 = 텍스트 8줄 이내.
  */
 export function buildDetailView(entry: DisplayEntry, opts: ViewOpts): DetailView {
   const lang = viewLang(opts)
@@ -249,7 +272,9 @@ export function buildDetailView(entry: DisplayEntry, opts: ViewOpts): DetailView
   const cardDir = fitL(`${arrow} ${distanceText(entry, opts)} · ${cardinal} · ${shortStatus(lang, ev)}`, DETAIL_CARD_TEXT_PX)
 
   const rawBody: string[] = []
-  for (const part of [detailStatusText(lang, ev, f.timezone), facilityTags(f, lang).join(' · '), `${t(lang, 'detailHours')}: ${f.opening_hours ?? t(lang, 'noData')}`]) {
+  // v0.5.4 UX-11 — 중요 정보 우선순위: 상태 → 운영시간 → 태그
+  const hoursLine = `${t(lang, 'detailHours')}: ${f.opening_hours ?? t(lang, 'noData')}`
+  for (const part of [detailStatusText(lang, ev, f.timezone), hoursLine, facilityTags(f, lang).join(' · ')]) {
     for (const line of wrap(part, DETAIL_TEXT_PX)) rawBody.push(line)
   }
   let body = rawBody
@@ -403,16 +428,24 @@ export function buildMoveHeaderLegacy(entry: DisplayEntry, opts: ViewOpts): { ar
 export interface MessageView {
   title: string
   sub: string
+  /** v0.5.4 — 카드 안 다음 행동 한 줄(`탭하면 5km까지 찾아봐요` · `탭하면 다시 시도해요`), 없으면 '' */
+  action: string
 }
 
 export const MESSAGE_CARD_TEXT_PX = 500
 
-/** 메시지 카드: 제목(한 줄) + 안내(한 줄) */
-export function buildMessageView(lang: string, main: MessageKey, sub: MessageKey | null): MessageView {
+/** 메시지 카드: 제목(한 줄) + 다음 행동(한 줄, 선택) — 하단 힌트와 별도로 카드 안에 행동을 안내한다 */
+export function buildMessageView(
+  lang: string,
+  main: MessageKey,
+  sub: MessageKey | null,
+  action: 'retry' | 'expand' | null = null,
+): MessageView {
   const l = glassesLanguage(lang)
   return {
     title: fitLinePx(t(l, main), MESSAGE_CARD_TEXT_PX),
     sub: sub ? fitLinePx(t(l, sub), MESSAGE_CARD_TEXT_PX) : '',
+    action: action ? fitLinePx(t(l, action === 'expand' ? 'cardActionExpand' : 'cardActionRetry'), MESSAGE_CARD_TEXT_PX) : '',
   }
 }
 

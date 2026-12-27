@@ -97,6 +97,7 @@ export async function bootG2(): Promise<void> {
         if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') window.location.reload()
         else void bootG2()
       },
+      lang: uiLang, // v0.5.4 UX-10 — 진단 화면 ko/en/ja
       routing: {
         settings: routingSettings,
         manager: routingManager,

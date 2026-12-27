@@ -1,5 +1,115 @@
 # Changelog
 
+## [0.5.4] — 2026-12-27 (data `2026.12.27.4`, unchanged) — stability & clarity patches: 4-reviewer P0 fixes + core UX
+
+Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0 – v0.5.3 stay in the project). Small, safe patch release from the four-agent
+v0.5.3 audit (`P0-1 … P0-13`) plus the core glasses UX items. The data tag `data-2026.12.27.4`, the site data (`odbl/`, `public-seoul/`,
+`roads/`) and gesture contract v1 (tap = forward, double-tap = back / exit confirm only at roots, tap-then-hold = OS menu) are unchanged.
+No IndexedDB schema migration (the v0.6.0 cache/meta-store redesign is intentionally not included; Public/Beta submission stays on hold
+until v0.6.0).
+
+### P0-1 — single serial SDK transport queue + `pageEpoch` + latest-render coalescing (`plugin.ts`)
+- `renderPage()` now arrives at one executor (`requestRender()` → `drainSdkQueue()`): create, `rebuildPageContainer`, every
+  `textContainerUpgrade`, the loading-dot frame and every `updateImageRawData` go through it one at a time — no overlapping SDK sends
+  (loading dots update the frame state and request a render instead of calling `textContainerUpgrade` directly).
+- `renderEpoch` coalesces overlapping requests to the newest state; `pageEpoch` (screen generation, bumped on view changes / `openDetail` /
+  `openMove` / `goBack` / new message / list transition) is checked before every SDK call, so a late upgrade or image from a previous screen
+  can never overwrite the new screen. `ImageTask.epoch` drops images queued for another screen generation (NEW-01).
+- Any failure (`rebuildPageContainer` false/throw, `textContainerUpgrade` false/throw) sets `lastSpec = null`, clears image bookkeeping and
+  schedules one full re-apply (`scheduleRenderRetry`, default 300 ms) — never recorded as success.
+- `roadCacheKey` now includes the sketch span and the data tag: `${DATA_TAG}|${centerKey}|${span}` (BUG-03); the road-line loader checks
+  `signal.aborted` → request seq → `pageEpoch` before applying a late OpenFreeMap result (NEW-02).
+
+### P0-2 — displayed list rows ↔ selected facility (`plugin.ts`)
+- `displayedEntries`: the list spec carries a snapshot of the rows it drew (up to 5); the snapshot is replaced only when that spec is actually
+  applied, and list taps resolve their index against `lastSpec.kind === 'list'` + `displayedEntries` (BUG-10).
+
+### P0-3 — reroute refusal ≠ failure (`plugin.ts`, `core/routing/manager.ts`, `route-view.ts`, i18n ko/en/ja)
+- `manualReroutes` is incremented only when an actual API request starts (after the cooldown / cache / budget checks) — cache hits,
+  cooldown, offline, daily cap and the manual limit no longer consume it (BUG-06); the cooldown outcome carries `retryAfterMs`.
+- When a route already exists, refusal or reroute failure **keeps the route** and shows a short `routeNotice` line as the third `bodyInfo`
+  line for 5 s: `18초 후 재탐색 가능` · `재탐색 한도 · 경로 유지` · `연결 안 됨 · 경로 유지` · `오늘 탐색 한도 도달` · `재탐색 실패 · 경로 유지` ·
+  `폰에서 키 설정 · 경로 유지` · `경로 탐색 중 · 경로 유지` · etc. (en/ja equivalents). Only when no route exists does it fall back to the
+  straight screen as before (UX-08·09).
+- Off route (before arrival) the turn instruction is not shown as if normal: `dirWord` becomes `경로 이탈` (`Off route` / `ルート外`), the
+  dial distance number is hidden, and the status stays `경로 이탈 · 재탐색`.
+
+### P0-4 — navigation session isolation (`plugin.ts`, `manager.ts`)
+- `requestWalkingRoute` captures `navEpoch` and a new `routeRequestSeq`; a late outcome (or late in-flight state) is applied only when both
+  still match — leaving the move screen and re-entering the same facility cannot let the old request overwrite the new one (BUG-15, NEW-03).
+- `manager.ts`: the `finally` block clears `inFlight` only when `rid === activeRequestId`, so a late `finally` after `cancelRoute()` cannot
+  reset the new request's in-flight state. Removed the duplicated `now` assignment.
+
+### P0-5 — exit dialog · OS menu generation · rebuild failure (`plugin.ts`)
+- While `exitPending` is true, renders are queued (`pendingRenderAfterExit`) and images are held; when the dialog closes with "no" the
+  pending render is sent once (`resumeAfterExit()`). Duplicate exit requests are ignored (NEW-05).
+- `onMenu(itemID)` accepts a click only when the shown menu (`lastSpec.menu`) is from the current `pageEpoch` and the current menu maps the
+  same id to the same label — a menu picked on a previous screen cannot trigger another screen's action (NEW-06).
+- Rebuild failure clears `lastSpec`, stops the dot cycle and retries a full rebuild; never treated as success (NEW-07).
+
+### P0-6 — overnight closing rule (`core/opening-hours.ts`)
+- `Fr 20:00-02:00 off` is now parsed (`RE_RANGE_OFF`) and matched for both opening and closing rules: a rule crossing midnight applies
+  from its start minute on that weekday and until its end minute on the **following** weekday (Friday 19:59 open · 20:00–23:59 closed ·
+  Saturday 00:00–01:59 closed · 02:00 open). Unit tests added (BUG-11).
+
+### P0-7 — two-line turn guidance, no 156 px truncation (`core/routing/maneuver.ts`, `route-view.ts`, `plugin.ts`)
+- New `approachParts(type, distanceM, lang)` splits the instruction into `dir` (`우회전` · `Sharp right` · `右折`) and `dist` (`50m 후` ·
+  `In 50m` · `50m先` · `곧`/`Soon`/`まもなく`, empty for arrive/unknown). New move-screen text container `dirDist` (id 9, x=132, y=27,
+  w=156, h=27, tc 3) under `dirWord`; `dirState` y=54·h=54, `dirBasis` y=108; container z-order now 0..8 (9 containers, texts ≤ 7).
+- Fallback/status strings shortened or split for the 156 px column (e.g. `No route`, `Check key`, `Check failed`, `TMAP 한국 전용`,
+  `ルート不可`), and a test checks every maneuver × distance × language fits 156 px without ellipsis (UX-15·16).
+- Straight mode keeps the v0.3.0 direction column and adds the `직선 안내` badge in `dirDist`.
+
+### P0-8 — `roadCacheKey` includes span — see P0-1 above (BUG-03).
+
+### P0-9 — corrupt gzip/JSON cache repair (`data/cache.ts`, `data/loader.ts`)
+- `LayerCacheStore.delete()` (memory + IndexedDB); packs, geo index and roads bundles decode through `decodeWithCacheRepair`: on a decode
+  failure the cache entry is deleted and the file is fetched once more; a second failure falls back (dot sketch / layer error) without
+  looping. A cached JSON parse failure deletes that cache entry too (NEW-10).
+
+### P0-10 — privacy wording (`PRIVACY.md`, `site/privacy.html`)
+- Removed the stale "long-press on the move screen" text; both documents now describe a tap on the move screen (or **경로 탐색 / Find route**
+  in the tap-then-hold menu), and both state symmetrically that the automatic overseas road layer (on by default, switchable off) sends
+  z13 grid-tile coordinates to `tiles.openfreemap.org` — no developer server — and that it can be turned off in the phone
+  `[오프라인 도로 팩]` settings. Version → v0.5.4 (DOC-01).
+
+### P0-11 — submission checklist & version references (`docs/`, README, `site/index.html`, `ci.yml`)
+- `docs/EVEN_HUB_SUBMISSION_CHECKLIST.md` updated to v0.5.4 (status, package name, test count, real-device items); README / README.ko /
+  app/README, `docs/ARCHITECTURE.md`, `docs/DEPLOYMENT.md`, `site/index.html`, CI test label and `app.json` / `package.json` /
+  `package-lock.json` / `APP_VERSION` all at 0.5.4 (DOC-02).
+
+### P0-12 — phone companion map (`companion/companion.ts`, `companion/map.ts`, i18n)
+- Map credit now reads `© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles` (new i18n key `attributionMapCredit`, also in the
+  footer); `render()` returns early in the map view so the MapLibre / sketch DOM is not wiped by location-driven re-renders; the MapLibre
+  style list is tried in order until one loads (UX-21, SEC-04).
+
+### P0-13 — `Privacy and terms` phone number: intentionally unchanged (awaiting the user's decision; nothing entered).
+
+### Core glasses UX
+- **UX-15·16** turn guidance split into two lines (above); fallback strings fit 156 px.
+- **UX-05·06** list row is now `25m · 시설명 · 열림 · 무료` — distance → name → status (+ first tag that fits), the name is fitted to the
+  remaining width (and to the SDK 63-byte list-item limit; `이름 없는 화장실` when unnamed); `LIST_Y` 56 → 48 so the 5th row ends at
+  y=248, 4 px above the hint at y=252.
+- **UX-01·02** loading notice wording unified: `지역 팩` → `오프라인 도로 팩` (en `offline road packs`, ja `オフライン道路パック`); the loading
+  dot cycle interval is 600 → 1,000 ms (`LOADING_DOTS_INTERVAL_MS`, slower than the G2 ~800 ms refresh, ~40 % fewer requests).
+- **UX-07** `주변에 없음` screen auto-re-searches when you have moved ≥ 100 m **and** ≥ 15 s have passed since that search (keeps the
+  current radius / 5 km expansion, no routing API call).
+- **UX-11** detail body order: status → operating hours → tags.
+- **UX-12** message cards add a one-line next action inside the card (`탭하면 5km까지 찾아봐요` / `탭하면 다시 시도해요`, en/ja) alongside
+  the bottom hint.
+- **UX-10** phone diagnostic page (`diag.ts`, new `diag-i18n.ts`, `phone-diag.ts`, plugin diagnostics strings) is localised for ko / en / ja
+  (labels, step texts, copy report, buttons, overall status); default remains Korean.
+
+### Tests & build
+- New/updated tests: `v054-regression.test.ts` (SDK serial queue, epoch guards, displayedEntries, reroute refusal & notice, move-session
+  isolation, exit dialog & menu generation, rebuild recovery, roadCacheKey span, noNearby re-search, list row, map style fallback),
+  `opening-hours.test.ts`, `routing-maneuver` / `routing-view.test.ts` (two-line split, notices), `routing-plugin.test.ts`, `plugin.test.ts`,
+  `loading-notice.test.ts`, `diag.test.ts`, `phone-diag.test.ts`, `companion.test.ts`, `loader.test.ts` (corrupt cache), `app-config.test.ts`
+  — **vitest 42 files / 518 tests**.
+- Version `0.5.4` (`app.json`, `package.json`, `APP_VERSION`), `.ehpk` rebuilt (`build/toilet-nav-v0.5.4.ehpk`), Even Hub Private v0.5.4
+  uploaded, GitHub Pages status line updated to v0.5.4.
+- Preview PNGs: `toilet-nav/reports/preview-v054/` — list / detail / move / loading / fallback sheets.
+
 ## [0.5.3] — 2026-12-27 (data `2026.12.27.4`, unchanged) — loading screen 1안: location pin + restroom pictogram art, centred typography, 3-dot cycle
 
 Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0 – v0.5.2 stay in the project). The data tag `data-2026.12.27.4`, the

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import type { DataSource } from '../src/config.ts'
@@ -271,5 +272,83 @@ describe('roads 로더 — 번들 lazy fetch, 실패 시 null (점 약도)', () 
     // 카탈로그 실패 뒤 60초 동안은 다시 요청하지 않는다 — 도시 4곳 모두 합쳐 카탈로그 시도 1회(소스 2개 = 2요청)
     expect(sent.filter((x) => x === 'roads/regions/manifest.json').length).toBeLessThanOrEqual(2)
     expect(sent.every((x) => x === 'roads/regions/manifest.json')).toBe(true)
+  })
+})
+
+describe('v0.5.4 P0-9 — 손상된 gzip/JSON 캐시 복구 (해시 팩)', () => {
+  /** 실제 sha256 앞 12자리를 파일명에 넣은 해시 팩 경로(캐시가 먼저 읽히는 경로) */
+  function hashedRoutes() {
+    const odblPack = packGz('p1', 'kr-v1', [packRow('osm:n1', 37.5665, 126.978, '광화문 공중화장실', ['osm:n1'])])
+    const h = createHash('sha256').update(odblPack).digest('hex').slice(0, 12)
+    const packF = `packs/p1.${h}.json.gz`
+    const geo = { ...GEOINDEX_DOC, packs: [['kr', 'p1', packF, 1, 1, [37.55, 126.96, 37.59, 127.0]]], cells: { '510_1227': '0' } }
+    const geoGz = new Uint8Array(gzipSync(Buffer.from(JSON.stringify(geo))))
+    const odblIndex = JSON.stringify({ region: 'kr', data_version: 'kr-v1', count: 1, packs: [{ p: 'p1', f: packF, b: 1, n: 1, bb: [37.55, 126.96, 37.59, 127.0] }] })
+    const routes = standardRoutes()
+    routes.pages['odbl/manifest.json'] = { body: ODBL_MANIFEST }
+    routes.pages['odbl/geoindex.json.gz'] = { body: geoGz }
+    routes.pages['odbl/regions/kr/index.json'] = { body: odblIndex }
+    routes.pages[`odbl/regions/kr/${packF}`] = { body: odblPack }
+    return { routes, packPath: `odbl/regions/kr/${packF}`, odblPack }
+  }
+
+  it('캐시된 해시 팩이 깨져 있으면 그 항목을 지우고 네트워크에서 1회 다시 받아 복구한다', async () => {
+    const { routes, packPath } = hashedRoutes()
+    const cache = new MemoryLayerCache()
+    const sent1: string[] = []
+    const loader1 = new ToiletDataLoader({ sources: SRC, cache, fetchImpl: makeFetch(routes, sent1) })
+    const r1 = await loader1.loadFacilitiesAround(37.5665, 126.978)
+    expect(r1.facilities.length).toBeGreaterThan(0)
+    expect(sent1).toContain(packPath)
+    expect(await cache.get('odbl', packPath)).not.toBeNull()
+    // 캐시 항목을 깨진 gzip 바이트로 덮어쓴다
+    const corrupt = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0xde, 0xad, 0xbe, 0xef])
+    await cache.put('odbl', packPath, corrupt)
+    const sent2: string[] = []
+    const loader2 = new ToiletDataLoader({ sources: SRC, cache, fetchImpl: makeFetch(routes, sent2) })
+    const r2 = await loader2.loadFacilitiesAround(37.5665, 126.978)
+    expect(r2.facilities.length).toBe(r1.facilities.length)
+    expect(sent2.filter((p) => p === packPath)).toHaveLength(1) // 깨진 캐시를 버리고 네트워크 1회
+    const repaired = await cache.get('odbl', packPath)
+    expect(repaired).not.toBeNull()
+    expect(Array.from(repaired!.slice(0, 2))).toEqual([0x1f, 0x8b]) // 새 gzip 이 캐시에 다시 저장됐다
+    // 이제는 캐시로 바로 성공한다(네트워크 요청 0)
+    const sent3: string[] = []
+    const loader3 = new ToiletDataLoader({ sources: SRC, cache, fetchImpl: makeFetch(routes, sent3) })
+    const r3 = await loader3.loadFacilitiesAround(37.5665, 126.978)
+    expect(r3.facilities.length).toBe(r2.facilities.length)
+    expect(sent3.filter((p) => p === packPath)).toHaveLength(0)
+  })
+
+  it('캐시의 geoindex 가 깨진 JSON 이어도 지우고 다시 받아 복구한다', async () => {
+    const { routes } = hashedRoutes()
+    const cache = new MemoryLayerCache()
+    const loader1 = new ToiletDataLoader({ sources: SRC, cache, fetchImpl: makeFetch(routes) })
+    const r1 = await loader1.loadFacilitiesAround(37.5665, 126.978)
+    expect(r1.facilities.length).toBeGreaterThan(0)
+    const geoPath = 'odbl/geoindex.json.gz'
+    // 캐시된 geoindex(gzip)를 깨진 바이트로 바꾼다 — 압축 해제 실패
+    await cache.put('odbl', geoPath, new Uint8Array([0x1f, 0x8b, 0x00, 0x00, 0x00, 0x00]))
+    const sent: string[] = []
+    const loader2 = new ToiletDataLoader({ sources: SRC, cache, fetchImpl: makeFetch(routes, sent) })
+    const r2 = await loader2.loadFacilitiesAround(37.5665, 126.978)
+    expect(r2.facilities.length).toBe(r1.facilities.length)
+    expect(sent.filter((p) => p === geoPath)).toHaveLength(1) // 지우고 1회 다시 받음
+    const repaired = await cache.get('odbl', geoPath)
+    expect(repaired).not.toBeNull()
+    expect(Array.from(repaired!.slice(0, 2))).toEqual([0x1f, 0x8b])
+  })
+
+  it('다시 받은 바이트도 깨져 있으면 무한 재시도 없이 오류로 끝난다', async () => {
+    const { routes, packPath } = hashedRoutes()
+    // 서버 응답 자체가 깨진 gzip → 해시 불일치/압축 해제 실패
+    routes.pages[packPath] = { body: new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0xde, 0xad]) }
+    const sent: string[] = []
+    const cache = new MemoryLayerCache()
+    const loader = new ToiletDataLoader({ sources: SRC, cache, fetchImpl: makeFetch(routes, sent) })
+    const r = await loader.loadFacilitiesAround(37.5665, 126.978)
+    expect(r.facilities.some((f) => f.layer === 'odbl')).toBe(false) // 깨진 odbl 팩은 버린다
+    expect(r.errors.length).toBeGreaterThan(0)
+    expect(sent.filter((p) => p === packPath).length).toBeLessThanOrEqual(4) // 재시도 1회 제한
   })
 })

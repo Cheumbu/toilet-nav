@@ -237,9 +237,33 @@ export class ToiletDataLoader {
     const memoKey = `${layer}:${path}`
     if (this.jsonMemo.has(memoKey)) return this.jsonMemo.get(memoKey) as T
     const bytes = await this.getBytes(layer, path, sourcesUsed)
-    const parsed = JSON.parse(new TextDecoder('utf-8').decode(bytes)) as T
+    let parsed: T
+    try {
+      parsed = JSON.parse(new TextDecoder('utf-8').decode(bytes)) as T
+    } catch (e) {
+      // v0.5.4 P0-9 — 깨진 캐시 JSON 은 즉시 버린다(다음 요청이 반복 실패하지 않도록)
+      await this.cache.delete?.(layer, path).catch(() => undefined)
+      throw e
+    }
     this.jsonMemo.set(memoKey, parsed)
     return parsed
+  }
+
+  /**
+   * v0.5.4 P0-9 — 검증(압축 해제·디코드)이 실패한 캐시는 즉시 지우고 네트워크에서 1회만 다시 받는다.
+   * 다시 받은 바이트도 실패하면 그 오류를 그대로 올린다(호출부가 점 약도·오류로 내려간다).
+   */
+  private async decodeWithCacheRepair<T>(
+    layer: CacheLayer, path: string, decode: (bytes: Uint8Array) => Promise<T>, sourcesUsed?: Set<string>,
+  ): Promise<T> {
+    const bytes = await this.getBytes(layer, path, sourcesUsed)
+    try {
+      return await decode(bytes)
+    } catch (e) {
+      await this.cache.delete?.(layer, path).catch(() => undefined)
+      const fresh = await this.getBytes(layer, path, sourcesUsed)
+      return await decode(fresh)
+    }
   }
 
   async loadLayerManifest(layer: LayerId, sourcesUsed?: Set<string>): Promise<LayerManifest> {
@@ -257,9 +281,7 @@ export class ToiletDataLoader {
       const manifest = await this.loadLayerManifest('odbl', sourcesUsed)
       const file = (manifest.geoindex?.file || GEOINDEX_DEFAULT_FILE).replace(/^\/+/, '')
       const path = `${LAYER_PATHS.odbl}/${file}`
-      const bytes = await this.getBytes('odbl', path, sourcesUsed)
-      const json = await this.decompress(bytes)
-      const idx = parseGeoIndex(json)
+      const idx = await this.decodeWithCacheRepair('odbl', path, async (bytes) => parseGeoIndex(await this.decompress(bytes)), sourcesUsed)
       this.geoIndex = idx
       return idx
     })().finally(() => {
@@ -275,9 +297,7 @@ export class ToiletDataLoader {
 
   async loadPack(layer: LayerId, region: string, pack: PackFile, sourcesUsed?: Set<string>): Promise<DecodedPack> {
     const path = `${LAYER_PATHS[layer]}/regions/${region}/${pack.f}`
-    const bytes = await this.getBytes(layer, path, sourcesUsed)
-    const json = await this.decompress(bytes)
-    return decodePack(json, layer)
+    return this.decodeWithCacheRepair(layer, path, async (bytes) => decodePack(await this.decompress(bytes), layer), sourcesUsed)
   }
 
   /** 세션 메모 캐시 무효화(새 데이터 태그·재시도용) */
@@ -433,8 +453,7 @@ export class ToiletDataLoader {
       for (const k of keys) {
         const entry = this.findRoadsBundle(manifest, k)
         if (!entry) continue
-        const bytes = await this.getBytes('roads', `roads/kr/${entry.f}`)
-        const json = (await this.decompress(bytes)) as RoadsBundle
+        const json = await this.decodeWithCacheRepair('roads', `roads/kr/${entry.f}`, async (bytes) => (await this.decompress(bytes)) as RoadsBundle)
         bundles.set(k, json)
       }
       if (bundles.size === 0) return []

@@ -1,6 +1,6 @@
 # Even Hub submission checklist — Toilet Nav (공공 화장실 내비)
 
-Status: **v0.5.3 G2 build (loading screen 1안 — location pin + restroom pictogram art, centred typography, 3-dot cycle; worldwide 212 regions — global spatial index; overseas road sketch — OpenFreeMap live z13 + 15 offline travel-city packs with the phone `[오프라인 도로 팩]` screen; centred 2-line loading notice; gesture contract v1 — tap = primary action, double-tap = back / root exit, tap-then-hold = OS context menu; opt-in BYOK walking directions; `경로 탐색` wording) — private Even Hub builds 0.2.0, 0.2.1, 0.3.0, 0.4.0, 0.4.1, 0.4.2, 0.5.0, 0.5.1, 0.5.2 and 0.5.3 uploaded to project
+Status: **v0.5.4 G2 build (stability & clarity patch from the four-agent v0.5.3 audit — single serial SDK transport queue + `pageEpoch` + latest-render coalescing, `displayedEntries` list snapshot, reroute refusal ≠ failure with `routeNotice`, navigation session isolation, exit/menu generation guards, rebuild recovery, overnight closing rule, road cache key with span, corrupt-cache repair, two-line turn guidance, list rows `25m · name · status · tag` at LIST_Y 48, loading notice `오프라인 도로 팩` at 1,000 ms dots, `주변에 없음` auto re-search, detail body status → hours → tags, message-card next action, phone diagnostics ko/en/ja, companion map DOM + OpenMapTiles credit; loading screen 1안 — location pin + restroom pictogram art, centred typography, 3-dot cycle; worldwide 212 regions — global spatial index; overseas road sketch — OpenFreeMap live z13 + 15 offline travel-city packs with the phone `[오프라인 도로 팩]` screen; centred 2-line loading notice; gesture contract v1 — tap = primary action, double-tap = back / root exit, tap-then-hold = OS context menu; opt-in BYOK walking directions; `경로 탐색` wording) — 42 vitest files / 518 tests; private Even Hub builds 0.2.0, 0.2.1, 0.3.0, 0.4.0, 0.4.1, 0.4.2, 0.5.0, 0.5.1, 0.5.2, 0.5.3 and 0.5.4 uploaded to project
 `com.cheumbu.toiletnav` (Private only; no Beta promotion, no Public submission).** `[x]` = verified on the local build / config;
 `[ ]` = must be done or verified on a real device or by a person before submitting.
 
@@ -12,7 +12,7 @@ Status: **v0.5.3 G2 build (loading screen 1안 — location pin + restroom picto
 - [x] **Package id format** — `com.cheumbu.toiletnav` (real owner id, configured; matches `^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$`).
 - [x] **`edition` 202601, `entrypoint` index.html, `min_sdk_version` 0.0.16, `min_app_version` 2.2.10** — lowered to the CLI's
       floor for SDK 0.0.16 (was 2.5.0, which blocked app 2.2.10–2.4.x).
-- [x] **Version 0.5.2** (`app.json` · `package.json` · `src/config.ts` `APP_VERSION`).
+- [x] **Version 0.5.4** (`app.json` · `package.json` · `package-lock.json` · `src/config.ts` `APP_VERSION`; `app-config.test.ts` and `diag.test.ts` pin it).
 - [x] **`supported_languages`** lists the three complete languages only: `en, ko, ja` (English, Korean, Japanese).
 - [x] **Every permission is declared with a clear description (1–300 characters)** — network (252) + location (286); wording states
       conditionally that coordinates go to the chosen routing provider only when the user enables BYOK with their own key and starts a route.
@@ -36,8 +36,8 @@ Status: **v0.5.3 G2 build (loading screen 1안 — location pin + restroom picto
       **both permissions** (location, network) and what happens if location is denied (retry, no default city); **all five origins**
       with purpose, data sent, provider, country and international-transfer note (OpenFreeMap — Hungary; HeiGIT — Germany); the overseas
       auto road layer (on by default, off toggle, z13 tile grid ≈ 2–5 km); the 50 MiB on-device offline road pack store (best-effort);
-      retention/deletion; children; changes; contact via GitHub Issues; effective date 2026-12-27 (v0.5.2).
-- [x] Repository copy `PRIVACY.md` matches the page (v0.5.2, data 2026.12.27.4).
+      retention/deletion; children; changes; contact via GitHub Issues; effective date 2026-12-27 (v0.5.4 — wording fix for how a walking route starts, tap on the move screen / 경로 탐색 in the tap-then-hold menu; OFM z13 auto layer stated symmetrically in en + ko).
+- [x] Repository copy `PRIVACY.md` matches the page (v0.5.4, data 2026.12.27.4; no stale `long-press on the move screen` wording).
 - [x] **Even Hub ToS review notes (BYOK)**: the key is entered by the user, stays in host local storage on the device, is never sent to
       a developer server (there is no backend), only used as the header for the user's own provider request; `diag`/`phone-diag` errors
       are `REDACTED`-masked; no key or secret is bundled in the `.ehpk`. §6.3 third-party service providers: HeiGIT (ORS) and SK open API
@@ -84,7 +84,7 @@ Status: **v0.5.3 G2 build (loading screen 1안 — location pin + restroom picto
 
 ## E. Packaging and Beta slot
 
-- [x] Local package builds: `bash scripts/build_ehpk.sh` → `build/toilet-nav-v0.5.3.ehpk`
+- [x] Local package builds: `bash scripts/build_ehpk.sh` → `build/toilet-nav-v0.5.4.ehpk`
       (`evenhub pack app.json dist --sdk-ver 0.0.16`; no network call, manifest `min_app_version 2.2.10`).
 - [x] **Even Hub project created** — `https://hub.evenrealities.com/hub/com.cheumbu.toiletnav` (2026-12-27). Private builds
       `0.2.0` (glasses verified on device; phone WebView intentionally blank), `0.2.1` (phone diagnostic status page +
@@ -99,9 +99,10 @@ Status: **v0.5.3 G2 build (loading screen 1안 — location pin + restroom picto
       context menu (`menuObject` on every create/rebuild payload), standalone long-press recorded only, unified bottom hint line y=252 tc1),
       and `0.5.2` (OpenFreeMap live z13 overseas road sketch, 15 offline travel-city road packs `roads/regions/`, phone `[오프라인 도로 팩]`
       screen, centred 2-line loading notice, `길 따라` → `경로 탐색`), and `0.5.3` (loading screen 1안: location pin + restroom pictogram
-      96×110 4-bit art `loadingArt`, centred title/dots/notice/hint, 3-dot cycle `● ○ ○` → `○ ● ○` → `○ ○ ●`). Nothing promoted to Beta or submitted publicly.
+      96×110 4-bit art `loadingArt`, centred title/dots/notice/hint, 3-dot cycle `● ○ ○` → `○ ● ○` → `○ ○ ●`), and `0.5.4` (stability & clarity: serial SDK transport queue + `pageEpoch`, `displayedEntries`, reroute refusal notice, session isolation, exit/menu guards, rebuild recovery, overnight closing rule, road cache span key, corrupt-cache repair, two-line turn guidance, list rows with name at LIST_Y 48, `오프라인 도로 팩` notice at 1,000 ms, noNearby auto re-search, detail body order, message-card action, phone diagnostics ko/en/ja, companion map DOM + OpenMapTiles credit). Nothing promoted to Beta or submitted publicly (`Privacy and terms` phone number left blank by the owner's decision — SEC-03 stays open).
+- [ ] **Real-device check of v0.5.4 (stability & clarity patch)** — two-line turn guidance on the 156 px column (`우회전` / `50m 후`, `Turn right` / `In 50m`, `右折` / `50m先`) with no truncation; list rows show `25m · name · status · tag` on 5 rows with the list ending 4 px above the hint (LIST_Y 48); reroute refusal keeps the route with the notice line (`18초 후 재탐색 가능`, `재탐색 한도 · 경로 유지`, `연결 안 됨 · 경로 유지`, `재탐색 실패 · 경로 유지`); the loading dot cycle runs at 1,000 ms and the notice reads `오프라인 도로 팩`; `주변에 없음` re-searches after moving 100 m and 15 s; the message card shows its next-action line; the phone diagnostic page shows in the phone language (ko/en/ja); the companion map keeps its view and shows `© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles`.
 - [ ] **Real-device check of v0.5.3 (loading screen 1안)** — the loading screen shows the pin + restroom pictogram art (96×110 image
-      container at x=240, y=12; crisp 4-bit pixels, nibble order), the app name, the 3-dot cycle (`● ○ ○` → `○ ● ○` → `○ ○ ●`, 600 ms) and
+      container at x=240, y=12; crisp 4-bit pixels, nibble order), the app name, the 3-dot cycle (`● ○ ○` → `○ ● ○` → `○ ○ ●`, 1,000 ms since v0.5.4) and
       the 2-line notice + hint all centred in the G2 font; the art is pushed once at start-up and double-tap still asks for exit.
 - [ ] **Real-device check of v0.5.2 (overseas roads · loading notice · offline packs)** — loading screen shows the centred 2-line notice
       in ko/en/ja and the `더블탭: 종료` hint; overseas, `https://tiles.openfreemap.org` is reachable from the WebView (whitelist + CORS,

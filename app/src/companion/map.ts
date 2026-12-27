@@ -66,39 +66,49 @@ export class PhoneMapController {
   async start(opts: MapStartOptions): Promise<MapMode> {
     const supported = (this.deps.supportsWebGL ?? defaultSupportsWebGL)()
     if (supported && opts.container) {
+      // v0.5.4 P0-12 — 스타일은 순서대로 시도한다(첫 번째만 쓰고 포기하지 않는다)
+      const styleUrls = this.deps.styleUrls ?? [OPENFREEMAP_STYLE_URL, ...OPENFREEMAP_STYLE_FALLBACKS]
+      let ml: any = null
       try {
-        const ml = await (this.deps.loadMaplibre ?? defaultLoadMaplibre)()
-        const styleUrl = (this.deps.styleUrls ?? [OPENFREEMAP_STYLE_URL, ...OPENFREEMAP_STYLE_FALLBACKS])[0]
-        const map = new ml.Map({
-          container: opts.container,
-          style: styleUrl,
-          center: [opts.center.lon, opts.center.lat],
-          zoom: 16,
-          attributionControl: { compact: true },
-        })
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error('map style timeout')), this.timeoutMs)
-          map.once('load', () => {
-            clearTimeout(timer)
-            resolve()
-          })
-          map.once('error', (e: unknown) => {
-            clearTimeout(timer)
-            reject(e instanceof Error ? e : new Error('map error'))
-          })
-        })
-        this.map = map
-        this.addFacilityMarkers(ml, map, opts.facilities ?? [], opts.onSelect)
-        this.mode = 'maplibre'
-        this.lastSketch = null
-        return this.mode
+        ml = await (this.deps.loadMaplibre ?? defaultLoadMaplibre)()
       } catch {
-        try {
-          this.map?.remove?.()
-        } catch {
-          /* ignore */
+        ml = null
+      }
+      if (ml) {
+        for (const styleUrl of styleUrls) {
+          try {
+            const map = new ml.Map({
+              container: opts.container,
+              style: styleUrl,
+              center: [opts.center.lon, opts.center.lat],
+              zoom: 16,
+              attributionControl: { compact: true },
+            })
+            await new Promise<void>((resolve, reject) => {
+              const timer = setTimeout(() => reject(new Error('map style timeout')), this.timeoutMs)
+              map.once('load', () => {
+                clearTimeout(timer)
+                resolve()
+              })
+              map.once('error', (e: unknown) => {
+                clearTimeout(timer)
+                reject(e instanceof Error ? e : new Error('map error'))
+              })
+            })
+            this.map = map
+            this.addFacilityMarkers(ml, map, opts.facilities ?? [], opts.onSelect)
+            this.mode = 'maplibre'
+            this.lastSketch = null
+            return this.mode
+          } catch {
+            try {
+              this.map?.remove?.()
+            } catch {
+              /* ignore */
+            }
+            this.map = null
+          }
         }
-        this.map = null
       }
     }
     // Fallback 1: 자체 roads 약도 → Fallback 2: 점 약도

@@ -1,6 +1,6 @@
 # Privacy Policy — Toilet Nav (Even Realities G2 companion app)
 
-- Effective date: 2026-12-27 · This version: 2026-12-27 (v0.5.3, data `2026.12.27.4`)
+- Effective date: 2026-12-27 · This version: 2026-12-27 (v0.5.4, data `2026.12.27.4`)
 - App: Toilet Nav (공공 화장실 내비) — an unofficial, non-commercial open-source
   companion app for Even Realities G2 smart glasses. Not affiliated with or
   endorsed by Even Realities, any government body, HeiGIT / openrouteservice or SK open API.
@@ -22,7 +22,8 @@
   app then uses only offline road packs you saved on the phone (or the dot sketch). No route API is called (0 requests).
 - **Optional walking directions (BYOK — bring your own key, off by default).** Only if you open the
   phone routing settings, save **your own** API key for one of the two supported routing providers and
-  then start a walking route on the glasses (long-press on the move screen), the app sends the
+  then start a walking route on the glasses (tap the move screen — or choose **경로 탐색 / Find route** in the
+  tap-then-hold menu), the app sends the
   **start and destination coordinates directly to that provider** from your phone to compute the
   walking route. The developer operates **no server** and never receives your key or coordinates.
 - **Your API key stays on this device only.** It is stored in the Even Hub host local storage
@@ -143,7 +144,11 @@ directions require an adult to obtain and enter their own provider API key.
 We may update this policy; the new version will be published at this URL with a new effective date.
 Material changes will be noted in the app's release notes (v0.4.0 added optional BYOK walking
 directions; v0.5.2 added the optional overseas OpenFreeMap road layer — on by default, with an off toggle — and the on-device
-offline road packs, and updated this policy accordingly).
+offline road packs, and updated this policy accordingly; v0.5.4 made no change to what is collected or
+sent — it corrects stale wording about how a walking route is started (a tap on the move screen, or the
+**경로 탐색 / Find route** item in the tap-then-hold menu) and restates that the automatic overseas road
+layer (on by default) sends z13 grid-tile coordinates to `tiles.openfreemap.org` with no developer server
+involved).
 
 ## 9. Data sources, licenses and disclaimers
 

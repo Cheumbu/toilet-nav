@@ -2,7 +2,10 @@
  * opening_hours 미니 평가기 — Python `toiletnav.opening_hours` 의 지원 범위를 이식.
  *
  * 지원: `24/7`, `Mo-Fr 09:00-18:00`, `Mo,We,Fr 09:00-12:00`, 자정 넘김 `Fr-Sa 20:00-02:00`,
- *       닫힘 `Su off` / `24/7; Su off`, 규칙 여러 개(`;` 뒤 규칙이 덮어씀).
+ *       닫힘 `Su off` / `24/7; Su off` / 시간 범위 닫힘 `24/7; Fr 20:00-02:00 off`(자정 넘김 포함),
+ *       규칙 여러 개(`;` 뒤 규칙이 덮어씀).
+ * 자정 넘김 규칙은 **전날 요일의 자정 초과 구간**을 별도로 평가한다(v0.5.4 BUG-11) —
+ * 예: `Fr 20:00-02:00 off` 는 금 20:00~23:59 **와** 토 00:00~01:59 에만 적용된다.
  * 해석할 수 없는 값(PH, sunrise-sunset, 자유서술 등)은 unknown — 추정하지 않는다.
  * 평가는 **시설 timezone** 기준(여행자가 다른 시간대에서 봐도 "지금 열림"이 맞도록).
  */
@@ -44,6 +47,7 @@ const TIME = '(\\d{1,2}):(\\d{2})'
 const RANGE = `${TIME}\\s*-\\s*${TIME}`
 const RE_DAYS = new RegExp(`^(${DAY_SPEC})\\s*(.*)$`)
 const RE_RANGE_LIST = new RegExp(`^${RANGE}(?:\\s*,\\s*${RANGE})*$`)
+const RE_RANGE_OFF = new RegExp(`^(${RANGE}(?:\\s*,\\s*${RANGE})*)\\s+(off|closed)$`, 'i')
 
 function parseDays(spec: string): Set<number> {
   const out = new Set<number>()
@@ -118,6 +122,14 @@ export function parseOpeningHours(expr: string | null | undefined): Schedule | n
       rules.push({ days, ranges: [{ start: 0, end: 1440, overnight: false }], closed: true })
       continue
     }
+    // v0.5.4 BUG-11 — 시간 범위 닫힘 규칙: `Fr 20:00-02:00 off` (자정 넘김 포함)
+    const offM = rest.match(RE_RANGE_OFF)
+    if (offM) {
+      const ranges = parseRanges(offM[1])
+      if (!ranges || ranges.length === 0) return null
+      rules.push({ days, ranges, closed: true })
+      continue
+    }
     if (!RE_RANGE_LIST.test(rest)) return null
     const ranges = parseRanges(rest)
     if (!ranges || ranges.length === 0) return null
@@ -126,16 +138,13 @@ export function parseOpeningHours(expr: string | null | undefined): Schedule | n
   return rules.length ? { rules } : null
 }
 
-function inRuleRange(rule: Rule, wd: number, minute: number): boolean {
-  for (const tr of rule.ranges) {
-    if (!tr.overnight && tr.start <= minute && minute < tr.end) return true
-    if (tr.overnight && minute >= tr.start) return true
-  }
-  return false
-}
-
+/**
+ * 규칙 하나가 (wd, minute) 에 적용되는가 — 열림·닫힘 규칙 공통.
+ *  - 낮 구간(비자정 넘김): 그 요일(false)의 [start, end)
+ *  - 자정 넘김 구간: **그 요일**의 [start, 24:00) + **전날 요일**의 [00:00, end)
+ *    → `Fr 20:00-02:00 off` 는 금요일 20:00~23:59 와 토요일 00:00~01:59 에만 적용(금요일 새벽은 아님).
+ */
 function ruleMatches(rule: Rule, wd: number, minute: number): boolean {
-  if (rule.closed) return rule.days.has(wd) && inRuleRange(rule, wd, minute)
   for (const tr of rule.ranges) {
     if (!tr.overnight) {
       if (rule.days.has(wd) && tr.start <= minute && minute < tr.end) return true
