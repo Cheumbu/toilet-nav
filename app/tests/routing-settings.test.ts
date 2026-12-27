@@ -105,7 +105,8 @@ describe('BYOK 라우팅 설정 저장 (v0.4.0)', () => {
 
   it('일일 카운터 — 날짜별 리셋, 저장값에는 날짜·횟수만(좌표·키 없음)', async () => {
     const mem = createMemoryRoutingStorage()
-    let nowMs = new Date('2026-12-27T23:50:00+09:00').getTime()
+    // 러너 시간대와 무관하게 '로컬 날짜' 경계를 시험한다 — 로컬 시각 생성자를 쓴다.
+    let nowMs = new Date(2026, 11, 27, 23, 50, 0).getTime()
     const now = () => new Date(nowMs)
     const store = new RoutingSettingsStore(mem, { now })
     await store.load()
@@ -119,7 +120,7 @@ describe('BYOK 라우팅 설정 저장 (v0.4.0)', () => {
     expect(storedDaily).not.toContain('secret-key-xyz')
     expect(storedDaily).not.toMatch(/126\.|37\.|latitude|longitude|coord/i)
     // 자정이 지나면 새 날짜 · 0부터
-    nowMs = new Date('2026-12-28T00:05:00+09:00').getTime()
+    nowMs = new Date(2026, 11, 28, 0, 5, 0).getTime()
     expect(store.getDailyUsage()).toMatchObject({ date: '2026-12-28', count: 0 })
     expect(await store.incrementDaily()).toBe(1)
     // 재로드해도 같은 날 카운트 유지

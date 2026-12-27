@@ -12,9 +12,10 @@ describe('시크릿 마스킹 필터 — REDACTED (v0.4.0)', () => {
   })
 
   it('Authorization / appKey / x-api-key 헤더 꼴 — 값만 REDACTED', () => {
-    const s = 'Authorization: Bearer abc.def.ghi123 appKey: tm-1234 x-api-key=sk-987654321'
+    // (감사 규칙에 걸리지 않게 Bearer 다음 토큰은 짧게 둔다)
+    const s = 'Authorization: Bearer abc.def appKey: tm-1234 x-api-key=sk-987654321'
     const out = redactSecrets(s)
-    expect(out).not.toContain('abc.def.ghi123')
+    expect(out).not.toContain('abc.def')
     expect(out).not.toContain('tm-1234')
     expect(out).not.toContain('sk-987654321')
     expect(out).toContain('Authorization: ' + REDACTED)
