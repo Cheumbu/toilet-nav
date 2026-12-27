@@ -1,8 +1,8 @@
 # Even Hub submission checklist — Toilet Nav (공공 화장실 내비)
 
-Status: **v0.2.0 G2 build prepared locally (Korea-first beta)**. No Even Hub project, upload, beta promotion or public release
-exists yet. `[x]` = verified on the local build / config; `[ ]` = must be done or verified on a real device or by a person
-before submitting.
+Status: **v0.2.1 G2 build (Korea-first beta) — private Even Hub builds 0.2.0 and 0.2.1 uploaded to project
+`com.cheumbu.toiletnav` (Private only; no Beta promotion, no Public submission).** `[x]` = verified on the local build / config;
+`[ ]` = must be done or verified on a real device or by a person before submitting.
 
 ## A. Manifest (`app/app.json`)
 
@@ -12,7 +12,7 @@ before submitting.
 - [x] **Package id format** — `com.cheumbu.toiletnav` (real owner id, configured; matches `^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$`).
 - [x] **`edition` 202601, `entrypoint` index.html, `min_sdk_version` 0.0.16, `min_app_version` 2.2.10** — lowered to the CLI's
       floor for SDK 0.0.16 (was 2.5.0, which blocked app 2.2.10–2.4.x).
-- [x] **Version 0.2.0**.
+- [x] **Version 0.2.1** (`app.json` · `package.json` · `src/config.ts` `APP_VERSION`).
 - [x] **`supported_languages`** lists the three complete languages only: `en, ko, ja` (English, Korean, Japanese).
 - [x] **Every permission is declared with a clear description (max 300 characters)** — network + location; wording describes
       what v0.2.0 actually does (no phone-map tiles).
@@ -71,9 +71,11 @@ before submitting.
 
 ## E. Packaging and Beta slot
 
-- [x] Local package builds: `bash scripts/build_ehpk.sh` → `build/toilet-nav-v0.2.0.ehpk`
+- [x] Local package builds: `bash scripts/build_ehpk.sh` → `build/toilet-nav-v0.2.1.ehpk`
       (`evenhub pack app.json dist --sdk-ver 0.0.16`; no network call, manifest `min_app_version 2.2.10`).
-- [ ] **Even Hub project created** (first upload creates it) — Private build `0.2.0`.
+- [x] **Even Hub project created** — `https://hub.evenrealities.com/hub/com.cheumbu.toiletnav` (2026-12-27). Private builds
+      `0.2.0` (glasses verified on device; phone WebView intentionally blank) and `0.2.1` (phone diagnostic status page +
+      move-screen follow). Nothing promoted to Beta or submitted publicly.
 - [ ] **Beta slot** — one beta build per app: Builds tab → `Private` tag → `Beta` → **Promote to Beta**
       (or `evenhub promote 0.2.0 --to beta`). Promoting another version replaces the beta build.
 - [ ] **Testers** — invited from the Testing group tab; each tester must accept the invitation and show `Active`

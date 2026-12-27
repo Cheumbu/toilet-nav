@@ -1,15 +1,21 @@
 /**
- * G2 진입점 (Even Hub 패키지 빌드 — `npm run build`).
+ * G2 진입점 (Even Hub 패키지 빌드 — `npm run build`) — v0.2.1.
  *
  *  - 웹 동반 앱(companion, MapLibre 포함)은 이 번들에 들어가지 않는다 — 별도 빌드 `src/web.ts`.
- *  - Even Hub 브리지가 아직 없으면 **재시도**한다(옛 1.2초 1회 타임아웃 제거 — companion 오부팅·안경 빈 화면 방지).
- *  - 그래도 붙지 않으면 재시도 가능한 오류 화면(HTML 버튼)을 보여 주고, 다시 시도할 수 있다.
+ *  - Even Hub 브리지가 아직 없으면 **재시도**한다(3초 × 4회, 총 ~12초).
+ *  - v0.2.1: 폰 WebView 화면은 빈 화면 대신 **진단 상태 페이지**를 보여 준다
+ *    (브리지 · 안경 시작 화면 · 위치 · 데이터 · 안경 화면 · 이벤트 + 오류 원문 + 다시 시도).
+ *    안경에 그리는 화면은 v0.2.0 과 같다 — 폰 화면은 진행 상황 표시용이다.
+ *  - 브리지가 없거나 부팅 중 예외가 나도 폰 화면에 그대로 보인다(빈 화면 없음).
  */
 import { waitForEvenAppBridge } from '@evenrealities/even_hub_sdk'
+import { APP_VERSION } from './config.ts'
 import { prefersImperial } from './core/geo.ts'
 import { createLayerCache } from './data/cache.ts'
 import { ToiletDataLoader } from './data/loader.ts'
+import { errorText, type DiagSnapshot } from './diag.ts'
 import { ToiletGlassesPlugin, type GlassesBridgeLike } from './glasses/plugin.ts'
+import { mountPhoneDiag, type PhoneDiagView } from './phone-diag.ts'
 
 export const BRIDGE_ATTEMPT_MS = 3000
 export const BRIDGE_MAX_ATTEMPTS = 4
@@ -22,6 +28,10 @@ export interface WaitBridgeOpts {
   /** 테스트용: 브리지 대기 함수 주입(기본 waitForEvenAppBridge) */
   wait?: () => Promise<unknown>
   sleep?: (ms: number) => Promise<void>
+  /** 진단 표시용: 시도 시작마다 호출(1부터) */
+  onAttempt?: (attempt: number, maxAttempts: number) => void
+  /** 진단 표시용: 시도가 오류로 끝날 때 호출 */
+  onError?: (err: unknown, attempt: number) => void
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -34,63 +44,105 @@ export async function waitForBridge(opts: WaitBridgeOpts = {}): Promise<GlassesB
   const wait = opts.wait ?? (() => waitForEvenAppBridge() as Promise<unknown>)
   const sleep = opts.sleep ?? defaultSleep
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    opts.onAttempt?.(attempt + 1, maxAttempts)
     try {
       const result = await Promise.race([
         wait(),
         new Promise<null>((resolve) => setTimeout(() => resolve(null), attemptMs)),
       ])
       if (result) return result as GlassesBridgeLike
-    } catch {
-      /* 다음 시도 */
+    } catch (e) {
+      opts.onError?.(e, attempt + 1)
     }
     if (attempt < maxAttempts - 1) await sleep(retryDelayMs)
   }
   return null
 }
 
-/** 브리지 실패 시 재시도 가능한 오류 화면(폰 WebView 위 HTML) */
-export function renderBridgeError(root: HTMLElement | null, onRetry: () => void): void {
-  if (!root) return
-  root.innerHTML = ''
-  const box = document.createElement('div')
-  box.style.cssText = 'max-width:520px;margin:24px auto;padding:16px;font-family:system-ui,sans-serif;text-align:center'
-  const title = document.createElement('h1')
-  title.style.fontSize = '18px'
-  title.textContent = 'Even Hub 연결 대기 중…'
-  const desc = document.createElement('p')
-  desc.style.cssText = 'font-size:14px;opacity:.75'
-  desc.textContent = '안경 연결이 준비되지 않았습니다. 잠시 후 다시 시도해 주세요.'
-  const btn = document.createElement('button')
-  btn.textContent = '다시 시도'
-  btn.style.cssText = 'padding:8px 16px;border-radius:8px'
-  btn.addEventListener('click', onRetry)
-  box.appendChild(title)
-  box.appendChild(desc)
-  box.appendChild(btn)
-  root.appendChild(box)
-}
-
 export async function bootG2(): Promise<void> {
   const root = typeof document !== 'undefined' ? document.getElementById('app') : null
-  const bridge = await waitForBridge()
+  const startedAt = Date.now()
+  const state: DiagSnapshot = {
+    version: APP_VERSION,
+    bridge: { status: 'pending', attempts: 0, elapsedMs: 0, error: null },
+    plugin: null,
+    bootErrors: [],
+    startedAt,
+    updatedAt: startedAt,
+  }
+
+  let diagView: PhoneDiagView | null = null
+  const publish = (): void => {
+    state.updatedAt = Date.now()
+    state.bridge.elapsedMs = state.updatedAt - startedAt
+    diagView?.update(state)
+  }
+
+  if (root) {
+    diagView = mountPhoneDiag(root, {
+      onRetry: () => {
+        if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') window.location.reload()
+        else void bootG2()
+      },
+    })
+  }
+  publish()
+
+  const bridge = await waitForBridge({
+    onAttempt: (n) => {
+      state.bridge.attempts = n
+      state.bridge.status = 'pending'
+      publish()
+    },
+    onError: (e) => {
+      state.bridge.error = errorText(e)
+      publish()
+    },
+  })
   if (!bridge) {
-    renderBridgeError(root, () => void bootG2())
+    state.bridge.status = 'fail'
+    state.bridge.error =
+      state.bridge.error ?? `${(BRIDGE_ATTEMPT_MS * BRIDGE_MAX_ATTEMPTS) / 1000}초 안에 Even Hub 브리지를 얻지 못했습니다`
+    publish()
     return
   }
-  if (root) root.innerHTML = ''
-  const loader = new ToiletDataLoader({ cache: createLayerCache() })
-  const langTag = typeof navigator !== 'undefined' ? navigator.language : 'en'
-  const plugin = new ToiletGlassesPlugin({
-    bridge,
-    lang: langTag,
-    imperial: prefersImperial(langTag),
-    loadFacilities: async (lat, lon, radiusM) => {
-      const r = await loader.loadFacilitiesAround(lat, lon, { radiusM })
-      return { facilities: r.facilities, region: r.region }
-    },
-    loadRoadLines: (lat, lon) => loader.loadRoadLinesAround(lat, lon),
-  })
-  await plugin.start()
+  state.bridge.status = 'ok'
+  publish()
+
+  try {
+    const loader = new ToiletDataLoader({ cache: createLayerCache() })
+    const langTag = typeof navigator !== 'undefined' ? navigator.language : 'en'
+    const plugin = new ToiletGlassesPlugin({
+      bridge,
+      lang: langTag,
+      imperial: prefersImperial(langTag),
+      onDiag: (d) => {
+        state.plugin = d
+        publish()
+      },
+      loadFacilities: async (lat, lon, radiusM) => {
+        const r = await loader.loadFacilitiesAround(lat, lon, { radiusM })
+        return {
+          facilities: r.facilities,
+          region: r.region,
+          layersLoaded: r.layersLoaded,
+          sourcesUsed: r.sourcesUsed,
+          errors: r.errors,
+        }
+      },
+      loadRoadLines: (lat, lon) => loader.loadRoadLinesAround(lat, lon),
+    })
+    // 백그라운드에서 돌아오면 위치 스트림이 끊겼을 수 있다 — Even Hub 문서 권고대로 재구독한다.
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') void plugin.handleResume()
+      })
+    }
+    await plugin.start()
+  } catch (e) {
+    state.bootErrors.push(`boot: ${errorText(e)}`)
+    publish()
+  }
 }
 
 if (typeof document !== 'undefined' && typeof window !== 'undefined') {

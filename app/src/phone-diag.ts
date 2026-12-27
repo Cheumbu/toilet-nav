@@ -1,0 +1,187 @@
+/**
+ * 폰 WebView 진단 화면(DOM) — v0.2.1.
+ *
+ * 안경 화면(glasses)은 v0.2.0 그대로 두고, 폰 화면은 빈 화면 대신 이 페이지를 보여 준다.
+ * 모든 글자는 textContent 로만 넣는다(오류 문자열도 그대로 표시 — HTML 해석 없음).
+ */
+import {
+  buildDiagSteps,
+  collectDiagErrors,
+  diagReportText,
+  diagStatusLabel,
+  overallStatus,
+  type DiagSnapshot,
+  type DiagStatus,
+  type DiagStep,
+} from './diag.ts'
+
+export interface PhoneDiagOptions {
+  onRetry: () => void
+}
+
+export interface PhoneDiagView {
+  root: HTMLElement
+  update(snapshot: DiagSnapshot): void
+  destroy(): void
+}
+
+const ICON: Record<DiagStatus, string> = {
+  pending: '…',
+  ok: '✓',
+  warn: '!',
+  fail: '✕',
+  skip: '–',
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag)
+  if (className) node.className = className
+  if (text != null) node.textContent = text
+  return node
+}
+
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    /* fall through to legacy path */
+  }
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.setAttribute('readonly', '')
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false
+    document.body.removeChild(ta)
+    return ok
+  } catch {
+    return false
+  }
+}
+
+function timeText(ms: number): string {
+  try {
+    return new Date(ms).toLocaleTimeString('ko-KR', { hour12: false })
+  } catch {
+    return new Date(ms).toISOString().slice(11, 19)
+  }
+}
+
+export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): PhoneDiagView {
+  root.replaceChildren()
+  let lastSnapshot: DiagSnapshot | null = null
+  let copiedTimer: ReturnType<typeof setTimeout> | null = null
+
+  const wrap = el('div', 'tn-diag')
+
+  const header = el('header', 'tn-diag-head')
+  const titleRow = el('div', 'tn-diag-title-row')
+  const title = el('h1', 'tn-diag-title', '공공 화장실 내비')
+  const ver = el('span', 'tn-diag-ver', '')
+  titleRow.append(title, ver)
+  const lead = el('p', 'tn-diag-lead', '안경(G2)에 화면이 뜨는 게 정상 동작입니다. 이 화면은 폰에서 진행 단계와 오류를 보여 주는 진단 화면이에요.')
+  const overall = el('div', 'tn-diag-overall', '')
+  header.append(titleRow, lead, overall)
+
+  const list = el('ol', 'tn-diag-steps')
+
+  const actions = el('div', 'tn-diag-actions')
+  const retryBtn = el('button', 'tn-diag-btn tn-diag-btn-primary', '다시 시도')
+  retryBtn.type = 'button'
+  const copyBtn = el('button', 'tn-diag-btn', '진단 복사')
+  copyBtn.type = 'button'
+  actions.append(retryBtn, copyBtn)
+
+  const errorsBox = el('section', 'tn-diag-errors')
+  const errorsTitle = el('h2', 'tn-diag-errors-title', '오류 (원문 그대로)')
+  const errorsPre = el('pre', 'tn-diag-errors-pre', '')
+  errorsBox.append(errorsTitle, errorsPre)
+  errorsBox.hidden = true
+
+  const footer = el('footer', 'tn-diag-foot', '')
+
+  wrap.append(header, list, actions, errorsBox, footer)
+  root.appendChild(wrap)
+
+  retryBtn.addEventListener('click', () => opts.onRetry())
+  copyBtn.addEventListener('click', () => {
+    if (!lastSnapshot) return
+    void copyToClipboard(diagReportText(lastSnapshot)).then((ok) => {
+      copyBtn.textContent = ok ? '복사됨 ✓' : '복사 실패'
+      if (copiedTimer) clearTimeout(copiedTimer)
+      copiedTimer = setTimeout(() => {
+        copyBtn.textContent = '진단 복사'
+      }, 1800)
+    })
+  })
+
+  function renderStep(li: HTMLLIElement, step: DiagStep): void {
+    li.dataset.status = step.status
+    li.className = `tn-diag-step is-${step.status}`
+    const icon = li.firstElementChild as HTMLElement | null
+    const body = li.children[1] as HTMLElement | undefined
+    if (icon) icon.textContent = ICON[step.status]
+    if (body) {
+      const label = body.children[0] as HTMLElement | undefined
+      const text = body.children[1] as HTMLElement | undefined
+      if (label) label.textContent = step.label
+      if (text) text.textContent = step.text
+    }
+    li.setAttribute('aria-label', `${step.label}: ${diagStatusLabel(step.status)} — ${step.text}`)
+  }
+
+  function makeStep(step: DiagStep): HTMLLIElement {
+    const li = el('li', `tn-diag-step is-${step.status}`)
+    const icon = el('span', 'tn-diag-step-icon', ICON[step.status])
+    icon.setAttribute('aria-hidden', 'true')
+    const body = el('div', 'tn-diag-step-body')
+    body.append(el('div', 'tn-diag-step-label', step.label), el('div', 'tn-diag-step-text', step.text))
+    li.append(icon, body)
+    return li
+  }
+
+  function update(snapshot: DiagSnapshot): void {
+    lastSnapshot = snapshot
+    ver.textContent = `v${snapshot.version}`
+    const steps = buildDiagSteps(snapshot)
+    while (list.children.length > steps.length) list.removeChild(list.lastElementChild as Element)
+    for (let i = 0; i < steps.length; i++) {
+      let li = list.children[i] as HTMLLIElement | undefined
+      if (!li) {
+        li = makeStep(steps[i])
+        list.appendChild(li)
+      } else {
+        renderStep(li, steps[i])
+      }
+    }
+    const st = overallStatus(steps)
+    overall.dataset.status = st
+    overall.textContent = `전체 상태: ${diagStatusLabel(st)}`
+
+    const errs = collectDiagErrors(snapshot)
+    if (errs.length > 0) {
+      errorsBox.hidden = false
+      errorsPre.textContent = errs.join('\n')
+    } else {
+      errorsBox.hidden = true
+      errorsPre.textContent = ''
+    }
+
+    const elapsed = Math.max(0, snapshot.updatedAt - snapshot.startedAt)
+    footer.textContent = `갱신 ${timeText(snapshot.updatedAt)} · 시작 후 ${(elapsed / 1000).toFixed(1)}초`
+  }
+
+  return {
+    root,
+    update,
+    destroy() {
+      if (copiedTimer) clearTimeout(copiedTimer)
+      wrap.remove()
+    },
+  }
+}

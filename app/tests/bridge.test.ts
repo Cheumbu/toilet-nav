@@ -59,6 +59,22 @@ describe('Even Hub 브리지 대기 — 재시도(1.2초 1회 타임아웃 제�
     expect(BRIDGE_ATTEMPT_MS).toBe(3000)
     expect(BRIDGE_MAX_ATTEMPTS).toBe(4)
   })
+
+  it('진단용 onAttempt/onError 콜백 — 시도 번호와 마지막 오류를 전달한다', async () => {
+    const attempts: number[] = []
+    const errors: string[] = []
+    const bridge = await waitForBridge({
+      attemptMs: 20,
+      maxAttempts: 3,
+      retryDelayMs: 1,
+      wait: async () => { throw new Error('bridge not ready') },
+      onAttempt: (n) => attempts.push(n),
+      onError: (e) => errors.push(e instanceof Error ? e.message : String(e)),
+    })
+    expect(bridge).toBeNull()
+    expect(attempts).toEqual([1, 2, 3])
+    expect(errors).toEqual(['bridge not ready', 'bridge not ready', 'bridge not ready'])
+  })
 })
 
 describe('G2 빌드 분리 — 진입점이 companion/MapLibre 를 끌어오지 않는다', () => {

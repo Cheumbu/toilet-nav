@@ -65,6 +65,17 @@ export const ARRIVE_NEAR_M = 30
 export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
+/** App version shown on the phone diagnostic page (matches app.json / package.json). */
+export const APP_VERSION = '0.2.1'
+
+/**
+ * Move-screen follow (v0.2.1): redraw after about this much walking (~8 m), or when the
+ * heading turns by at least HEADING_REDRAW_DEG even with little distance change.
+ * Thresholds are compared with the last rendered location, so 5–7 m GPS steps accumulate.
+ */
+export const MOVE_REDRAW_DISTANCE_M = 8
+export const HEADING_REDRAW_DEG = 15
+
 /** A heading older than this is treated as stale and the arrow falls back to north-up (absolute). */
 export const HEADING_MAX_AGE_MS = 30_000
 

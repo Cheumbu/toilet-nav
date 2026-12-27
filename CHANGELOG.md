@@ -1,5 +1,56 @@
 # Changelog
 
+## [0.2.1] — 2026-12-27 (data `2026.12.27.2`) — phone diagnostic status page · move-screen follow
+
+Private build on Even Hub (`com.cheumbu.toiletnav`, v0.2.0 stays in the project). The glasses screens are unchanged; the
+phone WebView, which v0.2.0 left blank on purpose, now shows what each step is doing.
+
+### Phone diagnostic status page (`src/diag.ts`, `src/phone-diag.ts`, `src/main.ts`)
+
+- v0.2.0 cleared the phone WebView after the bridge connected (the glasses are drawn through the bridge), so the phone looked
+  empty — “nothing is showing”. The phone now renders a **status page** instead of a blank body: Even Hub bridge, glasses
+  startup page (`createStartUpPageContainer` result code), location, data (facility count · radius · region · layers · source),
+  current glasses screen, and glasses events received — plus every error string verbatim, a **Retry** button (reloads the
+  WebView) and **Copy diagnosis**.
+- No coordinates are shown or logged on the phone page; it is on-device text only.
+- Real bugs fixed while adding it:
+  - the return code of `createStartUpPageContainer` (0 success / 1 invalid / 2 oversize / 3 outOfMemory) was ignored and
+    `created` was set even on failure, so every later rebuild failed silently with a blank glasses page. The result is now
+    checked, the call retried up to 3 times (400 ms apart) and a failure is reported on the phone page;
+  - `bootG2()` had no `try/catch` around `plugin.start()` and event handlers were fired unawaited — an exception left a
+    blank phone screen and no message. Both are caught and shown;
+  - `rebuildPageContainer` / `textContainerUpgrade` returning `false` is recorded;
+  - after “Location unavailable” the first arrival of a location fix (permission granted just after launch) now loads the list
+    automatically instead of waiting for a tap;
+  - empty `imageObject` is only sent when a sketch exists, matching the working Even Hub apps.
+- `tests/diag.test.ts` (9) and the diagnostic parts of `tests/follow.test.ts` cover the step texts and error pass-through.
+
+### Move-screen follow (`src/glasses/plugin.ts`)
+
+- Redraw threshold **25 m → 8 m**, and the distance is now measured from the **last rendered location** — before, each 5–7 m
+  GPS update was compared with the previous update, so walking at a normal pace never accumulated past the threshold and the
+  move/list screen did not follow.
+- A heading change of **≥ 15°** redraws the move/detail arrow even with little or no distance change (the sketch image is only
+  regenerated when the rounded position or target actually changes; heading-only updates use `textContainerUpgrade`).
+- Location events are processed one at a time with the newest pending fix coalesced; `updateImageRawData` is never sent
+  concurrently (documented limit) — the latest sketch is sent after the current one finishes, and an identical sketch is skipped.
+- Remaining distance, “Almost there / Arrived · look around” and the facility-id selection pin are unchanged; reloads after
+  600 m keep the move screen (background list refresh).
+- Foreground return: `visibilitychange → plugin.handleResume()` re-subscribes `startAppLocationUpdates` and asks for a fresh
+  location (Even Hub Background & Lifecycle guidance). Private builds still do not survive a 5-minute phone lock — that is a
+  Beta-mode behaviour.
+- Tests: `tests/follow.test.ts` — 5 m steps accumulating to 8 m redraws, 15° heading turns, arrival while walking, 600 m
+  reload keeping the move view, no list rebuild during walking, startup failure/retry diagnostics, resume re-subscription.
+
+### Notes on screen keep-alive
+
+- SDK 0.0.16 exposes no API to keep the glasses display awake or to change its timeout (checked `index.d.ts`: only device
+  status, launch source, location, audio, IMU, page containers). Nothing was invented for it; the glasses display follows the
+  host app and firmware.
+- Even Hub docs (Private Testing / Beta Testing, 2026-10-09; Background & Lifecycle, 2026-11-28): private builds launch only
+  from the phone app and **do not pass the 5-minute locked-phone test**; lock-screen survival and glasses-menu launch need a
+  Beta build. Backgrounding may suspend the WebView and interrupt `startAppLocationUpdates`, hence `handleResume()`.
+
 ## [0.2.0] — 2026-12-27 (data `2026.12.27.2`) — pre-release audit fixes, not yet uploaded to Even Hub
 
 Fixes from the 2026-12-27 pre-release audit (0–2 stages). Public repository and Pages are live; Even Hub upload is still pending.

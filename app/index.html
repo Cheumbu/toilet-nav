@@ -18,6 +18,36 @@
       .tn-hint { font-size: 12px; opacity: .7; }
       .tn-footer { font-size: 11px; opacity: .65; margin-top: 16px; }
       button { padding: 6px 10px; border-radius: 8px; }
+
+      /* v0.2.1 폰 진단 화면 */
+      .tn-diag { max-width: 520px; margin: 0 auto; padding: 12px 14px 24px; font-size: 14px; line-height: 1.45; }
+      .tn-diag-head { margin-bottom: 10px; }
+      .tn-diag-title-row { display: flex; align-items: baseline; gap: 8px; }
+      .tn-diag-title { font-size: 18px; margin: 0; }
+      .tn-diag-ver { font-size: 12px; opacity: .65; }
+      .tn-diag-lead { font-size: 12.5px; opacity: .72; margin: 6px 0 8px; }
+      .tn-diag-overall { display: inline-block; font-size: 12.5px; font-weight: 600; padding: 3px 10px; border-radius: 999px; border: 1px solid #8886; }
+      .tn-diag-overall[data-status="ok"] { color: #8fd6a3; border-color: #8fd6a366; }
+      .tn-diag-overall[data-status="warn"] { color: #f0c36b; border-color: #f0c36b66; }
+      .tn-diag-overall[data-status="fail"] { color: #f08b7b; border-color: #f08b7b66; }
+      .tn-diag-overall[data-status="pending"] { color: #9a9a9a; }
+      .tn-diag-steps { list-style: none; padding: 0; margin: 12px 0; display: flex; flex-direction: column; gap: 8px; }
+      .tn-diag-step { display: flex; gap: 10px; align-items: flex-start; padding: 9px 11px; border: 1px solid #8883; border-radius: 10px; }
+      .tn-diag-step-icon { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: #8883; }
+      .tn-diag-step.is-ok .tn-diag-step-icon { background: #2a7a3a55; color: #8fd6a3; }
+      .tn-diag-step.is-warn .tn-diag-step-icon { background: #8a6a1a55; color: #f0c36b; }
+      .tn-diag-step.is-fail .tn-diag-step-icon { background: #8a2a2a55; color: #f08b7b; }
+      .tn-diag-step.is-pending .tn-diag-step-icon { color: #9a9a9a; }
+      .tn-diag-step-body { min-width: 0; flex: 1; }
+      .tn-diag-step-label { font-size: 12px; opacity: .7; }
+      .tn-diag-step-text { font-size: 13.5px; word-break: break-word; }
+      .tn-diag-actions { display: flex; gap: 8px; margin: 12px 0; }
+      .tn-diag-btn { flex: 1; padding: 11px 12px; border-radius: 10px; border: 1px solid #8886; background: #8882; color: inherit; font-size: 14px; }
+      .tn-diag-btn-primary { font-weight: 700; background: #f4f4f422; border-color: #f4f4f466; }
+      .tn-diag-errors { margin-top: 10px; padding: 10px 11px; border: 1px solid #8a2a2a66; border-radius: 10px; background: #8a2a2a1a; }
+      .tn-diag-errors-title { font-size: 12.5px; margin: 0 0 6px; color: #f08b7b; }
+      .tn-diag-errors-pre { margin: 0; font-size: 11.5px; white-space: pre-wrap; word-break: break-all; }
+      .tn-diag-foot { font-size: 11.5px; opacity: .6; margin-top: 14px; text-align: center; }
     </style>
   </head>
   <body>

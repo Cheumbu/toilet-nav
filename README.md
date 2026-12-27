@@ -3,14 +3,14 @@
 [한국어 README](README.ko.md) · Source: `https://github.com/Cheumbu/toilet-nav` · Site: `https://cheumbu.github.io/toilet-nav/`
 
 > **Unofficial community project.** Not affiliated with or endorsed by Even Realities, OpenStreetMap, Seoul Metropolitan Government,
-> or any data provider. **Korea-first beta build (v0.2.0, data `2026.12.27.2`) — public repository and Pages only; not yet
-> uploaded to Even Hub.**
+> or any data provider. **Korea-first beta build (v0.2.1, data `2026.12.27.2`) — public repository and Pages, plus private
+> (not public) Even Hub builds v0.2.0 / v0.2.1 for testing on the author's own glasses.**
 
 **Toilet Nav** is a free, open-source companion app for Even Realities G2 smart glasses.
 The phone does the computing (through the Even Hub bridge); the glasses show a short list, distance and direction, and a tiny road sketch.
 No account, no ads, and **your exact location is never sent to or stored on a server**.
 
-## What it does (v0.2.0 G2 build)
+## What it does (v0.2.1 G2 build)
 
 1. **Nearest public toilets first** — sorted from the phone's location in Korea. Opening status is *hours-based*:
    derived from each facility's published schedule in its own timezone — *Hours-based open* / *Hours-based closed* /
@@ -26,7 +26,11 @@ No account, no ads, and **your exact location is never sent to or stored on a se
    location cannot be confirmed, the app says the region is not supported yet and does not fall back to a default city.
 5. **3 languages** — English, Korean and Japanese (glasses UI, store description). The phone language selects the language.
 6. **Web companion (source only, not in the G2 package)** — a separate Vite build (`npm run build:web`) keeps the
-   MapLibre GL JS + OpenFreeMap phone map for a later phase; it is not shipped in the v0.2.0 `.ehpk`.
+   MapLibre GL JS + OpenFreeMap phone map for a later phase; it is not shipped in the v0.2.1 `.ehpk`.
+7. **Phone diagnostic page (v0.2.1)** — the glasses are drawn through the bridge, so the phone WebView shows a status page
+   instead of a blank screen: bridge, glasses startup page, location, data, current glasses screen, events, and any error
+   message verbatim. **Move screen follow (v0.2.1):** redraws every ~8 m walked (accumulated from the last rendered position)
+   or when the heading turns ≥ 15°, keeping the remaining distance and the arrived / almost-there state.
 
 ## Architecture
 
@@ -167,7 +171,7 @@ Rebuilding data from the official sources is documented in [`docs/PIPELINE.md`](
 See [`PRIVACY.md`](PRIVACY.md) and the hosted [`privacy.html`](site/privacy.html).
 Short version: **exact location stays in phone memory; no account; no tracking;** requests go only to the static data host
 (`https://cheumbu.github.io`, fallback `https://cdn.jsdelivr.net`). The data host receives your IP address and the requested
-region pack path (a region code such as `kr`, not your exact position). The v0.2.0 G2 build does not call any map tile provider.
+region pack path (a region code such as `kr`, not your exact position). The v0.2.1 G2 build does not call any map tile provider.
 
 ## Contributing
 

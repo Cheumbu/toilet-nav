@@ -35,9 +35,11 @@ describe('app.json manifest (Even Hub)', () => {
     expect(appJson.supported_languages).toEqual([...I18N_LANG])
   })
 
-  it('version 0.2.0, min_app_version 2.2.10 (the floor for the APIs used)', () => {
-    expect(appJson.version).toBe('0.2.0')
+  it('version 0.2.1, min_app_version 2.2.10 (the floor for the APIs used)', () => {
+    expect(appJson.version).toBe('0.2.1')
     expect(appJson.min_app_version).toBe('2.2.10')
+    const pkg = JSON.parse(readFileSync(`${root}/package.json`, 'utf-8'))
+    expect(pkg.version).toBe(appJson.version)
   })
 
   it('network whitelist lists exactly two origins — GitHub Pages and jsDelivr (no tile provider in the G2 build)', () => {
