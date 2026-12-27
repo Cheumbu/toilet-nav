@@ -436,8 +436,9 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
   container.appendChild(root)
 
   let busy = false
-  // v0.6.3 LN-02 — 2단 전환은 저장되는 실제 모드다(기본값: 키가 있으면 'key', 없으면 'basic' — store 가 판단)
-  let mode: 'basic' | 'key' = deps.settings.mode
+  // v0.6.4 — 모드는 마운트 때 로컬 변수로 캡처하지 않는다. phone-diag 는 routingSettings.load() 전에 마운트되므로
+  //   캡처해 두면 기본값 'basic' 이 고정되고, load() 후 refresh() 해도 UI 가 매번 'basic' 으로 되돌아간다.
+  //   refresh() 가 언제나 deps.settings.mode(저장소의 최신값)를 직접 읽는다.
 
   function currentProvider(): ProviderId {
     return deps.settings.provider
@@ -450,6 +451,8 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
 
   function refresh(): void {
     const provider = currentProvider()
+    // v0.6.4 — 저장소의 최신 모드를 매번 읽는다(마운트 시점 캡처 값 사용 금지)
+    const mode = deps.settings.mode
     modeBasic.checked = mode === 'basic'
     modeKey.checked = mode === 'key'
     keyPanel.hidden = mode !== 'key'
@@ -494,16 +497,17 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
   }
   modeBasic.addEventListener('change', () => {
     modeBasic.checked = true
-    mode = 'basic'
-    refresh()
     // v0.6.3 — 모드 저장 + onChanged → 안경 플러그인이 진행 중인 외부 요청을 즉시 취소한다
-    void deps.settings.setMode('basic').then(() => deps.onChanged?.())
+    // v0.6.4 — setMode 는 state.mode 를 동기 반영하므로 바로 refresh() 해도 새 모드가 보인다
+    const saving = deps.settings.setMode('basic')
+    refresh()
+    void saving.then(() => deps.onChanged?.())
   })
   modeKey.addEventListener('change', () => {
     modeKey.checked = true
-    mode = 'key'
+    const saving = deps.settings.setMode('key')
     refresh()
-    void deps.settings.setMode('key').then(() => deps.onChanged?.())
+    void saving.then(() => deps.onChanged?.())
   })
   radioOrs.addEventListener('change', () => {
     radioOrs.checked = true
@@ -574,7 +578,7 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
       busy = false
       if (okProvider && okKey && okConsent) {
         keyInput.value = ''
-        mode = 'key'
+        // setKey 가 mode 를 'key' 로 저장·반영한다(v0.6.3) — refresh 가 저장소에서 그 값을 읽는다
         setStatus(T.saveOk, 'ok')
       } else {
         setStatus(T.saveFail, 'error')

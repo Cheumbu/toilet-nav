@@ -1,5 +1,9 @@
 # toilet-nav app — Even Hub app (G2 glasses UI + source-only web companion)
 
+> **v0.6.4** — hotfix: the walking-route mode is restored on a plugin restart. The phone routing view was mounted before
+> `routingSettings.load()` and captured the mount-time `deps.settings.mode` (default `basic`); `refresh()` now reads the store mode
+> directly, so a saved `key` mode (or saved `basic`) is what shows after boot.
+>
 > **v0.6.3** — stability patch from the 4-person feature audit: generation-staged offline saves (`beginReplacement` →
 > `putReplacementBundle` → `commitReplacement` / `abortReplacement`, old pack kept on failure/cancel/quota, operation-generation
 > checks), language buttons paused while saving, saved walking-route mode (`tn.routing.v1.mode`, 0 external calls in `basic` mode,
@@ -232,6 +236,7 @@ app/
 - Actual G2 glyph count per line, line wrapping, and the 999-byte simulator
 - Long-press back from detail and double-tap exit on a real G2 device; `.ehpk` install and the lock-screen test
 - OpenFreeMap tiles/glyphs/sprites CORS and MapLibre WebGL performance on a phone (web companion only)
+- v0.6.4 on device: save a key, choose `본인 키로 실제 도보 경로`, close and reopen the plugin — the radio stays on key mode with the key panel open (saved basic stays basic).
 - v0.6.3 on device: re-saving a nearby pin while offline / changing language mid-save (previous pin kept, language buttons disabled
   with the note), `기본 직선 안내` with a saved key making 0 routing requests, switching to basic during an in-flight request, the
   storage-degraded banner, and the new-tab info links.

@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.6.4] — 2026-12-28 (data `2026.12.27.4`, unchanged) — hotfix: walking-route mode survives a plugin restart (Beta)
+
+Beta build (uploaded to Even Hub and promoted to Beta in place of 0.6.3; no Public submission, no forum post, the
+`Privacy and terms` public phone number stays blank by the owner's decision — SEC-03). Data tag `data-2026.12.27.4`,
+site data (`odbl/`, `public-seoul/`, `roads/`) and gesture contract v1 are unchanged. Privacy policy content unchanged
+(`PRIVACY.md` / `site/privacy.html` stay at v0.6.3, straight-line behaviour unchanged).
+
+### Fix
+- **Boot-order bug — the walking-route radio fell back to `기본 직선 안내` on every plugin restart** (owner report, 2026-12-28 01:18):
+  `phone-diag` mounts the walking-route section (`mountPhoneRoutingSettings`) **before** `await routingSettings.load()`
+  (the Even Hub bridge arrives later in `main.ts`), and the view had captured `let mode = deps.settings.mode` at mount time —
+  the default `'basic'` — then `refresh()` read that stale local variable instead of the store. After `load()` restored the saved
+  key and `mode: 'key'`, `refreshRouting()` → `refresh()` still wrote `basic` back to the radios, so the saved mode was never shown
+  (and the key panel stayed collapsed) until the user re-selected it.
+  - `app/src/phone-routing-settings.ts`: removed the mount-time `mode` capture; `refresh()` now reads `deps.settings.mode` on every
+    call. The `modeBasic` / `modeKey` change handlers call `deps.settings.setMode(...)` (which updates `state.mode` synchronously)
+    and then `refresh()`, and `saveBtn` no longer writes a local `mode = 'key'` (`setKey` already stores and sets `mode: 'key'`).
+  - Checked the other settings fields read after `load()` + `refresh()`: `provider`, `consent` (checkbox), key masking / saved banner /
+    delete button and `dailyCount` were already read from `deps.settings` on every `refresh()`, and `phone-road-packs.ts` reads
+    `deps.settings.autoLive` live — `mode` was the only stale capture.
+- **Regression tests** (`app/tests/v064-regression.test.ts`, 6 tests): mount with an empty store first (mode `basic`), then
+  `attachStorage` + `await load()` + `view.refresh()` — a saved key with `mode: 'key'` gives `modeKey.checked === true`,
+  `modeBasic.checked === false`, `keyPanel.hidden === false`; a key-only install with no saved mode restores `'key'` (old-install
+  compatibility); a saved `'basic'` stays basic with the key kept; after load+refresh `provider` (TMAP radio + link), `consent`
+  checkbox, key line and `오늘 사용 N / 50` all reflect the stored values; changing the radio persists `tn.routing.v1.mode` and
+  survives a fresh store boot; the `mountPhoneDiag` + `diag.refreshRouting()` path shows the saved key mode.
+
+### Version alignment `0.6.4`
+- `app/app.json` · `app/package.json` · `app/package-lock.json` · `app/src/config.ts` `APP_VERSION` · `.github/workflows/ci.yml`
+  label (**52 files / 678 tests**) · `README.md` · `README.ko.md` · `app/README.md` · `docs/ARCHITECTURE.md` (9i) ·
+  `docs/DEPLOYMENT.md` · `docs/EVEN_HUB_SUBMISSION_CHECKLIST.md` · `site/index.html` · `CHANGELOG.md` (this section).
+- Even Hub Store listing description refreshed for v0.6.4 Beta (save only — not submitted for Public review).
+- Verification: `tsc --noEmit` 0 errors · **vitest 52 files / 678 tests** (was 51 / 672; new `v064-regression` 6) · `vite build` OK ·
+  `build:web` OK · Python `unittest` 62/62 OK · `verify_layer_separation.py` 0 problems · `audit_public_repo.py` 0 hits ·
+  `.ehpk` `build/toilet-nav-v0.6.4.ehpk`.
+
 ## [0.6.3] — 2026-12-28 (data `2026.12.27.4`, unchanged) — stability patch from the 4-person feature audit (P0 ×7 + core P1/UX + doc alignment) (Beta)
 
 Beta build (uploaded to Even Hub and promoted to Beta in place of 0.6.2; no Public submission, no forum post, the

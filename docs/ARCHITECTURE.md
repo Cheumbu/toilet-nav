@@ -181,6 +181,14 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
     `ui-lang.ts` serialises saves with last-selection-wins coalescing. `diag-i18n.ts`: `langAuto` → `자동 (시스템 언어)`, new
     `langBusyNote`; units `MiB` and the verb `저장` throughout.
 
+9i. **v0.6.4 hotfix (walking-route mode restored on restart)** — `phone-diag.ts` mounts the walking-route section before
+    `routingSettings.load()` (the bridge arrives later in `main.ts`). `phone-routing-settings.ts` no longer captures
+    `deps.settings.mode` at mount (`let mode = deps.settings.mode`, default `'basic'`); `refresh()` reads `deps.settings.mode`
+    directly on every call. The `modeBasic` / `modeKey` change handlers call `deps.settings.setMode(...)` (synchronous state
+    update, then host write) followed by `refresh()`, and `saveBtn` relies on `setKey` setting `mode: 'key'` instead of a local
+    variable. `provider`, `consent`, key masking and `dailyCount` were already read live from the store; `phone-road-packs.ts`
+    reads `deps.settings.autoLive` live. Regression tests: `app/tests/v064-regression.test.ts`.
+
 9c. **Loading screen 1안 (v0.5.3)** — 1 image container `loadingArt` (96×110 4-bit pin + restroom pictogram + ripples, x=240, y=12;
     `loading-art.ts`, 5,280 B) + 5 centred text containers: app name (y=122 tc4) · loading dots (y=154 tc3, capture — `● ○ ○` →
     `○ ● ○` → `○ ○ ●` every 600 ms via `textContainerUpgrade`) · v0.5.2 notice 2 lines (y=186/213 tc3) · hint (y=252 tc1). Every text

@@ -1,7 +1,7 @@
 {
   "name": "toilet-nav-app",
   "private": true,
-  "version": "0.6.3",
+  "version": "0.6.4",
   "license": "MIT",
   "type": "module",
   "description": "Toilet Nav — public toilet finder for Even Realities G2 (glasses UI + source-only web companion)",
