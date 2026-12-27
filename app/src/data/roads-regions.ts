@@ -179,12 +179,40 @@ export interface StoredRoadPackMeta {
   downloadedAt: number
 }
 
-/** v0.6.0 — 도시 다운로드 staging 기록(실패·중단 시 고아 번들 정리 판단용) */
+/**
+ * v0.6.0 — 도시 다운로드 staging 기록(실패·중단 시 고아 번들 정리 판단용).
+ * v0.6.3 — 세대별 staging: `id` 는 세대별 staging id(`<논리 id>#stg-<n>`), `logicalId` 는 확정 팩의 논리 id,
+ * `operationId` 는 작업 세대 번호다. 확정 팩(`meta`)은 확정(commit) 전까지 그대로 보존된다.
+ */
 export interface StagingRecord {
   id: string
+  logicalId?: string
+  operationId?: number
   startedAt: number
   bytes: number
   files: number
+}
+
+/** v0.6.3 — 세대별 staging 교체 작업 손잡이. `operationId` 로 같은 id 의 이전 작업과 구분한다. */
+export interface ReplacementHandle {
+  /** 확정 팩의 논리 id (도시 id · `local-pin:*`) */
+  id: string
+  /** 이번 작업 세대만의 staging 팩 id (`<id>#stg-<n>`) */
+  stagingId: string
+  /** 작업 세대 번호 — 늦은 abort·쓰기가 새 작업을 건드리지 못하게 한다 */
+  operationId: number
+}
+
+/** 세대 staging id 의 구분 표식 */
+export const STAGING_ID_MARK = '#stg-'
+export function isStagingPackId(id: string): boolean {
+  return typeof id === 'string' && id.includes(STAGING_ID_MARK)
+}
+
+let replacementSeq = 0
+function nextReplacementId(id: string): { stagingId: string; operationId: number } {
+  replacementSeq += 1
+  return { stagingId: `${id}${STAGING_ID_MARK}${replacementSeq}`, operationId: replacementSeq }
 }
 
 /** 이 시간(1시간)을 넘긴 staging 은 앱이 중간에 종료된 것으로 보고 정리한다 */
@@ -201,12 +229,17 @@ export interface OfflineRoadPackStore {
   getBundle(id: string, file: string): Promise<Uint8Array | null>
   putMeta(meta: StoredRoadPackMeta): Promise<void>
   deletePack(id: string): Promise<void>
-  /** v0.6.0 — staging 시작: 같은 도시의 이전 번들·확정 메타를 지우고 미완료 표시를 남긴다 */
-  beginPack?(id: string, now?: number): Promise<void>
-  /** v0.6.0 — staging 확정: 메타를 쓰고 미완료 표시를 지운다(원자적 트랜잭션) */
-  commitPack?(meta: StoredRoadPackMeta): Promise<void>
-  /** v0.6.0 — 중단·실패 정리: 이 도시의 번들·메타·staging 을 지운다 */
-  abortPack?(id: string): Promise<void>
+  /**
+   * v0.6.3 — 세대별 staging 시작: 기존 확정 팩(번들·메타)은 **그대로 두고** 이번 세대의 staging 만 연다.
+   * `beginPack` 처럼 먼저 지우지 않으므로, 이어지는 저장이 실패·취소·용량 초과로 끝나도 기존 팩이 남는다.
+   */
+  beginReplacement(id: string, now?: number): Promise<ReplacementHandle>
+  /** v0.6.3 — 이번 세대의 staging 에 번들 저장(세대가 바뀌었으면 거부) */
+  putReplacementBundle(handle: ReplacementHandle, file: string, bytes: Uint8Array): Promise<void>
+  /** v0.6.3 — 이번 세대 staging 을 확정 팩으로 원자적 승격(이전 확정 번들 정리 + 새 번들 이동 + 메타 갱신) */
+  commitReplacement(handle: ReplacementHandle, meta: StoredRoadPackMeta): Promise<void>
+  /** v0.6.3 — 이번 세대의 staging 만 정리 — 기존 확정 팩은 절대 건드리지 않는다 */
+  abortReplacement(handle: ReplacementHandle): Promise<void>
   /** v0.6.0 — 메타 없는 고아 번들·오래된 staging 정리 → 비운 바이트 */
   cleanupOrphans?(now?: number): Promise<number>
   bytesUsed(): Promise<number>
@@ -248,6 +281,7 @@ export class MemoryOfflineRoadPackStore implements OfflineRoadPackStore {
   private sizes = new Map<string, number>()
   private meta = new Map<string, StoredRoadPackMeta>()
   private staging = new Map<string, StagingRecord>()
+  private activeOps = new Map<string, number>()
   private used = 0
 
   constructor(maxBytes = OFFLINE_ROADS_MAX_BYTES) {
@@ -264,7 +298,10 @@ export class MemoryOfflineRoadPackStore implements OfflineRoadPackStore {
 
   async putBundle(id: string, file: string, bytes: Uint8Array): Promise<void> {
     const k = packKey(id, file)
+    if (isStagingPackId(id) && !this.staging.has(id)) throw new Error('staging is not active')
     const prev = this.sizes.get(k) ?? 0
+    // v0.6.3 — 세대 staging 은 기존 확정 팩과 동시에 존재한다(용량은 둘 다 합산).
+    // 동시 보관 공간이 부족하면 저장을 거절하고 기존 팩은 그대로 둔다.
     if (this.used - prev + bytes.byteLength > this.maxBytes) throw new OfflineStorageFullError()
     this.blobs.set(k, bytes.slice())
     this.sizes.set(k, bytes.byteLength)
@@ -297,27 +334,72 @@ export class MemoryOfflineRoadPackStore implements OfflineRoadPackStore {
     return freed
   }
 
-  async beginPack(id: string, nowMs: number = Date.now()): Promise<void> {
-    this.removeBundles(id)
-    this.meta.delete(id)
-    this.staging.set(id, { id, startedAt: nowMs, bytes: 0, files: 0 })
+  /** v0.6.3 — 세대별 staging 시작: 이전 확정 팩·메타는 그대로 보존한다 */
+  async beginReplacement(id: string, nowMs: number = Date.now()): Promise<ReplacementHandle> {
+    const { stagingId, operationId } = nextReplacementId(id)
+    // 같은 논리 id 의 이전 미완료 staging 세대만 정리한다(확정 팩은 그대로)
+    for (const [sid, rec] of [...this.staging.entries()]) {
+      if (sid === stagingId) continue
+      if (rec.logicalId === id) {
+        this.removeBundles(sid)
+        this.staging.delete(sid)
+      }
+    }
+    this.staging.set(stagingId, { id: stagingId, logicalId: id, operationId, startedAt: nowMs, bytes: 0, files: 0 })
+    this.activeOps.set(id, operationId)
+    return { id, stagingId, operationId }
   }
 
-  async commitPack(meta: StoredRoadPackMeta): Promise<void> {
-    this.meta.set(meta.id, { ...meta, files: [...meta.files] })
-    this.staging.delete(meta.id)
+  async putReplacementBundle(handle: ReplacementHandle, file: string, bytes: Uint8Array): Promise<void> {
+    if (this.activeOps.get(handle.id) !== handle.operationId) throw new Error('replacement is no longer active')
+    await this.putBundle(handle.stagingId, file, bytes)
   }
 
-  async abortPack(id: string): Promise<void> {
-    this.removeBundles(id)
-    this.meta.delete(id)
-    this.staging.delete(id)
+  async commitReplacement(handle: ReplacementHandle, meta: StoredRoadPackMeta): Promise<void> {
+    if (this.activeOps.get(handle.id) !== handle.operationId) throw new Error('replacement is no longer active')
+    // 모든 staged 번들이 있는지 먼저 확인한다
+    let newBytes = 0
+    const staged: Array<{ file: string; data: Uint8Array }> = []
+    for (const file of meta.files) {
+      const data = this.blobs.get(packKey(handle.stagingId, file))
+      if (!data) throw new Error('missing staged bundle')
+      staged.push({ file, data })
+      newBytes += data.byteLength
+    }
+    // 이전 확정 팩 번들 정리 → 새 번들을 논리 id 로 이동(총 용량은 staging 이 이미 포함)
+    this.removeBundles(handle.id)
+    for (const { file, data } of staged) {
+      const src = packKey(handle.stagingId, file)
+      this.blobs.delete(src)
+      this.sizes.delete(src)
+      const dst = packKey(handle.id, file)
+      this.blobs.set(dst, data)
+      this.sizes.set(dst, data.byteLength)
+    }
+    this.meta.set(handle.id, { ...meta, id: handle.id, files: [...meta.files], bytes: newBytes })
+    this.staging.delete(handle.stagingId)
+    this.staging.delete(handle.id)
+    this.activeOps.delete(handle.id)
+  }
+
+  async abortReplacement(handle: ReplacementHandle): Promise<void> {
+    // 이번 작업 세대의 staging 만 지운다 — 확정 팩(논리 id)은 절대 건드리지 않는다
+    this.removeBundles(handle.stagingId)
+    this.staging.delete(handle.stagingId)
+    if (this.activeOps.get(handle.id) === handle.operationId) this.activeOps.delete(handle.id)
   }
 
   async deletePack(id: string): Promise<void> {
     this.removeBundles(id)
     this.meta.delete(id)
     this.staging.delete(id)
+    for (const [sid, rec] of [...this.staging.entries()]) {
+      if (rec.logicalId === id) {
+        this.removeBundles(sid)
+        this.staging.delete(sid)
+      }
+    }
+    this.activeOps.delete(id)
   }
 
   async cleanupOrphans(nowMs: number = Date.now()): Promise<number> {
@@ -421,7 +503,9 @@ class BundleCursorWalker {
  *
  *  - v0.5.x 는 `putBundle` 마다 `blobs` 전체(최대 50 MiB)를 `getAll()` 하고 `bytes.slice()` 로 복사했다(BUG-05).
  *    v0.6.0 은 `stats` 카운터 한 건과 `bundle_meta` 한 건만 읽어 용량을 판정하고, 복사 없이 저장한다.
- *  - `deletePack`·`beginPack`·`abortPack` 은 `by_pack` 인덱스 커서로 그 도시 번들만 지운다(전체 키 조회 없음).
+ *  - `deletePack`·`abortReplacement` 은 `by_pack` 인덱스 커서로 그 팩 id 의 번들만 지운다(전체 키 조회 없음).
+ *  - v0.6.3 세대별 staging: `beginReplacement` → `putReplacementBundle` → `commitReplacement` / `abortReplacement`.
+ *    확정 메타(`meta`)와 기존 번들은 commit 전까지 그대로 남고, `staging` 레코드는 세대별 staging id(`<id>#stg-<n>`)로 둔다.
  *  - v1 → v2 마이그레이션: onupgradeneeded 에서 `blobs` 커서를 돌며 `bundle_meta`·`stats` 를 구축한다(무손실).
  */
 export class IndexedDbOfflineRoadPackStore implements OfflineRoadPackStore {
@@ -429,6 +513,7 @@ export class IndexedDbOfflineRoadPackStore implements OfflineRoadPackStore {
   readonly maxBytes: number
   private db: IDBDatabase | null = null
   private dbPromise: Promise<IDBDatabase> | null = null
+  private activeOps = new Map<string, number>()
 
   constructor(private factory: IDBFactory, maxBytes = OFFLINE_ROADS_MAX_BYTES, private dbName: string = OFFLINE_ROADS_DB_NAME) {
     this.maxBytes = maxBytes
@@ -575,20 +660,30 @@ export class IndexedDbOfflineRoadPackStore implements OfflineRoadPackStore {
     const bundleMeta = tx.objectStore(OFF_STORE_BUNDLE_META)
     const stagingStore = tx.objectStore(OFF_STORE_STAGING)
     const statsStore = tx.objectStore(OFF_STORE_STATS)
+    // v0.6.3 — 세대 staging 은 살아 있는 staging 기록이 있을 때만 쓴다(취소·대체 뒤 늦은 쓰기 거부 — NEW-01)
+    const stg = (await reqToPromise(stagingStore.get(id))) as StagingRecord | undefined
+    if (isStagingPackId(id) && !stg) throw new Error('staging is not active')
     const prev = (await reqToPromise(bundleMeta.get(k))) as BundleMetaRecord | undefined
     const prevSize = prev ? prev.size : 0
     const st = ((await reqToPromise(statsStore.get(OFF_STATS_KEY))) as OfflineStatsRecord | undefined) ?? {
       ...st0,
       packBytes: { ...st0.packBytes },
     }
-    if (st.bytesUsed - prevSize + incoming > this.maxBytes) throw new OfflineStorageFullError()
+    // v0.6.3 — staging 은 기존 확정 팩과 동시에 보관된다. 둘 다 합친 용량이 상한을 넘으면 거절(기존 유지).
+    if (st.bytesUsed - prevSize + incoming > this.maxBytes) {
+      try {
+        tx.abort()
+      } catch {
+        /* ignore */
+      }
+      throw new OfflineStorageFullError()
+    }
     st.packBytes = { ...st.packBytes }
     st.bytesUsed = st.bytesUsed - prevSize + incoming
     st.packBytes[id] = Math.max(0, (st.packBytes[id] ?? 0) - prevSize) + incoming
     const rec: OfflineBlobRecord = { k, id, file, size: incoming, bytes }
     blobs.put(rec)
     bundleMeta.put({ k, id, file, size: incoming } satisfies BundleMetaRecord)
-    const stg = (await reqToPromise(stagingStore.get(id))) as StagingRecord | undefined
     if (stg) {
       stagingStore.put({
         ...stg,
@@ -615,44 +710,111 @@ export class IndexedDbOfflineRoadPackStore implements OfflineRoadPackStore {
     await txDone(tx)
   }
 
-  async beginPack(id: string, nowMs: number = Date.now()): Promise<void> {
+  /**
+   * v0.6.3 — 세대별 staging 시작: 기존 확정 팩(번들·메타)은 **그대로 두고** 이번 세대의 staging 만 연다.
+   * 같은 논리 id 의 이전 미완료 staging 세대는 정리하되, 확정 팩과 메타는 건드리지 않는다.
+   */
+  async beginReplacement(id: string, nowMs: number = Date.now()): Promise<ReplacementHandle> {
+    const db = await this.open()
+    await this.ensureStats(db)
+    const { stagingId, operationId } = nextReplacementId(id)
+    const tx = db.transaction(
+      [OFF_STORE_BLOBS, OFF_STORE_BUNDLE_META, OFF_STORE_META, OFF_STORE_STAGING, OFF_STORE_STATS],
+      'readwrite',
+    )
+    const stagingStore = tx.objectStore(OFF_STORE_STAGING)
+    const statsStore = tx.objectStore(OFF_STORE_STATS)
+    const st = (await reqToPromise(statsStore.get(OFF_STATS_KEY))) as OfflineStatsRecord | undefined
+    const stagings = (await reqToPromise(stagingStore.getAll())) as StagingRecord[]
+    for (const old of stagings) {
+      if (old.id === stagingId) continue
+      if (old.logicalId === id) {
+        await this.purgeBundlesInTx(tx, old.id, st)
+        stagingStore.delete(old.id)
+      }
+    }
+    stagingStore.put({ id: stagingId, logicalId: id, operationId, startedAt: nowMs, bytes: 0, files: 0 } satisfies StagingRecord)
+    if (st) statsStore.put(st)
+    await txDone(tx)
+    this.activeOps.set(id, operationId)
+    return { id, stagingId, operationId }
+  }
+
+  async putReplacementBundle(handle: ReplacementHandle, file: string, bytes: Uint8Array): Promise<void> {
+    if (this.activeOps.get(handle.id) !== handle.operationId) throw new Error('replacement is no longer active')
+    await this.putBundle(handle.stagingId, file, bytes)
+  }
+
+  async commitReplacement(handle: ReplacementHandle, meta: StoredRoadPackMeta): Promise<void> {
+    if (this.activeOps.get(handle.id) !== handle.operationId) throw new Error('replacement is no longer active')
     const db = await this.open()
     await this.ensureStats(db)
     const tx = db.transaction(
       [OFF_STORE_BLOBS, OFF_STORE_BUNDLE_META, OFF_STORE_META, OFF_STORE_STAGING, OFF_STORE_STATS],
       'readwrite',
     )
+    const blobs = tx.objectStore(OFF_STORE_BLOBS)
+    const bundleMeta = tx.objectStore(OFF_STORE_BUNDLE_META)
+    const metaStore = tx.objectStore(OFF_STORE_META)
+    const stagingStore = tx.objectStore(OFF_STORE_STAGING)
     const statsStore = tx.objectStore(OFF_STORE_STATS)
     const st = (await reqToPromise(statsStore.get(OFF_STATS_KEY))) as OfflineStatsRecord | undefined
-    await this.purgeBundlesInTx(tx, id, st)
-    tx.objectStore(OFF_STORE_META).delete(id)
-    tx.objectStore(OFF_STORE_STAGING).put({ id, startedAt: nowMs, bytes: 0, files: 0 } satisfies StagingRecord)
-    if (st) statsStore.put(st)
+    // 모든 staged 번들이 있는지 먼저 확인한다(원자성 — 중간 실패 시 확정 팩을 건드리지 않는다)
+    const staged: OfflineBlobRecord[] = []
+    for (const file of meta.files) {
+      const rec = (await reqToPromise(blobs.get(packKey(handle.stagingId, file)))) as OfflineBlobRecord | undefined
+      if (!rec) {
+        try {
+          tx.abort()
+        } catch {
+          /* ignore */
+        }
+        throw new Error('missing staged bundle')
+      }
+      staged.push(rec)
+    }
+    // 이전 확정 팩 번들 정리 → 새 번들을 논리 id 로 이동(원자적 한 트랜잭션)
+    await this.purgeBundlesInTx(tx, handle.id, st)
+    let newBytes = 0
+    for (const rec of staged) {
+      const srcKey = rec.k
+      const dstKey = packKey(handle.id, rec.file)
+      blobs.put({ k: dstKey, id: handle.id, file: rec.file, size: rec.size, bytes: rec.bytes } satisfies OfflineBlobRecord)
+      bundleMeta.put({ k: dstKey, id: handle.id, file: rec.file, size: rec.size } satisfies BundleMetaRecord)
+      blobs.delete(srcKey)
+      bundleMeta.delete(srcKey)
+      newBytes += rec.size
+    }
+    if (st) {
+      st.packBytes = { ...st.packBytes }
+      delete st.packBytes[handle.stagingId]
+      st.packBytes[handle.id] = newBytes
+      st.bytesUsed = Math.max(0, st.bytesUsed)
+      statsStore.put(st)
+    }
+    metaStore.put({ ...meta, id: handle.id, files: [...meta.files], bytes: newBytes })
+    stagingStore.delete(handle.stagingId)
+    stagingStore.delete(handle.id)
     await txDone(tx)
+    this.activeOps.delete(handle.id)
   }
 
-  async commitPack(meta: StoredRoadPackMeta): Promise<void> {
-    const db = await this.open()
-    const tx = db.transaction([OFF_STORE_META, OFF_STORE_STAGING], 'readwrite')
-    tx.objectStore(OFF_STORE_META).put({ ...meta, files: [...meta.files] })
-    tx.objectStore(OFF_STORE_STAGING).delete(meta.id)
-    await txDone(tx)
-  }
-
-  async abortPack(id: string): Promise<void> {
+  async abortReplacement(handle: ReplacementHandle): Promise<void> {
+    // 이번 작업 세대의 staging 만 지운다 — 확정 팩(논리 id)은 절대 건드리지 않는다
     const db = await this.open()
     await this.ensureStats(db)
     const tx = db.transaction(
-      [OFF_STORE_BLOBS, OFF_STORE_BUNDLE_META, OFF_STORE_META, OFF_STORE_STAGING, OFF_STORE_STATS],
+      [OFF_STORE_BLOBS, OFF_STORE_BUNDLE_META, OFF_STORE_STAGING, OFF_STORE_STATS],
       'readwrite',
     )
+    const stagingStore = tx.objectStore(OFF_STORE_STAGING)
     const statsStore = tx.objectStore(OFF_STORE_STATS)
     const st = (await reqToPromise(statsStore.get(OFF_STATS_KEY))) as OfflineStatsRecord | undefined
-    await this.purgeBundlesInTx(tx, id, st)
-    tx.objectStore(OFF_STORE_META).delete(id)
-    tx.objectStore(OFF_STORE_STAGING).delete(id)
+    await this.purgeBundlesInTx(tx, handle.stagingId, st)
+    stagingStore.delete(handle.stagingId)
     if (st) statsStore.put(st)
     await txDone(tx)
+    if (this.activeOps.get(handle.id) === handle.operationId) this.activeOps.delete(handle.id)
   }
 
   async deletePack(id: string): Promise<void> {
@@ -667,8 +829,18 @@ export class IndexedDbOfflineRoadPackStore implements OfflineRoadPackStore {
     await this.purgeBundlesInTx(tx, id, st)
     tx.objectStore(OFF_STORE_META).delete(id)
     tx.objectStore(OFF_STORE_STAGING).delete(id)
+    // 같은 논리 id 의 미완료 staging 세대도 함께 정리
+    const stagings = (await reqToPromise(tx.objectStore(OFF_STORE_STAGING).getAll())) as StagingRecord[]
+    for (const old of stagings) {
+      if (old.id === id) continue
+      if (old.logicalId === id) {
+        await this.purgeBundlesInTx(tx, old.id, st)
+        tx.objectStore(OFF_STORE_STAGING).delete(old.id)
+      }
+    }
     if (st) statsStore.put(st)
     await txDone(tx)
+    this.activeOps.delete(id)
   }
 
   /**
@@ -731,10 +903,14 @@ export class IndexedDbOfflineRoadPackStore implements OfflineRoadPackStore {
 /**
  * v0.6.0 — IndexedDB 접근 불가·손상 시 메모리 저장소로 내려 실행하는 강등 래퍼.
  * 용량 부족(OfflineStorageFullError·QuotaExceededError)은 강등하지 않고 그대로 알린다(저장 공간 부족 안내).
+ * v0.6.3 — (1) 비쿼터 오류는 **한 번 제한 재시도**한 뒤에만 강등한다(일시 오류 보호).
+ *           (2) 강등 상태(`isDegraded`·`kind === 'memory'`)는 UI 가 경고 배너로 알린다(무고지 강등 금지).
+ *           (3) 세대별 staging 교체는 폴백 저장소에서도 이어 쓸 수 있게 작업 세대별 손잡이를 옮긴다.
  */
 export class ResilientOfflineRoadPackStore implements OfflineRoadPackStore {
   readonly maxBytes: number
   private degraded = false
+  private fallbackHandles = new Map<number, ReplacementHandle>()
   get isDegraded(): boolean {
     return this.degraded
   }
@@ -746,21 +922,36 @@ export class ResilientOfflineRoadPackStore implements OfflineRoadPackStore {
     this.maxBytes = primary.maxBytes
   }
 
-  private async run<T>(op: (s: OfflineRoadPackStore) => Promise<T>): Promise<T> {
+  private async run<T>(op: (s: OfflineRoadPackStore, onPrimary: boolean) => Promise<T>): Promise<T> {
     if (!this.degraded) {
       try {
-        return await op(this.primary)
+        return await op(this.primary, true)
       } catch (e) {
         if (isStorageFullError(e)) throw e
-        this.degraded = true
+        // 일시 오류 제한 재시도 — 한 번 더 시도하고, 그래도 실패하면 그때만 메모리로 강등한다
         try {
-          this.primary.close?.()
-        } catch {
-          /* ignore */
+          return await op(this.primary, true)
+        } catch (e2) {
+          if (isStorageFullError(e2)) throw e2
+          this.degraded = true
+          try {
+            this.primary.close?.()
+          } catch {
+            /* ignore */
+          }
         }
       }
     }
-    return op(this.fallback)
+    return op(this.fallback, false)
+  }
+
+  private async fallbackHandleFor(handle: ReplacementHandle): Promise<ReplacementHandle> {
+    let h = this.fallbackHandles.get(handle.operationId)
+    if (!h) {
+      h = await this.fallback.beginReplacement(handle.id)
+      this.fallbackHandles.set(handle.operationId, h)
+    }
+    return h
   }
 
   getMeta(id: string): Promise<StoredRoadPackMeta | null> {
@@ -781,14 +972,29 @@ export class ResilientOfflineRoadPackStore implements OfflineRoadPackStore {
   deletePack(id: string): Promise<void> {
     return this.run((s) => s.deletePack(id))
   }
-  beginPack(id: string, now?: number): Promise<void> {
-    return this.run((s) => (s.beginPack ? s.beginPack(id, now) : s.deletePack(id)))
+  beginReplacement(id: string, now?: number): Promise<ReplacementHandle> {
+    return this.run((s) => s.beginReplacement(id, now))
   }
-  commitPack(meta: StoredRoadPackMeta): Promise<void> {
-    return this.run((s) => (s.commitPack ? s.commitPack(meta) : s.putMeta(meta)))
+  putReplacementBundle(handle: ReplacementHandle, file: string, bytes: Uint8Array): Promise<void> {
+    return this.run(async (s, onPrimary) => {
+      const h = onPrimary ? handle : await this.fallbackHandleFor(handle)
+      return s.putReplacementBundle(h, file, bytes)
+    })
   }
-  abortPack(id: string): Promise<void> {
-    return this.run((s) => (s.abortPack ? s.abortPack(id) : s.deletePack(id)))
+  commitReplacement(handle: ReplacementHandle, meta: StoredRoadPackMeta): Promise<void> {
+    return this.run(async (s, onPrimary) => {
+      const h = onPrimary ? handle : (this.fallbackHandles.get(handle.operationId) ?? (await this.fallbackHandleFor(handle)))
+      await s.commitReplacement(h, meta)
+      this.fallbackHandles.delete(handle.operationId)
+    })
+  }
+  abortReplacement(handle: ReplacementHandle): Promise<void> {
+    return this.run(async (s, onPrimary) => {
+      const h = onPrimary ? handle : this.fallbackHandles.get(handle.operationId)
+      if (!h) return
+      await s.abortReplacement(h)
+      this.fallbackHandles.delete(handle.operationId)
+    })
   }
   cleanupOrphans(now?: number): Promise<number> {
     return this.run((s) => (s.cleanupOrphans ? s.cleanupOrphans(now) : Promise.resolve(0)))

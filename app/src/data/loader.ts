@@ -719,7 +719,7 @@ export class ToiletDataLoader {
 
   /**
    * v0.6.2 — 현재 위치 주변 3×3 z13 도로 타일을 오프라인 저장소에 `local-pin:{latGrid}:{lonGrid}` 핀으로 저장.
-   *  - 동시성 ≤2 · 타일당 8초 타임아웃 · 원자적 staging(beginPack → putBundle → commitPack / 실패 abortPack)
+   *  - 동시성 ≤2 · 타일당 8초 타임아웃 · 세대별 staging(beginReplacement → putReplacementBundle → commitReplacement / 실패 abortReplacement)
    *  - 용량 초과(`OfflineStorageFullError`/`QuotaExceededError`)는 그대로 올린다(호출부가 안내).
    */
   async saveLocalPinAround(
@@ -772,8 +772,10 @@ export class ToiletDataLoader {
   async loadRoadLinesAround(lat: number, lon: number, opts: RoadLinesOpts = {}): Promise<RoadLine[] | null> {
     if (isKorea(lat, lon)) {
       const kr = await this.loadKrRoadLines(lat, lon)
-      if (kr !== null) return kr
-      // 한국 기본 팩을 아예 못 받았으면(매니페스트·번들 실패) 저장된 핀·실시간으로 내려간다
+      // v0.6.3 LP-02 — 한국 팩이 빈 배열 `[]`(번들 전부 실패·수록 도로 0)일 때도 상위 폴백을 허용한다
+      // (loadKrRoadLines 의 반환 계약은 그대로 — null 은 매니페스트·예외 실패, [] 는 빈 결과).
+      if (kr !== null && kr.length > 0) return kr
+      // 한국 기본 팩을 못 받았거나 비어 있으면 오프라인 팩 · 저장한 핀 · 실시간으로 내려간다
     }
     if (opts.signal?.aborted) return null
     try {

@@ -436,7 +436,8 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
   container.appendChild(root)
 
   let busy = false
-  let mode: 'basic' | 'key' = deps.settings.snapshot().hasKey.ors || deps.settings.snapshot().hasKey.tmap ? 'key' : 'basic'
+  // v0.6.3 LN-02 — 2단 전환은 저장되는 실제 모드다(기본값: 키가 있으면 'key', 없으면 'basic' — store 가 판단)
+  let mode: 'basic' | 'key' = deps.settings.mode
 
   function currentProvider(): ProviderId {
     return deps.settings.provider
@@ -495,13 +496,14 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
     modeBasic.checked = true
     mode = 'basic'
     refresh()
-    deps.onChanged?.()
+    // v0.6.3 — 모드 저장 + onChanged → 안경 플러그인이 진행 중인 외부 요청을 즉시 취소한다
+    void deps.settings.setMode('basic').then(() => deps.onChanged?.())
   })
   modeKey.addEventListener('change', () => {
     modeKey.checked = true
     mode = 'key'
     refresh()
-    deps.onChanged?.()
+    void deps.settings.setMode('key').then(() => deps.onChanged?.())
   })
   radioOrs.addEventListener('change', () => {
     radioOrs.checked = true

@@ -119,7 +119,11 @@ export async function bootG2(): Promise<void> {
       settings: routingSettings,
       manager: routingManager,
       lang: effectiveLang,
-      onChanged: () => diagRef.current?.refreshRouting(),
+      // v0.6.3 LN-02 — 도보 경로 모드가 'basic' 으로 바뀌면 안경 쪽 진행 중 요청을 즉시 취소한다
+      onChanged: () => {
+        diagRef.current?.refreshRouting()
+        void pluginRef.current?.applyRoutingMode()
+      },
     },
     roadPacks: {
       loadCatalog: () => loader.loadRoadsRegionsManifest(),
@@ -158,8 +162,13 @@ export async function bootG2(): Promise<void> {
     diagRef.current.refreshRoadPacks()
   }
 
-  /** 언어 선택 변경 — 저장(선택) + 폰 전체 즉시 재렌더 + G2 안경 화면 즉시 반영 */
+  /**
+   * 언어 선택 변경 — 저장(선택) + 폰 전체 즉시 재렌더 + G2 안경 화면 즉시 반영
+   * v0.6.3 LN-01 — 저장·다운로드 진행 중에는 remount 하지 않는다(remount 의 destroy → abortPack 으로 인한 소실 방지).
+   * 폰의 언어 버튼은 진행 중 비활성화되고(phone-diag), 여기서도 보류를 한 번 더 막는다.
+   */
   const changeLanguage = async (pref: LangPref, persist: boolean): Promise<void> => {
+    if (diagRef.current?.isBusy()) return
     langPref = pref
     effectiveLang = effectiveLanguage(pref, uiLang)
     if (persist) {
@@ -204,7 +213,13 @@ export async function bootG2(): Promise<void> {
   langStoreDeps.bridge = bridge as unknown as typeof langStoreDeps.bridge
   try {
     const savedPref = await langStore.load()
-    if (savedPref !== langPref) await changeLanguage(savedPref, false)
+    // 저장된 언어는 boot 때(진행 중 저장·다운로드 없음) 적용 — busy 가드와 무관하게 반영
+    if (savedPref !== langPref) {
+      langPref = savedPref
+      effectiveLang = effectiveLanguage(savedPref, uiLang)
+      remountDiag()
+      pluginRef.current?.setLang(effectiveLang)
+    }
   } catch (e) {
     state.bootErrors.push(`ui-lang: ${errorText(e)}`)
     publish()

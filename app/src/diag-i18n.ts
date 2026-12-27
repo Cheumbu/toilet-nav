@@ -84,6 +84,8 @@ export interface DiagText {
   // ── v0.6.1 폰 화면 언어 선택 바 + 피드백 링크
   langLabel: string
   langAuto: string
+  /** v0.6.3 — 저장·다운로드 진행 중 언어 변경을 잠시 보류하는 안내 */
+  langBusyNote: string
   feedbackTitle: string
   feedbackForm: string
   feedbackIssues: string
@@ -184,7 +186,8 @@ const KO: DiagText = {
   sourceOther: '기타',
   menuItemPicked: '항목 선택',
   langLabel: '언어',
-  langAuto: '자동',
+  langAuto: '자동 (시스템 언어)',
+  langBusyNote: '저장이 진행 중이에요 — 끝나면 언어를 바꿀 수 있어요.',
   feedbackTitle: '피드백 · 정보',
   feedbackForm: '피드백 보내기',
   feedbackIssues: 'GitHub Issues',
@@ -280,7 +283,8 @@ const EN: DiagText = {
   sourceOther: 'other',
   menuItemPicked: 'item picked',
   langLabel: 'Language',
-  langAuto: 'Auto',
+  langAuto: 'Auto (system language)',
+  langBusyNote: 'Saving is in progress — you can change the language when it finishes.',
   feedbackTitle: 'Feedback & info',
   feedbackForm: 'Send feedback',
   feedbackIssues: 'GitHub Issues',
@@ -376,7 +380,8 @@ const JA: DiagText = {
   sourceOther: 'その他',
   menuItemPicked: '項目選択',
   langLabel: '言語',
-  langAuto: '自動',
+  langAuto: '自動（システム言語）',
+  langBusyNote: '保存中です — 完了すると言語を変更できます。',
   feedbackTitle: 'フィードバック・情報',
   feedbackForm: 'フィードバックを送る',
   feedbackIssues: 'GitHub Issues',
@@ -473,7 +478,8 @@ const ZH_HANS: DiagText = {
   sourceOther: '其他',
   menuItemPicked: '选择项目',
   langLabel: '语言',
-  langAuto: '自动',
+  langAuto: '自动（系统语言）',
+  langBusyNote: '正在保存 — 完成后可以切换语言。',
   feedbackTitle: '反馈 · 信息',
   feedbackForm: '发送反馈',
   feedbackIssues: 'GitHub Issues',
@@ -569,7 +575,8 @@ const ZH_HANT: DiagText = {
   sourceOther: '其他',
   menuItemPicked: '選擇項目',
   langLabel: '語言',
-  langAuto: '自動',
+  langAuto: '自動（系統語言）',
+  langBusyNote: '正在儲存 — 完成後可以切換語言。',
   feedbackTitle: '意見回饋 · 資訊',
   feedbackForm: '傳送意見回饋',
   feedbackIssues: 'GitHub Issues',

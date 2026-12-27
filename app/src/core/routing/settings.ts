@@ -22,7 +22,17 @@ export const ROUTING_STORAGE_KEYS = {
   key: (p: ProviderId) => `tn.routing.v1.key.${p}`,
   consent: 'tn.routing.v1.consent',
   daily: 'tn.routing.v1.daily',
+  /** v0.6.3 — 도보 경로 모드: 'basic'(직선 안내 전용 · 외부 호출 0회) | 'key'(본인 키로 실제 경로) */
+  mode: 'tn.routing.v1.mode',
 } as const
+
+/** v0.6.3 — 도보 경로 모드. 'basic' 이면 키가 있어도 외부 도보 경로 API 를 부르지 않는다. */
+export type RoutingMode = 'basic' | 'key'
+
+export function parseRoutingMode(raw: unknown): RoutingMode | null {
+  const v = String(raw ?? '').trim()
+  return v === 'key' || v === 'basic' ? v : null
+}
 
 export function maskKey(key: string | null | undefined): string {
   const s = (key ?? '').trim()
@@ -43,6 +53,8 @@ export interface RoutingSettingsSnapshot {
   hasKey: Record<ProviderId, boolean>
   maskedKey: Record<ProviderId, string>
   consent: boolean
+  /** v0.6.3 — 저장된 도보 경로 모드 */
+  mode: RoutingMode
   dailyDate: string
   dailyCount: number
   dailyCap: number
@@ -80,6 +92,7 @@ export class RoutingSettingsStore {
     hasKey: { ors: false, tmap: false },
     maskedKey: { ors: '', tmap: '' },
     consent: false,
+    mode: 'basic',
     dailyDate: '',
     dailyCount: 0,
     dailyCap: ROUTE_DAILY_CAP,
@@ -143,6 +156,7 @@ export class RoutingSettingsStore {
     const orsKey = (await this.read(ROUTING_STORAGE_KEYS.key('ors'))).trim()
     const tmapKey = (await this.read(ROUTING_STORAGE_KEYS.key('tmap'))).trim()
     const consentRaw = (await this.read(ROUTING_STORAGE_KEYS.consent)).trim()
+    const modeRaw = parseRoutingMode(await this.read(ROUTING_STORAGE_KEYS.mode))
     const dailyRaw = await this.read(ROUTING_STORAGE_KEYS.daily)
     let dailyDate = ''
     let dailyCount = 0
@@ -163,11 +177,14 @@ export class RoutingSettingsStore {
     this.keys = {}
     if (orsKey) this.keys.ors = orsKey
     if (tmapKey) this.keys.tmap = tmapKey
+    // v0.6.3 — 저장된 모드가 없으면 기존 동작과 같게: 키가 있으면 'key', 없으면 'basic'
+    const mode: RoutingMode = modeRaw ?? (orsKey || tmapKey ? 'key' : 'basic')
     this.state = {
       provider,
       hasKey: { ors: !!orsKey, tmap: !!tmapKey },
       maskedKey: { ors: maskKey(orsKey), tmap: maskKey(tmapKey) },
       consent: consentRaw === '1' || consentRaw.startsWith('2'),
+      mode,
       dailyDate,
       dailyCount,
       dailyCap: ROUTE_DAILY_CAP,
@@ -177,6 +194,23 @@ export class RoutingSettingsStore {
 
   get provider(): ProviderId {
     return this.state.provider
+  }
+
+  /** v0.6.3 — 현재 도보 경로 모드 */
+  get mode(): RoutingMode {
+    return this.state.mode
+  }
+
+  /** v0.6.3 — 도보 경로 모드 저장('basic' 이면 키가 있어도 외부 호출 0회) */
+  async setMode(mode: RoutingMode): Promise<boolean> {
+    const next: RoutingMode = mode === 'key' ? 'key' : 'basic'
+    this.state.mode = next
+    try {
+      const ok = await this.write(ROUTING_STORAGE_KEYS.mode, next)
+      return ok
+    } catch {
+      return false
+    }
   }
 
   hasKey(provider: ProviderId): boolean {
@@ -217,6 +251,9 @@ export class RoutingSettingsStore {
     this.keys[provider] = key
     this.state.hasKey[provider] = true
     this.state.maskedKey[provider] = maskKey(key)
+    // v0.6.3 — 키를 저장하면 실제 도보 경로 모드로 전환한다(모드도 저장).
+    this.state.mode = 'key'
+    await this.write(ROUTING_STORAGE_KEYS.mode, 'key')
     return true
   }
 
@@ -227,6 +264,11 @@ export class RoutingSettingsStore {
     delete this.keys[provider]
     this.state.hasKey[provider] = false
     this.state.maskedKey[provider] = ''
+    // v0.6.3 — 남은 키가 없으면 기본 직선 모드로 되돌린다
+    if (!this.keys.ors && !this.keys.tmap) {
+      this.state.mode = 'basic'
+      await this.write(ROUTING_STORAGE_KEYS.mode, 'basic')
+    }
     return true
   }
 

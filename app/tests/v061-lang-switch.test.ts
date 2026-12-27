@@ -173,7 +173,7 @@ describe('v0.6.1 phone-diag — 최상단 언어 선택 바 + 피드백 링크',
     const btns = bar.allByClass('tn-lang-btn')
     expect(btns).toHaveLength(6)
     expect(btns.map((b) => b.dataset.pref)).toEqual(['auto', 'en', 'ko', 'ja', 'zh-Hans', 'zh-Hant'])
-    expect(btns.map((b) => b.textContent)).toEqual(['자동', 'English', '한국어', '日本語', '简体中文', '繁體中文'])
+    expect(btns.map((b) => b.textContent)).toEqual(['자동 (시스템 언어)', 'English', '한국어', '日本語', '简体中文', '繁體中文'])
     // 현재 선택값에 aria-pressed=true · is-active
     const pressed = btns.filter((b) => b.getAttribute('aria-pressed') === 'true')
     expect(pressed).toHaveLength(1)
@@ -199,11 +199,11 @@ describe('v0.6.1 phone-diag — 최상단 언어 선택 바 + 피드백 링크',
 
   it('언어별 라벨 — 자동·언어명·피드백 링크가 그 언어로 표시된다(5개 국어)', () => {
     const LABELS: Record<string, { auto: string; lang: string; title: string; retry: string }> = {
-      ko: { auto: '자동', lang: '언어', title: '공공 화장실 내비', retry: '다시 시도' },
-      en: { auto: 'Auto', lang: 'Language', title: 'Public Toilet Navigator', retry: 'Try again' },
-      ja: { auto: '自動', lang: '言語', title: '公衆トイレナビ', retry: '再試行' },
-      'zh-Hans': { auto: '自动', lang: '语言', title: '公共厕所导航', retry: '重试' },
-      'zh-Hant': { auto: '自動', lang: '語言', title: '公共廁所導航', retry: '重試' },
+      ko: { auto: '자동 (시스템 언어)', lang: '언어', title: '공공 화장실 내비', retry: '다시 시도' },
+      en: { auto: 'Auto (system language)', lang: 'Language', title: 'Public Toilet Navigator', retry: 'Try again' },
+      ja: { auto: '自動（システム言語）', lang: '言語', title: '公衆トイレナビ', retry: '再試行' },
+      'zh-Hans': { auto: '自动（系统语言）', lang: '语言', title: '公共厕所导航', retry: '重试' },
+      'zh-Hant': { auto: '自動（系統語言）', lang: '語言', title: '公共廁所導航', retry: '重試' },
     }
     for (const [lang, exp] of Object.entries(LABELS)) {
       const r = new FakeEl('div')

@@ -178,7 +178,7 @@ describe('v0.6.0 한국 roads/kr 번들 디코드 LRU 메모 캐시 (BUG-02)', (
     expect(site.decompressCount).toBe(2)
   })
 
-  it('한 번들이 실패해도 나머지 번들로 약도를 그리고, 전부 실패하면 빈 배열(예외 없음)', async () => {
+  it('한 번들이 실패해도 나머지 번들로 약도를 그리고, 전부 실패하면 빈 배열 → v0.6.3 부터는 상위 폴백(null)', async () => {
     // 타일 3×3 이 두 번들(b254_613 · b255_613)에 걸치는 중심
     const edge: [number, number] = [37.475, 126.9]
     const partial = makeKrSite([edge], { failBundle: (bk) => bk === 'b255_613' })
@@ -186,9 +186,10 @@ describe('v0.6.0 한국 roads/kr 번들 디코드 LRU 메모 캐시 (BUG-02)', (
     expect(partialLines).not.toBeNull()
     expect(partialLines!.length).toBeGreaterThan(0) // 남은 번들(b254_613)로 그린다
     expect(partial.sent.filter((u) => u.includes('b255_613')).length).toBeGreaterThan(0) // 실패한 번들도 시도는 했다
-    // 둘 다 실패 → 빈 배열(점 약도 폴백), 예외 없음
+    // 둘 다 실패 → 한국 팩은 빈 배열(계약 유지)이지만 loadRoadLinesAround 는 LP-02 로 상위 공급원(핀·실시간)에 폴백한다.
+    // 여기서는 오프라인 팩·핀·실시간 타일이 모두 없으므로 최종 결과는 null(점 약도)이다.
     const failing = makeLoader(makeKrSite([SEOUL_A], { failBundle: () => true }))
-    expect(await failing.loadRoadLinesAround(SEOUL_A[0], SEOUL_A[1], {})).toEqual([])
+    expect(await failing.loadRoadLinesAround(SEOUL_A[0], SEOUL_A[1], { autoLive: false })).toBeNull()
   })
 })
 

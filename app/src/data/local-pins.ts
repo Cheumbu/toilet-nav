@@ -4,8 +4,10 @@
  *  - 사용자가 버튼을 누르면 현재 위치의 OpenFreeMap z13 타일(중심 + 인접 8개 = 3×3, 최대 9개)을
  *    기존 오프라인 저장소 `toilet-nav-offline-roads` v2(50 MiB 상한)에
  *    **`local-pin:{latGrid}:{lonGrid}`** 핀으로 저장한다(서버 용량 0 B — 타일은 기기에만).
- *  - 저장은 원자적 staging: `beginPack(id)` → 타일별 `putBundle(id, 'z13/x/y.pbf', bytes)` → `commitPack(meta)`.
- *    중단·실패(용량 부족 포함) 시 `abortPack(id)` 로 부분 저장을 지운다.
+ *  - 저장은 **세대별 staging**(v0.6.3): `beginReplacement(id)` → 타일별 `putReplacementBundle(handle, key, bytes)` →
+ *    `commitReplacement(handle, meta)`. 기존 핀은 확정(commit) 전까지 그대로 남고, 중단·실패(용량 부족 포함) 시
+ *    `abortReplacement(handle)` 로 **이번 작업 세대의 staging 만** 지운다 — 기존 핀·도시 팩은 100% 보존된다.
+ *    작업 세대(operationId)를 검증해 취소 뒤 늦은 쓰기나 같은 id 의 늦은 abort 가 새 작업을 건드리지 못한다.
  *  - 조회: 현재 약도 bbox 와 교차하는 z13 타일이 저장된 핀을 찾아 MVT 를 파싱·클리핑한다
  *    (`loader.loadRoadLinesFromLocalPin` → `loadRoadLinesAround` 의 오프라인 공급원).
  *  - 0.02° 격자(위도 약 2.2 km) — 같은 자리에서 다시 저장하면 같은 핀을 교체한다.
@@ -23,7 +25,7 @@ import {
   tilesForBbox,
   type OfmTile,
 } from './ofm.ts'
-import type { OfflineRoadPackStore, StoredRoadPackMeta } from './roads-regions.ts'
+import type { OfflineRoadPackStore, ReplacementHandle, StoredRoadPackMeta } from './roads-regions.ts'
 
 /** 오프라인 저장소 팩 id 접두 — 도시 팩(`jp-tokyo` 등)과 구분한다 */
 export const LOCAL_PIN_PREFIX = 'local-pin:'
@@ -165,9 +167,15 @@ export async function saveLocalPin(opts: SaveLocalPinOpts): Promise<LocalPinMeta
   }
   const signal = ac.signal
 
+  let handle: ReplacementHandle | null = null
+  let writesClosed = false
+  // 저장 쓰기는 한 줄로 직렬화한다 — 가짜 IndexedDB(테스트)처럼 트랜잭션이 겹칠 수 있는 환경에서도
+  // stats 카운터가 유실되지 않게(실제 IndexedDB 는 readwrite 트랜잭션을 직렬화한다).
+  let writeChain: Promise<void> = Promise.resolve()
   try {
-    if (store.beginPack) await store.beginPack(id, now())
-    else await store.deletePack(id)
+    // v0.6.3 — 세대별 staging: 기존 핀·도시 팩을 지우지 않고 이번 세대의 staging 만 연다
+    handle = await store.beginReplacement(id, now())
+    const h = handle
     const files: string[] = []
     let done = 0
     let ok = 0
@@ -175,11 +183,11 @@ export async function saveLocalPin(opts: SaveLocalPinOpts): Promise<LocalPinMeta
     let centerOk = false
     let next = 0
     let failure: unknown = null
-    // 저장 쓰기는 한 줄로 직렬화한다 — 가짜 IndexedDB(테스트)처럼 트랜잭션이 겹칠 수 있는 환경에서도
-    // stats 카운터가 유실되지 않게(실제 IndexedDB 는 readwrite 트랜잭션을 직렬화한다).
-    let writeChain: Promise<void> = Promise.resolve()
     const writeBundle = (key: string, data: Uint8Array): Promise<void> => {
-      const p = writeChain.then(() => store.putBundle(id, key, data))
+      const p = writeChain.then(() => {
+        if (writesClosed) throw new Error('aborted')
+        return store.putReplacementBundle(h, key, data)
+      })
       writeChain = p.catch(() => undefined)
       return p
     }
@@ -226,13 +234,15 @@ export async function saveLocalPin(opts: SaveLocalPinOpts): Promise<LocalPinMeta
       tileCount: files.length,
       expectedTiles: total,
     }
-    if (store.commitPack) await store.commitPack(meta)
-    else await store.putMeta(meta)
+    await store.commitReplacement(handle, meta)
+    writesClosed = true
     return meta
   } catch (e) {
+    // v0.6.3 — abort 순서: 신규 쓰기 차단 → 대기 중인 쓰기 종료 확인 → 이번 세대의 staging 만 정리
+    writesClosed = true
+    await writeChain.catch(() => undefined)
     try {
-      if (store.abortPack) await store.abortPack(id)
-      else await store.deletePack(id)
+      if (handle) await store.abortReplacement(handle)
     } catch {
       /* 정리 실패는 원래 오류를 가리지 않는다 */
     }
@@ -282,7 +292,9 @@ export async function loadLocalPinLines(
     const batches: RoadLine[] = []
     for (const t of have) {
       const key = ofmTileFileKey(t)
-      const memoKey = `${pin.id}|${key}`
+      // v0.6.3 LP-03 — 메모 키에 핀 저장 세대(저장 시각·타일 수)를 포함해 재저장·삭제 뒤 오른 타일 메모를 재사용하지 않는다
+      const generation = `${pin.downloadedAt}|${pin.tileCount ?? pin.files.length}`
+      const memoKey = `${pin.id}@${generation}|${key}`
       const cached = opts.memo?.get(memoKey)
       if (cached) {
         batches.push(...cached)

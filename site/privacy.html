@@ -32,7 +32,7 @@
 <main>
   <nav><a href="index.html">← Toilet Nav</a><a href="attribution.html">Attribution</a></nav>
   <h1>Privacy Policy — Toilet Nav</h1>
-  <p class="meta">Effective date: 2026-12-27 · v0.6.2 · Data 2026.12.27.4 · App: Toilet Nav (공공 화장실 내비), package <code>com.cheumbu.toiletnav</code></p>
+  <p class="meta">Effective date: 2026-12-28 · v0.6.3 · Data 2026.12.27.4 · App: Toilet Nav (공공 화장실 내비), package <code>com.cheumbu.toiletnav</code></p>
   <p>Toilet Nav is an unofficial, non-commercial open-source companion app for Even Realities G2 smart glasses.
   It is not affiliated with or endorsed by Even Realities, any government body, HeiGIT / openrouteservice or SK open API.
   Contact: open an issue at <a href="https://github.com/Cheumbu/toilet-nav/issues">github.com/Cheumbu/toilet-nav/issues</a>.</p>
@@ -50,6 +50,12 @@
       2–5 km grid cell). The request carries your IP address, user agent, HTTP Referer and the tile coordinate (z/x/y). Turn
       <strong>자동 도로 정보 받기 (OFM 실시간)</strong> off in the phone <code>[오프라인 도로 팩]</code> settings to stop these requests; the app then uses only
       offline road packs you saved (or the dot sketch).</li>
+      <li><strong>Manual nearby save (<strong>내 주변 바로 저장</strong> / Save around me) — anywhere, including Korea, independent of the automatic layer toggle:</strong>
+      only when you tap the save button on the phone, the app requests the OpenFreeMap z13 road tiles around your current position (centre + 8 neighbours,
+      up to 9 tiles, plus the TileJSON template) from <code>https://tiles.openfreemap.org</code> and stores them on this device in the 50 MiB offline store
+      as a <code>local-pin</code> entry together with the saved position (<code>center</code> lat/lon, quantised to a 0.02° grid ≈ 2.2 km and shown to 3 decimals).
+      This request is separate from the automatic overseas layer: it happens <strong>in Korea too</strong> and <strong>regardless of that toggle</strong>, only on your tap.
+      Nothing goes to a developer server. Delete the pin with <strong>삭제</strong> at any time.</li>
       <li><strong>Optional walking directions (BYOK — bring your own key, off by default).</strong> Only if you save <strong>your own</strong> API key for
       <strong>ORS / HeiGIT</strong> or <strong>TMAP</strong> in the phone routing settings and then start a walking route on the glasses, the app sends the
       <strong>start and destination coordinates directly to that provider</strong> from your phone. The developer operates no server and never receives your key or coordinates.</li>
@@ -64,12 +70,12 @@
   <h2>2. Data processed on your device</h2>
   <table>
     <tr><th>Data</th><th>Purpose</th><th>Where it stays</th></tr>
-    <tr><td>Location (GPS / network)</td><td>Sort nearby toilets by distance, compute direction, draw the sketch and the arrival hint. Used only while the app is in use and you granted the location permission.</td><td>Phone memory during the session only — not stored, not transmitted to the developer.</td></tr>
+    <tr><td>Location (GPS / network)</td><td>Sort nearby toilets by distance, compute direction, draw the sketch and the arrival hint. Used only while the app is in use and you granted the location permission.</td><td>Phone memory during the session only — not stored, not transmitted to the developer. <strong>Exception:</strong> if you tap <strong>내 주변 바로 저장</strong>, the saved pin keeps its quantised <code>center</code> coordinates (0.02° grid, about 2.2 km, displayed to 3 decimals) on this device in IndexedDB until you delete the pin.</td></tr>
     <tr><td>Location updates while the app is open</td><td>Follow you as you move (distance filter) so the list and sketch update.</td><td>Memory only.</td></tr>
     <tr><td>Downloaded toilet / road packs</td><td>Offline lists, nearby search, glasses road sketch.</td><td>App cache on your device (IndexedDB, capped at 20 MB with LRU eviction; a small on-device index of cached file sizes and access times sits beside the cached bytes). You can clear app data at any time.</td></tr>
     <tr><td>Overseas road tiles (OpenFreeMap z13)</td><td>Road sketch for overseas positions.</td><td>The same on-device 20 MB LRU cache only (no developer server); the tile coordinate sent to OpenFreeMap identifies an area of roughly 2–5 km, not your exact position.</td></tr>
     <tr><td>Offline road packs you downloaded (city bundles)</td><td>Draw the road sketch without internet; the list of saved cities could hint at a place of interest to someone with access to this device.</td><td>Separate on-device IndexedDB <code>toilet-nav-offline-roads</code> (capped at 50 MiB, best-effort — the OS may remove it; a small on-device index of bundle sizes and unfinished downloads sits beside the bundles and is cleaned up); delete any city with <strong>삭제</strong> or by uninstalling the app.</td></tr>
-    <tr><td>Nearby road pin saved with <strong>내 주변 바로 저장</strong> (v0.6.2): OpenFreeMap z13 road tiles around the saved spot and the saved position</td><td>Draw the road sketch offline anywhere; the list of saved spots could hint at a place of interest to someone with access to this device.</td><td>Same on-device IndexedDB <code>toilet-nav-offline-roads</code> (capped at 50 MiB, best-effort) as a <code>local-pin</code> entry; the z13 tile coordinates go to OpenFreeMap only when you tap save; delete a pin with <strong>삭제</strong> or by uninstalling the app.</td></tr>
+    <tr><td>Nearby road pin saved with <strong>내 주변 바로 저장</strong> (v0.6.2, clarified in v0.6.3): OpenFreeMap z13 road tiles around the saved spot and the saved quantised <code>center</code> position ([lat, lon], 0.02° grid, shown to 3 decimals)</td><td>Draw the road sketch offline anywhere; the list of saved spots could hint at a place of interest to someone with access to this device.</td><td>Same on-device IndexedDB <code>toilet-nav-offline-roads</code> (capped at 50 MiB, best-effort) as a <code>local-pin</code> entry; tapping save requests z13 tiles from OpenFreeMap <strong>anywhere, including Korea, regardless of the automatic layer toggle</strong>; delete a pin with <strong>삭제</strong> or by uninstalling the app.</td></tr>
     <tr><td>Road setting: automatic road layer on/off (<code>tn.roads.v1.autoLive</code>)</td><td>Remember your choice so overseas live road requests are skipped when off.</td><td>Even Hub host local storage on this device only.</td></tr>
     <tr><td>Language choice <code>tn.ui.lang.v1</code>: <code>auto</code>, <code>ko</code>, <code>en</code>, <code>ja</code>, <code>zh-Hans</code> or <code>zh-Hant</code> (v0.6.1)</td><td>Show the app in the language you picked, or follow the phone's system language when <code>auto</code>.</td><td>Even Hub host local storage on this device only (browser localStorage if host storage is unavailable); no personal data; change it any time on the phone language bar.</td></tr>
     <tr><td>Routing settings (opt-in, BYOK): chosen provider, the API key you pasted, the one-time coordinate-transfer consent flag</td><td>Save your choice so walking directions work after a restart; send requests with your own key.</td><td>Even Hub host local storage on this device only (<code>tn.routing.v1.*</code>); never sent to the developer; delete with <strong>Delete key</strong> or by uninstalling the app.</td></tr>
@@ -79,7 +85,7 @@
   <p class="muted">The language follows the phone's system language by default (English, Korean, Japanese, Simplified Chinese or Traditional Chinese)
   and you can change it any time on the language bar at the top of the phone screen — the choice is kept on this device only (<code>tn.ui.lang.v1</code>).
   The only settings stored are the optional routing settings above (only when you choose to enable walking directions), the single on/off flag for the
-  automatic overseas road layer (on by default; no personal data) and that language choice. Offline road packs are stored only when you tap <strong>다운로드</strong> for a city.</p>
+  automatic overseas road layer (on by default; no personal data) and that language choice. Offline road packs are stored only when you tap <strong>저장</strong> for a city or <strong>내 주변 바로 저장</strong> around you.</p>
 
   <h2>3. Network requests and third parties (all origins)</h2>
   <p>The app fetches static files directly from the following hosts and, only when you explicitly start a walking route with your own key,
@@ -89,7 +95,7 @@
     <tr><th>Host (origin)</th><th>Purpose</th><th>Data sent</th><th>Provider / location</th><th>Their policy</th></tr>
     <tr><td><code>https://cheumbu.github.io</code></td><td>Toilet packs, manifests, the global spatial index, region indexes, road packs, this privacy page and the attribution page (GitHub Pages)</td><td>IP address, user agent, requested file path (global index file, 0.25° grid cell / region code such as <code>kr</code>, not your exact position)</td><td>GitHub, Inc. — United States</td><td>GitHub Privacy Statement</td></tr>
     <tr><td><code>https://cdn.jsdelivr.net</code> (fallback mirror)</td><td>The same static dataset files when GitHub Pages is unavailable</td><td>Same as above</td><td>jsDelivr (Volentio JSD Limited, United Kingdom; CDN via Cloudflare/Fastly)</td><td>jsDelivr Terms &amp; Privacy Policy</td></tr>
-    <tr><td><code>https://tiles.openfreemap.org</code> (only when the automatic overseas road layer is on and you are outside Korea)</td><td>OpenFreeMap vector tiles (<code>/planet/...</code> z13 road tiles + TileJSON) to draw the road sketch; map data © OpenStreetMap contributors (ODbL) · OpenMapTiles schema</td><td>IP address, user agent, HTTP Referer, and the requested tile coordinate <strong>z/x/y at z13</strong> (roughly a 2–5 km grid cell — not your exact position)</td><td>OpenFreeMap (Hyperknot Software Kft.) — Hungary; served through a global CDN</td><td>OpenFreeMap terms / privacy (https://openfreemap.org)</td></tr>
+    <tr><td><code>https://tiles.openfreemap.org</code> (only when the automatic overseas road layer is on and you are outside Korea, <strong>or when you tap 내 주변 바로 저장 — anywhere, including Korea, regardless of the automatic layer toggle</strong>)</td><td>OpenFreeMap vector tiles (<code>/planet/...</code> z13 road tiles + TileJSON) to draw the road sketch or save a nearby pin; map data © OpenStreetMap contributors (ODbL) · OpenMapTiles schema</td><td>IP address, user agent, HTTP Referer, and the requested tile coordinate <strong>z/x/y at z13</strong> (roughly a 2–5 km grid cell — not your exact position)</td><td>OpenFreeMap (Hyperknot Software Kft.) — Hungary; served through a global CDN</td><td>OpenFreeMap terms / privacy (https://openfreemap.org)</td></tr>
     <tr><td><code>https://api.heigit.org</code> (only if you choose <strong>ORS / HeiGIT</strong> and saved your own key)</td><td>Walking route calculation (<code>openrouteservice</code> foot-walking, GeoJSON)</td><td><strong>Start and destination coordinates</strong> (lon/lat), route options, your API key in the <code>Authorization</code> header</td><td>HeiGIT gGmbH (Heidelberg Institute for Geoinformation Technology) — Germany (EU)</td><td>HeiGIT account / openrouteservice terms and privacy policy</td></tr>
     <tr><td><code>https://apis.openapi.sk.com</code> (only if you choose <strong>TMAP</strong> and saved your own key)</td><td>Walking route calculation (TMAP pedestrian route)</td><td><strong>Start and destination coordinates</strong> (lon/lat), route options, your API key in the <code>appKey</code> header</td><td>SK open API (SK Telecom) — Republic of Korea</td><td>SK open API terms and privacy policy</td></tr>
   </table>
@@ -97,11 +103,11 @@
     <li><strong>International transfer:</strong> the static-data hosts operate outside the Republic of Korea (GitHub in the United States,
     jsDelivr in the United Kingdom with global CDNs). With the automatic overseas road layer on (default), the tile coordinate (z13 z/x/y, about a 2–5 km grid)
     and request metadata (IP, user agent, Referer) are sent to <strong>OpenFreeMap, Hungary (EU)</strong> — you can switch this off in the phone
-    <code>[오프라인 도로 팩]</code> settings. If you choose <strong>ORS / HeiGIT</strong>, your start and destination coordinates and API key are sent to
+    <code>[오프라인 도로 팩]</code> settings. The same data is sent to OpenFreeMap whenever you tap <strong>내 주변 바로 저장</strong> (including in Korea, independent of that toggle). If you choose <strong>ORS / HeiGIT</strong>, your start and destination coordinates and API key are sent to
     <strong>Germany (EU)</strong>. If you choose <strong>TMAP</strong>, they are sent to the <strong>Republic of Korea</strong>. Requests are processed abroad as described.</li>
     <li><strong>No developer server:</strong> the app has no backend. Your key and coordinates travel only from your phone directly to your chosen provider.</li>
     <li><strong>Map tiles:</strong> the G2 build does not bundle MapLibre. The phone-map companion (OpenFreeMap / MapLibre) is kept as a separate web build.
-    In the G2 build, OpenFreeMap z13 road tiles are requested only overseas and only while the automatic road layer is on (see above).</li>
+    In the G2 build, OpenFreeMap z13 road tiles are requested overseas while the automatic road layer is on, and whenever you tap <strong>내 주변 바로 저장</strong> (anywhere, including Korea, independent of that toggle).</li>
     <li><strong>Route API requests happen only on your explicit action:</strong> you must (1) paste your own key and tick the one-time coordinate-transfer consent in the phone
     settings and (2) tap the move screen (or choose <strong>경로 탐색 / Find route</strong> in the tap-then-hold menu) to request a route (or press <strong>Test key</strong>, which uses fixed public coordinates near Seoul City Hall and does not send
     your location). Location updates (about 1 per second) are used for local route tracking only and never trigger API calls. No automatic retry and no automatic provider switch.</li>
@@ -115,7 +121,7 @@
     <li><strong>Location (foreground use):</strong> required for automatic “nearest first” sorting, distance/direction — and, if you enable walking directions, to compute the route start
     and project your position on the route. The manifest description states this conditionally: coordinates are sent to your chosen routing provider <strong>only</strong> when you enable
     BYOK walking directions with your own key and start a route. If you deny or revoke it, the app shows “Location unavailable” and offers a retry; it does not fall back to a default city.</li>
-    <li><strong>Network:</strong> required to download dataset packs; overseas, to fetch OpenFreeMap road tiles while the automatic road layer is on; and, only if you enable walking directions, to call your chosen routing provider.</li>
+    <li><strong>Network:</strong> required to download dataset packs; overseas, to fetch OpenFreeMap road tiles while the automatic road layer is on; when you tap <strong>내 주변 바로 저장</strong>, to fetch the z13 road tiles around you (including in Korea); and, only if you enable walking directions, to call your chosen routing provider.</li>
     <li>We do not request contacts, camera, microphone or background location.</li>
   </ul>
   <p class="muted">These are the only two permissions declared in the app manifest (<code>app.json</code>): <code>location</code> and <code>network</code>. The network whitelist lists only the five origins above.</p>
@@ -128,7 +134,7 @@
     The daily counter is a plain <code>{date, count}</code> record and contains no coordinates or key.</li>
     <li>Computed routes are kept in memory only (at most 5 minutes) and are discarded when the session ends.</li>
     <li>Cached packs stay on your device until you clear the app's storage or uninstall the app.</li>
-    <li><strong>Offline road packs</strong> you downloaded stay in the separate on-device store (<code>toilet-nav-offline-roads</code>, 50 MiB cap) until you tap <strong>삭제</strong> for that city, clear the app's storage or uninstall the app. The automatic road layer setting is one on/off flag in host local storage on this device.</li>
+    <li><strong>Offline road packs</strong> you downloaded stay in the separate on-device store (<code>toilet-nav-offline-roads</code>, 50 MiB cap) until you tap <strong>삭제</strong> for that city, clear the app's storage or uninstall the app. A saved nearby pin (including its quantised <code>center</code> position) stays there until you tap <strong>삭제</strong> for that pin. The automatic road layer setting is one on/off flag in host local storage on this device.</li>
     <li>Logs kept by third-party hosts (GitHub, jsDelivr and — only if you use walking directions — your chosen routing provider) are governed by their own policies and retention periods.</li>
   </ul>
 
@@ -157,6 +163,10 @@
   v0.6.2 made no change in the categories collected or the recipients: tapping <strong>내 주변 바로 저장</strong> saves the OpenFreeMap z13
   road tiles of that area and the saved position on this device in the same 50 MiB offline store (a <code>local-pin</code> entry you can
   delete); the same z13 tile coordinates go to OpenFreeMap only when you tap save, and nothing goes to a developer server.
+  v0.6.3 makes no change in the categories collected or the recipients: it corrects this policy to state that the manual
+  <strong>내 주변 바로 저장</strong> request to OpenFreeMap happens anywhere (including Korea) and regardless of the automatic road layer
+  setting, and that the saved pin keeps the quantised <code>center</code> coordinate on this device until you delete it; it also adds a
+  saved route mode (<code>basic</code> straight-line only / <code>key</code>), so in <code>basic</code> mode no routing provider is called even if a key is saved.
   v0.6.1 made no change to what is collected or sent: it adds a language choice kept on this device (<code>tn.ui.lang.v1</code>) and
   links to an external 5-language feedback Google Form and GitHub Issues — nothing is sent unless you open the link and submit it
   yourself under that service's own terms.</p>
@@ -177,6 +187,8 @@
     데이터 요청 시 전달되는 것은 요청 IP와 지역 코드가 포함된 팩 파일 경로뿐이며, 경로 API 호출은 0회입니다.
     <strong>해외 자동 도로(기본 켜짐 · 폰에서 끌 수 있음)</strong>: 한국 밖에서 도로 약도를 그리려고 약도 영역과 겹치는 OpenFreeMap z13 도로 타일(1~4개 · 타일 하나가 약 2~5km 격자)을 요청합니다.
     요청에는 IP·UA·Referer 와 타일 좌표(z/x/y)가 전달되며, 폰 <code>[오프라인 도로 팩]</code> 에서 <strong>자동 도로 정보 받기 (OFM 실시간)</strong> 를 끄면 이 요청을 보내지 않습니다(저장한 오프라인 팩만 사용).
+    <strong>수동 주변 저장(<strong>내 주변 바로 저장</strong>)</strong>: 버튼을 눌렀을 때만 현재 위치 주변의 OpenFreeMap z13 도로 타일(중심 + 인접 8개, 최대 9개 + TileJSON)을 <code>https://tiles.openfreemap.org</code> 로 요청해 이 기기의 50 MiB 오프라인 저장소에 <code>local-pin</code> 항목으로 저장합니다.
+    이 요청은 위 자동 해외 조회와 <strong>별개</strong>이며, <strong>한국 포함 전 세계에서 · 자동 도로 토글과 무관하게</strong> 버튼을 탭했을 때만 일어납니다. 저장한 핀은 양자화된 <code>center</code> 좌표(0.02° 격자 ≈ 2.2km, 목록에 소수 셋째 자리까지 표시)를 삭제 전까지 기기 IndexedDB 에 보관하며, 개발자 서버로는 아무것도 보내지 않습니다. <strong>삭제</strong> 로 언제든 지울 수 있습니다.
     <strong>선택형 도보 경로(BYOK)</strong>: 폰 설정에서 <strong>본인 API 키</strong>를 저장하고 안경 이동 화면에서 탭해(또는 탭 후 길게 메뉴의 <strong>경로 탐색</strong>) 경로를 시작할 때만
     출발·도착 좌표가 선택한 외부 서비스(<code>api.heigit.org</code> ORS/HeiGIT · 독일, 또는 <code>apis.openapi.sk.com</code> TMAP · 한국)로
     휴대폰에서 <strong>직접</strong> 전송됩니다. 개발자 서버는 없으며 키와 좌표를 받지 않습니다. 키는 이 기기의 Even Hub host 저장소에만 저장되고

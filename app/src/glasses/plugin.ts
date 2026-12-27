@@ -644,6 +644,7 @@ export class ToiletGlassesPlugin {
       routeOffRoute: this.routeState ? this.routeState.offRoute : false,
       routeArrived: this.routeState ? this.routeState.arrived : false,
       routingAvailable: this.routingAvailable(),
+      routingMode: this.routingSettings.mode,
       lastRenderOk: this.lastRenderOk,
     }
   }
@@ -723,9 +724,38 @@ export class ToiletGlassesPlugin {
     return [this.routingSettings.getKey('ors'), this.routingSettings.getKey('tmap')].filter((k): k is string => !!k)
   }
 
-  /** 도보 경로를 지금 보낼 수 있는가 — 동의 + 선택한 provider 키가 모두 있어야 한다 */
+  /**
+   * 도보 경로를 지금 보낼 수 있는가 — v0.6.3: 모드가 'key'(본인 키로 실제 도보 경로)이고
+   * 동의 + 선택한 provider 키가 모두 있어야 한다. 'basic'(기본 직선 안내) 모드에서는 키를 보유해도 false —
+   * 외부 도보 경로 API 호출 0회.
+   */
   private routingAvailable(): boolean {
-    return this.routingSettings.hasConsent() && this.routingSettings.hasKey(this.routingSettings.provider)
+    return (
+      this.routingSettings.mode === 'key' &&
+      this.routingSettings.hasConsent() &&
+      this.routingSettings.hasKey(this.routingSettings.provider)
+    )
+  }
+
+  /**
+   * v0.6.3 LN-02 — 폰에서 도보 경로 모드가 바뀌었을 때 즉시 반영한다.
+   *  · 'key' → 'basic' 전환: 진행 중인 ORS/TMAP 요청을 즉시 취소하고(늦은 응답은 requestId·routeRequestSeq 불일치로 버린다)
+   *    경로 화면은 기본 직선 안내로 되돌린다. 키는 삭제하지 않는다.
+   */
+  async applyRoutingMode(): Promise<void> {
+    if (this.routingSettings.mode === 'key') return
+    if (this.routeStatus !== 'requesting' && !this.routeActive()) {
+      this.routingManager.cancelRoute()
+      return
+    }
+    this.routeRequestSeq++
+    this.routingManager.cancelRoute()
+    const entry = this.selectedEntry()
+    this.resetRouteState()
+    if (this.view === 'move' && entry) {
+      await this.prepareSketch(entry, this.currentHeading())
+      await this.renderPage()
+    }
   }
 
   /** heading 이 신선할 때만(>30초 아니면 null) 값 — 아니면 절대 방위(북쪽 고정) 기준 */

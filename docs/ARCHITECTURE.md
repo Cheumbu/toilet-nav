@@ -164,6 +164,23 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
     `diag-i18n.ts` adds `statusSummary*`, `statusDetails`, `privacyLink`, `attributionLink`. `index.html`: 3×2 `.tn-langbar` grid and
     the new dark AA token-only classes.
 
+9h. **v0.6.3 stability patch (audit P0 ×7 + core P1/UX)** — `roads-regions.ts`: **generation-staged replacement**
+    (`beginReplacement(id)` → `ReplacementHandle { id, stagingId, operationId }` → `putReplacementBundle` → `commitReplacement` /
+    `abortReplacement`); a committed pack and its meta stay untouched until `commitReplacement` moves the staged bundles in one
+    transaction, `abortReplacement` deletes only that generation's staging (`#stg-<n>` staging id), the peak capacity
+    (`used + new ≤ maxBytes`) is checked while old + new coexist, and `operationId` checks reject late writes/aborts;
+    `ResilientOfflineRoadPackStore` / `ResilientLayerCache` retry the primary once before degrading to memory. `local-pins.ts` /
+    `phone-road-packs.ts` use the replacement API; `localPinLines` memo key carries `downloadedAt|tileCount`; progress total comes
+    from `localPinTiles()`. `loader.loadRoadLinesAround` falls through when `roads/kr` returns `[]` as well as `null`. `settings.ts`
+    (`tn.routing.v1.mode`, `RoutingMode = 'basic' | 'key'`), `plugin.routingAvailable()` requires `mode === 'key'`, and
+    `plugin.applyRoutingMode()` cancels an in-flight route when the phone switches to `basic` (wired from `phone-routing-settings`
+    `onChanged` in `main.ts`). `phone-road-packs.ts` reports `isBusy()` / `onBusyChange` → `phone-diag.ts` disables the language
+    buttons with a note and `main.changeLanguage` refuses to remount while busy. `phone-road-packs.ts` shows the storage-degraded
+    warning banner, the two-step pin delete confirmation and no auto-expanded city list; `phone-diag.ts` marks the status summary
+    `role="status"` + `aria-live` and opens all four info links in a new tab (`target="_blank" rel="noopener noreferrer"`).
+    `ui-lang.ts` serialises saves with last-selection-wins coalescing. `diag-i18n.ts`: `langAuto` → `자동 (시스템 언어)`, new
+    `langBusyNote`; units `MiB` and the verb `저장` throughout.
+
 9c. **Loading screen 1안 (v0.5.3)** — 1 image container `loadingArt` (96×110 4-bit pin + restroom pictogram + ripples, x=240, y=12;
     `loading-art.ts`, 5,280 B) + 5 centred text containers: app name (y=122 tc4) · loading dots (y=154 tc3, capture — `● ○ ○` →
     `○ ● ○` → `○ ○ ●` every 600 ms via `textContainerUpgrade`) · v0.5.2 notice 2 lines (y=186/213 tc3) · hint (y=252 tc1). Every text

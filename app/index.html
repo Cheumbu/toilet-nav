@@ -177,14 +177,21 @@
       .tn-packs-btn[hidden] { display: none; }
       .tn-packs-download { font-weight: 700; background-color: var(--tn-btn-bg-primary); border-color: var(--tn-border-primary); }
       .tn-packs-delete { color: var(--tn-err); border-color: var(--tn-err); }
+      /* v0.6.3 CA-02 — 기기 저장소를 쓰지 못할 때(메모리 강등) 경고 배너 */
+      .tn-storage-warning { margin: 0 0 10px; padding: 9px 11px; border: 1px solid var(--tn-warn-border); border-radius: 10px; background-color: var(--tn-warn-bg); color: var(--tn-warn); font-size: 12.5px; font-weight: 700; line-height: 1.4; }
+      .tn-storage-warning[hidden] { display: none; }
       .tn-packs-attr { font-size: 11.5px; color: var(--tn-muted); margin: 8px 0 2px; }
 
       /* v0.6.1 폰 최상단 언어 선택 바 — 자동 + 5개 국어 · 고대비 다크 · 44px 터치 · v0.6.2 3×2 격자(한 줄에 3개씩 두 줄) */
       .tn-langbar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 8px 0 4px; }
       .tn-lang-btn { min-width: 0; min-height: 44px; padding: 8px 6px; border-radius: 10px; border: 1px solid var(--tn-border-strong); background-color: var(--tn-btn-bg); color: var(--tn-btn-fg); font-size: 13.5px; font-weight: 600; line-height: 1.2; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .tn-lang-btn:active { background-color: var(--tn-btn-bg-active); }
+      .tn-lang-btn:disabled { opacity: 1; background-color: var(--tn-disabled-bg); color: var(--tn-disabled-fg); border-color: var(--tn-disabled-border); }
       .tn-lang-btn[aria-pressed="true"] { background-color: var(--tn-btn-bg-primary); border-color: var(--tn-border-primary); color: var(--tn-fg); font-weight: 700; }
-      .tn-lang-btn[aria-pressed="true"]::after { content: " ✓"; }
+      /* v0.6.3 — ✓ 의사요소는 스크린리더가 중복 낭독하지 않게 대체 텍스트를 비운다 */
+      .tn-lang-btn[aria-pressed="true"]::after { content: " ✓" / ""; }
+      .tn-lang-busy-note { font-size: 12.5px; color: var(--tn-warn); margin: 4px 0 0; }
+      .tn-lang-busy-note[hidden] { display: none; }
 
       /* v0.6.1 피드백 링크(Google Form · GitHub Issues) — 고대비 다크 · 44px 터치 */
       .tn-feedback { margin: 18px 0 6px; padding: 12px 12px 8px; border: 1px solid var(--tn-border-strong); border-radius: 12px; background-color: var(--tn-card); color: var(--tn-fg); font-size: 14px; }
@@ -201,8 +208,8 @@
       .tn-status-acc { margin: 10px 0 4px; border: 1px solid var(--tn-border-strong); border-radius: 12px; background-color: var(--tn-card); color: var(--tn-fg); }
       .tn-status-summary { display: flex; align-items: center; min-height: 44px; padding: 10px 12px; font-size: 14px; font-weight: 700; color: var(--tn-fg); cursor: pointer; list-style: none; }
       .tn-status-summary::-webkit-details-marker { display: none; }
-      .tn-status-summary::after { content: "▾"; margin-left: auto; padding-left: 8px; color: var(--tn-muted); }
-      .tn-status-acc[open] > .tn-status-summary::after { content: "▴"; }
+      .tn-status-summary::after { content: "▾" / ""; margin-left: auto; padding-left: 8px; color: var(--tn-muted); }
+      .tn-status-acc[open] > .tn-status-summary::after { content: "▴" / ""; }
       .tn-status-acc[data-status="ok"] > .tn-status-summary { color: var(--tn-ok); }
       .tn-status-acc[data-status="warn"] > .tn-status-summary { color: var(--tn-warn); }
       .tn-status-acc[data-status="fail"] > .tn-status-summary { color: var(--tn-err); }
@@ -242,12 +249,18 @@
       .tn-pin-delete { width: 100%; min-height: 44px; padding: 9px 8px; border-radius: 10px; border: 1px solid var(--tn-err); background-color: var(--tn-btn-bg); color: var(--tn-err); font-size: 13.5px; }
       .tn-pin-delete:active:not(:disabled) { background-color: var(--tn-btn-bg-active); }
       .tn-pin-delete:disabled { opacity: 1; background-color: var(--tn-disabled-bg); color: var(--tn-disabled-fg); border-color: var(--tn-disabled-border); }
+      /* v0.6.3 — 핀 삭제 확인(두 단계) */
+      .tn-pin-confirm { margin-top: 4px; }
+      .tn-pin-confirm-text { margin: 0 0 6px; font-size: 12.5px; font-weight: 600; color: var(--tn-fg); }
+      .tn-pin-confirm-actions { display: flex; gap: 8px; }
+      .tn-pin-confirm-actions .tn-pin-delete { flex: 1; width: auto; }
+      .tn-pin-cancel { flex: 1; min-height: 44px; padding: 9px 8px; border-radius: 10px; border: 1px solid var(--tn-border-strong); background-color: var(--tn-btn-bg); color: var(--tn-btn-fg); font-size: 13.5px; }
       .tn-city-card .tn-packs-toggle-row { padding: 8px 0 4px; border-top: 1px solid var(--tn-border); }
       .tn-cities-acc { margin-top: 8px; border-top: 1px solid var(--tn-border); }
       .tn-cities-summary { display: flex; align-items: center; min-height: 44px; padding: 8px 0; font-size: 14px; font-weight: 600; color: var(--tn-fg); cursor: pointer; list-style: none; }
       .tn-cities-summary::-webkit-details-marker { display: none; }
-      .tn-cities-summary::after { content: "▾"; margin-left: auto; color: var(--tn-muted); }
-      .tn-cities-acc[open] > .tn-cities-summary::after { content: "▴"; }
+      .tn-cities-summary::after { content: "▾" / ""; margin-left: auto; color: var(--tn-muted); }
+      .tn-cities-acc[open] > .tn-cities-summary::after { content: "▴" / ""; }
       .tn-cities-body { padding-top: 2px; }
 
       /* v0.6.2 도보 경로 — 기본 직선 ↔ 본인 키 전환(2단 선택) */

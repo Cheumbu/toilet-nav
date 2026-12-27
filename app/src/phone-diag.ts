@@ -46,6 +46,8 @@ export interface PhoneDiagView {
   refreshRouting(): void
   /** v0.5.2 — 오프라인 지도 섹션을 다시 그린다. */
   refreshRoadPacks(): void
+  /** v0.6.3 LN-01 — 저장·다운로드 진행 중인가(진행 중이면 언어 변경을 보류한다) */
+  isBusy(): boolean
   destroy(): void
 }
 
@@ -99,8 +101,8 @@ function timeText(ms: number, lang?: string): string {
   }
 }
 
-/** v0.6.1 — 폰 화면 최상단 언어 선택 바: 자동 + 5개 언어(한국어·English·日本語·简体中文·繁體中文) — v0.6.2 3×2 격자 */
-function buildLangBar(T: DiagText, current: LangPref, onSelect?: (pref: LangPref) => void): HTMLElement {
+/** v0.6.1 — 폰 화면 최상단 언어 선택 바: 자동(시스템 언어) + 5개 언어(한국어·English·日本語·简体中文·繁體中文) — v0.6.2 3×2 격자 */
+function buildLangBar(T: DiagText, current: LangPref, onSelect?: (pref: LangPref) => void, isBlocked?: () => boolean): HTMLElement {
   const bar = el('div', 'tn-langbar')
   bar.setAttribute('role', 'group')
   bar.setAttribute('aria-label', T.langLabel)
@@ -111,6 +113,8 @@ function buildLangBar(T: DiagText, current: LangPref, onSelect?: (pref: LangPref
     btn.dataset.pref = pref
     btn.setAttribute('aria-pressed', active ? 'true' : 'false')
     btn.addEventListener('click', () => {
+      // v0.6.3 LN-01 — 저장·다운로드 중에는 언어를 바꾸지 않는다(remount 로 인한 취소 방지)
+      if (isBlocked?.()) return
       if (!active && onSelect) onSelect(pref)
     })
     bar.appendChild(btn)
@@ -136,9 +140,12 @@ function buildFeedback(T: DiagText): HTMLElement {
   const info = el('div', 'tn-feedback-info')
   const privacy = el('a', 'tn-feedback-info-link', T.privacyLink)
   privacy.setAttribute('href', PRIVACY_POLICY_URL)
+  // v0.6.3 UI-01 — 4개 링크 모두 새 창(_blank) + noopener noreferrer 로 정책을 통일한다
+  privacy.setAttribute('target', '_blank')
   privacy.setAttribute('rel', 'noopener noreferrer')
   const attribution = el('a', 'tn-feedback-info-link', T.attributionLink)
   attribution.setAttribute('href', ATTRIBUTION_URL)
+  attribution.setAttribute('target', '_blank')
   attribution.setAttribute('rel', 'noopener noreferrer')
   info.append(privacy, attribution)
   sec.append(links, note, info)
@@ -174,12 +181,28 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
   const title = el('h1', 'tn-diag-title', T.appTitle)
   const ver = el('span', 'tn-diag-ver', '')
   titleRow.append(title, ver)
-  const langBar = buildLangBar(T, opts.langPref ?? 'auto', opts.onLanguageChange)
-  header.append(titleRow, langBar)
+  let roadBusy = false
+  const langBar = buildLangBar(T, opts.langPref ?? 'auto', opts.onLanguageChange, () => roadBusy)
+  const langBusyNote = el('p', 'tn-lang-busy-note', T.langBusyNote)
+  langBusyNote.setAttribute('role', 'status')
+  langBusyNote.setAttribute('aria-live', 'polite')
+  langBusyNote.hidden = true
+  header.append(titleRow, langBar, langBusyNote)
+
+  function setLangBusy(busy: boolean): void {
+    langBusyNote.hidden = !busy
+    for (const child of langBar.children) {
+      const btn = child as HTMLButtonElement
+      btn.disabled = busy
+    }
+  }
 
   // ── 상태 요약 1줄 + 접이식 상세(정상 기본 접힘 · 오류/경고 자동 펼침)
   const statusAcc = el('details', 'tn-status-acc')
   const statusSummary = el('summary', 'tn-status-summary', summaryLineText('pending', T))
+  // v0.6.3 UX — 상태 요약을 스크린리더가 알 수 있게 role=status + aria-live
+  statusSummary.setAttribute('role', 'status')
+  statusSummary.setAttribute('aria-live', 'polite')
   statusAcc.dataset.status = 'pending'
   const statusBody = el('div', 'tn-status-body')
   const lead = el('p', 'tn-diag-lead', T.lead)
@@ -213,7 +236,15 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
   wrap.append(header, statusAcc)
   if (roadPacksWrap) {
     wrap.appendChild(roadPacksWrap)
-    roadPacksView = mountPhoneRoadPacks(roadPacksWrap, opts.roadPacks!)
+    // v0.6.3 LN-01 — 저장·다운로드 진행 상태를 받아 언어 버튼을 잠시 비활성화한다
+    roadPacksView = mountPhoneRoadPacks(roadPacksWrap, {
+      ...opts.roadPacks!,
+      onBusyChange: (busy) => {
+        roadBusy = busy
+        setLangBusy(busy)
+        opts.roadPacks?.onBusyChange?.(busy)
+      },
+    })
   }
   if (routingWrap) {
     wrap.appendChild(routingWrap)
@@ -318,6 +349,9 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
     },
     refreshRoadPacks() {
       roadPacksView?.refresh()
+    },
+    isBusy() {
+      return roadBusy || (roadPacksView?.isBusy() ?? false)
     },
     destroy() {
       if (copiedTimer) clearTimeout(copiedTimer)

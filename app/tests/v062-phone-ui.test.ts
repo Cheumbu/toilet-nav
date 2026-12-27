@@ -217,15 +217,14 @@ function makeFakeSavePin(store: MemoryOfflineRoadPackStore, opts: { now?: number
     opts.onStart?.(o ?? {})
     const id = localPinId(lat, lon)
     const nowMs = opts.now ?? 1_700_000_000_000
-    if (store.beginPack) await store.beginPack(id, nowMs)
-    else await store.deletePack(id)
+    const handle = await store.beginReplacement(id, nowMs)
     const files: string[] = []
     let bytes = 0
     const total = 9
     for (let i = 0; i < total; i++) {
       const data = new Uint8Array(128 * 1024).fill(i + 1)
       const key = `z13/${7000 + i}/${3300 + i}.pbf`
-      await store.putBundle(id, key, data)
+      await store.putReplacementBundle(handle, key, data)
       files.push(key)
       bytes += data.byteLength
       o?.onProgress?.({ done: i + 1, total, ok: i + 1 })
@@ -234,8 +233,7 @@ function makeFakeSavePin(store: MemoryOfflineRoadPackStore, opts: { now?: number
       id, version: LOCAL_PIN_SCHEMA, bytes, files, downloadedAt: nowMs,
       kind: 'local-pin', center: [lat, lon], zoom: 13, tileCount: files.length, expectedTiles: total,
     }
-    if (store.commitPack) await store.commitPack(meta)
-    else await store.putMeta(meta)
+    await store.commitReplacement(handle, meta)
     return meta
   }
 }
@@ -386,10 +384,10 @@ describe('v0.6.2 폰 UI — 최상단 헤더 · 3×2 언어 선택 바 · 섹션
     const view = mountPhoneDiag(rootEl as any, { onRetry: () => {}, lang: 'ko', langPref: 'auto' })
     view.update(snapshot())
     const header = rootEl.byClass('tn-diag-head')!
-    expect(header.children.map((c) => c.className)).toEqual(['tn-diag-title-row', 'tn-langbar'])
+    expect(header.children.map((c) => c.className)).toEqual(['tn-diag-title-row', 'tn-langbar', 'tn-lang-busy-note'])
     const btns = header.byClass('tn-langbar')!.allByClass('tn-lang-btn')
     expect(btns.map((b) => b.dataset.pref)).toEqual(['auto', 'en', 'ko', 'ja', 'zh-Hans', 'zh-Hant'])
-    expect(btns.map((b) => b.textContent)).toEqual(['자동', 'English', '한국어', '日本語', '简体中文', '繁體中文'])
+    expect(btns.map((b) => b.textContent)).toEqual(['자동 (시스템 언어)', 'English', '한국어', '日本語', '简体中文', '繁體中文'])
   })
 
   it('섹션 순서 — 헤더 → 상태 요약 → 1 오프라인 지도 → 2 도보 경로 → 3 피드백 · 정보', async () => {
@@ -431,11 +429,11 @@ describe('v0.6.2 오프라인 지도 — 용량 게이지 · 카드 A/B', () => 
     ;(globalThis as any).document = origDocument
   })
 
-  it('용량 게이지 바 — progressbar · `사용 중 0.0 / 50.0 MB` · 채움 폭', async () => {
+  it('용량 게이지 바 — progressbar · `사용 중 0.0 / 50.0 MiB` · 채움 폭', async () => {
     const s = await setupRoadPacks()
     const c = s.container
     expect(OFFLINE_ROADS_MAX_BYTES).toBe(50 * 1024 * 1024)
-    expect(c.byClass('tn-packs-usage')!.textContent).toBe('사용 중 0.0 / 50.0 MB')
+    expect(c.byClass('tn-packs-usage')!.textContent).toBe('사용 중 0.0 / 50.0 MiB')
     const track = c.byClass('tn-gauge-track')!
     expect(track.getAttribute('role')).toBe('progressbar')
     expect(track.getAttribute('aria-valuemin')).toBe('0')
@@ -463,16 +461,16 @@ describe('v0.6.2 오프라인 지도 — 용량 게이지 · 카드 A/B', () => 
     expect(rule).toMatch(/background-color\s*:\s*var\(--tn-btn-bg-primary\)/)
   })
 
-  it('카드 B `여행지 도시 미리 받기 (15개 도시)` — 1줄 설명 · 자동 토글 · 접이식 도시 목록', async () => {
+  it('카드 B `여행지 도시 미리 저장 (15개 도시)` — 1줄 설명 · 자동 토글 · 접이식 도시 목록', async () => {
     // 카탈로그 로드 전에는 기본 15개 도시로 표시
     const pending = await setupRoadPacks({ catalog: 'pending' })
-    expect(pending.container.byClass('tn-city-title')!.textContent).toBe('여행지 도시 미리 받기 (15개 도시)')
+    expect(pending.container.byClass('tn-city-title')!.textContent).toBe('여행지 도시 미리 저장 (15개 도시)')
     expect(pending.container.byClass('tn-cities-summary')!.textContent).toBe('도시 목록 보기 (15개)')
     // 카탈로그가 오면 실제 도시 수
     const s = await setupRoadPacks()
     const c = s.container
-    expect(c.byClass('tn-city-title')!.textContent).toBe('여행지 도시 미리 받기 (2개 도시)')
-    expect(c.byClass('tn-city-desc')!.textContent).toBe('출발 전에 도시 통째로 한 번에 받아 두세요')
+    expect(c.byClass('tn-city-title')!.textContent).toBe('여행지 도시 미리 저장 (2개 도시)')
+    expect(c.byClass('tn-city-desc')!.textContent).toBe('출발 전에 도시 통째로 한 번에 저장해 두세요')
     expect(c.byClass('tn-packs-toggle-text')!.textContent).toBe('자동 도로 정보 받기 (OFM 실시간)')
     expect(c.byClass('tn-packs-toggle')!.checked).toBe(true)
     const acc = c.byClass('tn-cities-acc')!
@@ -483,20 +481,19 @@ describe('v0.6.2 오프라인 지도 — 용량 게이지 · 카드 A/B', () => 
     expect(cssRule('.tn-cities-summary')).toMatch(/min-height\s*:\s*44px/)
   })
 
-  it('저장된 도시가 있으면 도시 목록을 펼쳐 둔다(사용자가 직접 접지 않은 한)', async () => {
+  it('v0.6.3 UX-06 — 저장된 도시가 있어도 도시 목록은 자동으로 펼치지 않는다(사용자 접힘 존중)', async () => {
     const store = new MemoryOfflineRoadPackStore()
-    await store.beginPack!('jp-tokyo', 1)
-    await store.putBundle('jp-tokyo', 'jp-tokyo/bundles/b251_639.aaaa11112222.json.gz', new Uint8Array(300 * 1024).fill(1))
-    await store.commitPack!({ id: 'jp-tokyo', version: '2026.12.27.4', bytes: 300 * 1024, files: ['jp-tokyo/bundles/b251_639.aaaa11112222.json.gz'], downloadedAt: 1 })
+    const h = await store.beginReplacement('jp-tokyo', 1)
+    await store.putReplacementBundle(h, 'jp-tokyo/bundles/b251_639.aaaa11112222.json.gz', new Uint8Array(300 * 1024).fill(1))
+    await store.commitReplacement(h, { id: 'jp-tokyo', version: '2026.12.27.4', bytes: 300 * 1024, files: ['jp-tokyo/bundles/b251_639.aaaa11112222.json.gz'], downloadedAt: 1 })
     const s = await setupRoadPacks({ store })
     const acc = s.container.byClass('tn-cities-acc')!
-    expect(acc.open).toBe(true)
-    // 사용자가 요약을 누르면 그 뒤로는 자동으로 다시 열지 않는다
-    acc.byClass('tn-cities-summary')!.click()
-    acc.open = false
+    expect(acc.open).toBe(false)
+    // 사용자가 열어 둔 상태는 refresh 뒤에도 유지된다
+    acc.open = true
     s.view.refresh()
     await sleep(5)
-    expect(acc.open).toBe(false)
+    expect(acc.open).toBe(true)
   })
 })
 
@@ -532,24 +529,37 @@ describe('v0.6.2 내 주변 바로 저장 — 저장·오프라인 핀 목록·�
     const metaText = items[0].byClass('tn-pin-meta')!.textContent
     expect(metaText).toContain(formatPinTime(1_700_000_000_000, 'ko'))
     expect(metaText).toContain('타일 9개')
-    expect(metaText).toContain('1.1 MB')
+    expect(metaText).toContain('1.1 MiB')
     expect(items[0].byClass('tn-pin-delete')!.textContent).toBe('삭제')
     expect(s.container.byClass('tn-pin-list')!.hidden).toBe(false)
-    // 게이지: 9 × 128 KiB = 1.125 MiB → 1.1 / 50.0 MB (2.3%)
-    expect(s.container.byClass('tn-packs-usage')!.textContent).toBe('사용 중 1.1 / 50.0 MB')
+    // 게이지: 9 × 128 KiB = 1.125 MiB → 1.1 / 50.0 MiB (2.3%)
+    expect(s.container.byClass('tn-packs-usage')!.textContent).toBe('사용 중 1.1 / 50.0 MiB')
     expect(s.container.byClass('tn-gauge-fill')!.style.width).toBe('2.3%')
     expect(s.container.byClass('tn-gauge-track')!.getAttribute('aria-valuenow')).toBe('1.1')
     // 해외(도쿄) → 한국 안내 숨김
     expect(s.container.byClass('tn-pin-geo')!.hidden).toBe(true)
 
-    // 삭제
+    // 삭제 — v0.6.3: 첫 탭은 확인을 묻고, 확인 버튼을 눌렀을 때만 지운다
     s.container.byClass('tn-pin-delete')!.click()
+    await sleep(5)
+    expect(s.container.byClass('tn-pin-confirm-text')!.textContent).toBe('이 주변 지역을 삭제할까요?')
+    expect(s.container.byClass('tn-pin-cancel')!.textContent).toBe('취소')
+    expect(await store.getMeta(pinId)).not.toBeNull() // 확인 전에는 지워지지 않는다
+    // 취소 → 그대로
+    s.container.byClass('tn-pin-cancel')!.click()
+    await sleep(5)
+    expect(s.container.byClass('tn-pin-confirm')).toBeNull()
+    expect(await store.getMeta(pinId)).not.toBeNull()
+    // 다시 삭제 → 확인 → 지운다
+    s.container.byClass('tn-pin-delete')!.click()
+    await sleep(5)
+    s.container.byClass('tn-pin-delete-confirm')!.click()
     await sleep(15)
     expect(await store.getMeta(pinId)).toBeNull()
     expect(s.container.allByClass('tn-pin-item')).toHaveLength(0)
     expect(s.container.byClass('tn-pin-list')!.hidden).toBe(true)
     expect(s.container.byClass('tn-pin-status')!.textContent).toBe('저장한 주변 지역을 삭제했어요.')
-    expect(s.container.byClass('tn-packs-usage')!.textContent).toBe('사용 중 0.0 / 50.0 MB')
+    expect(s.container.byClass('tn-packs-usage')!.textContent).toBe('사용 중 0.0 / 50.0 MiB')
     expect(s.container.byClass('tn-gauge-fill')!.style.width).toBe('0%')
   })
 
@@ -630,7 +640,8 @@ describe('v0.6.2 내 주변 바로 저장 — 저장·오프라인 핀 목록·�
     s.container.byClass('tn-pin-save')!.click()
     await sleep(20)
     expect(geo.hidden).toBe(false)
-    expect(geo.textContent).toBe('한국은 기본 도로 팩에 포함돼 있어요 — 오프라인에서도 기본 약도가 보여요.')
+    expect(geo.textContent).toBe(ROAD_PACKS_TEXT.ko.pinKoreaNote)
+    expect(geo.textContent).toContain('한국은 기본 도로 팩에 포함돼 있어요')
     expect(s.container.byClass('tn-pin-status')!.dataset.kind).toBe('ok')
     expect(await store.getMeta(localPinId(SEOUL.lat, SEOUL.lon))).not.toBeNull()
   })
@@ -669,11 +680,11 @@ describe('v0.6.2 내 주변 바로 저장 — 저장·오프라인 핀 목록·�
 
   it('5개 국어 — 카드 A/B 문구가 그 언어로 표시된다', async () => {
     const exp: Record<string, { title: string; pinSave: string; pinTitle: string; citiesPrefix: string }> = {
-      ko: { title: '오프라인 지도', pinSave: '현재 위치 주변 도로 저장', pinTitle: '내 주변 바로 저장', citiesPrefix: '여행지 도시 미리 받기' },
-      en: { title: 'Offline map', pinSave: 'Save roads around my location', pinTitle: 'Save around me now', citiesPrefix: 'Download travel cities' },
-      ja: { title: 'オフライン地図', pinSave: '現在地の周辺の道路を保存', pinTitle: '現在地の周辺を保存', citiesPrefix: '旅行先の都市を先にダウンロード' },
-      'zh-Hans': { title: '离线地图', pinSave: '保存当前位置周边道路', pinTitle: '保存当前位置周边', citiesPrefix: '预先下载旅行城市' },
-      'zh-Hant': { title: '離線地圖', pinSave: '儲存目前位置周邊道路', pinTitle: '儲存目前位置周邊', citiesPrefix: '預先下載旅遊城市' },
+      ko: { title: '오프라인 지도', pinSave: '현재 위치 주변 도로 저장', pinTitle: '내 주변 바로 저장', citiesPrefix: '여행지 도시 미리 저장' },
+      en: { title: 'Offline map', pinSave: 'Save roads around my location', pinTitle: 'Save around me now', citiesPrefix: 'Save travel cities ahead' },
+      ja: { title: 'オフライン地図', pinSave: '現在地の周辺の道路を保存', pinTitle: '現在地の周辺を保存', citiesPrefix: '旅行先の都市を先に保存' },
+      'zh-Hans': { title: '离线地图', pinSave: '保存当前位置周边道路', pinTitle: '保存当前位置周边', citiesPrefix: '提前下载旅行城市' },
+      'zh-Hant': { title: '離線地圖', pinSave: '儲存目前位置周邊道路', pinTitle: '儲存目前位置周邊', citiesPrefix: '提前下載旅行城市' },
     }
     for (const [lang, e] of Object.entries(exp)) {
       const s = await setupRoadPacks({ lang })

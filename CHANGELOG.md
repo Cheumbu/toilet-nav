@@ -1,5 +1,74 @@
 # Changelog
 
+## [0.6.3] — 2026-12-28 (data `2026.12.27.4`, unchanged) — stability patch from the 4-person feature audit (P0 ×7 + core P1/UX + doc alignment) (Beta)
+
+Beta build (uploaded to Even Hub and promoted to Beta in place of 0.6.2; no Public submission, no forum post, the
+`Privacy and terms` public phone number stays blank by the owner's decision — SEC-03). Data tag `data-2026.12.27.4`,
+site data (`odbl/`, `public-seoul/`, `roads/`) and gesture contract v1 (tap = forward, double-tap = back / exit confirm only
+at roots, tap-then-hold = OS menu) are unchanged.
+
+### P0 — data loss · wrong behaviour · public blockers
+- **P0-1 · LP-01 — generation-staged offline saves** (`src/data/roads-regions.ts`, `local-pins.ts`, `phone-road-packs.ts`):
+  replaced the destructive `beginPack` → `commitPack` / `abortPack` path with **generation staging** —
+  `beginReplacement(id)` (keeps the committed pack and its meta untouched) → `putReplacementBundle(handle, file, bytes)` →
+  `commitReplacement(handle, meta)` (one readwrite transaction: purge the old committed bundles, move the staged bundles to
+  the logical id, write the meta) / `abortReplacement(handle)` (deletes **only this generation's staging**). While a replacement
+  is staged, existing + new bundles coexist, so the capacity check is the peak (`used + new ≤ 50 MiB`); when they cannot coexist the
+  update is refused and the existing pack stays. A failed, cancelled or over-quota re-save of a pin or city pack now keeps the
+  old pin / city pack 100 % intact (regression tests for IndexedDB + memory, local pin and city pack).
+- **P0-7 · NEW-01/02 — operation-generation checks**: `ReplacementHandle.operationId` is validated on every staged write and
+  commit; a late write after abort/abort replaces staging is rejected (`staging is not active` / `replacement is no longer active`),
+  a previous generation's late abort cannot touch the new generation's staging, and `saveLocalPin` waits for pending serialised
+  writes before aborting.
+- **P0-2 · LN-01 — language change paused while saving/downloading** (`phone-road-packs.ts`, `phone-diag.ts`, `main.ts`):
+  the road-pack view reports `isBusy()` (city download or pin save in flight) → the 6 language buttons are disabled with a
+  one-line note (`저장이 진행 중이에요 — 끝나면 언어를 바꿀 수 있어요.`, 5 languages) and `main.changeLanguage` refuses to remount while
+  busy, so `remountDiag` → `destroy()` → `abortPack` can no longer cancel a save or delete an existing pack.
+- **P0-3 · LN-02 — the 2-step walking-route switch is now a real, saved mode** (`core/routing/settings.ts`, `phone-routing-settings.ts`,
+  `glasses/plugin.ts`, `main.ts`): `RoutingMode = 'basic' | 'key'` is persisted in `tn.routing.v1.mode` (default `key` when a key
+  exists, else `basic`); `plugin.routingAvailable()` requires `mode === 'key'` in addition to consent + key, so **`basic` mode makes
+  0 external ORS/TMAP calls even with a saved key**; switching `key → basic` calls `plugin.applyRoutingMode()`, which cancels the
+  in-flight request (`RoutingManager.cancelRoute()`), drops its late response and returns the move screen to the straight guide.
+  The key is kept when switching to basic.
+- **P0-4 · CA-02 — storage downgrade is no longer silent** (`cache.ts`, `roads-regions.ts`, `phone-road-packs.ts`, `index.html`):
+  both `Resilient*` wrappers retry the primary store **once** (limited retry) on non-quota errors before degrading to memory;
+  the road-pack screen shows a warning banner (`role="alert"`, `기기 저장소를 사용할 수 없어요 — 지금 저장한 내용은 앱을 종료하면 사라질 수 있어요.`, 5 languages)
+  whenever the store is memory-only (`kind === 'memory'` or `isDegraded`).
+- **P0-5/6 · SE-01/02 — privacy docs match actual behaviour**: `PRIVACY.md`, `site/privacy.html` and
+  `docs/EVEN_HUB_SUBMISSION_CHECKLIST.md` now state the OpenFreeMap request in two separate parts — the automatic overseas road
+  layer (autoLive ON + outside Korea) and the **manual `내 주변 바로 저장`** (anywhere, **including Korea**, independent of the
+  toggle, only on tap) — and the first table row (`Location … not stored`) carries the exception that a saved pin keeps its
+  quantised `center` coordinates (0.02° grid, displayed to 3 decimals) on this device in IndexedDB until deleted. Effective date
+  2026-12-28; checklist `network` description synced to the real 249 characters (was listed as 245).
+
+### Core P1 · UX
+- **UI-01**: all four `피드백 · 정보` links (feedback form · GitHub Issues · privacy policy · attribution) now use
+  `target="_blank" rel="noopener noreferrer"`.
+- **LP-02** (`loader.ts`): `loadRoadLinesAround` treats an empty Korean `roads/kr` result (`[]`) as “not available” and falls back
+  to offline packs → saved pins → live OpenFreeMap (`loadKrRoadLines()` keeps its `null` / `[]` contract).
+- **LP-03** (`local-pins.ts`): the decoded-tile memo key includes the pin generation (`downloadedAt|tileCount`), so a re-saved pin
+  never reads stale decoded tiles.
+- **LP-04** (`phone-road-packs.ts`): the progress total is the real tile count from `localPinTiles()` (no hard-coded 9) and a
+  partial save shows `주변 도로 타일 n/total개를 저장했어요 · 일부 지역은 도로가 없을 수 있어요.` (5 languages).
+- **UX**: `자동` → `자동 (시스템 언어)` (5 languages); the status summary has `role="status"` + `aria-live="polite"`; deleting a pin
+  asks for confirmation (two-step, `삭제` → `이 주변 지역을 삭제할까요?` with `삭제` / `취소`; old pins are never auto-deleted);
+  the city list no longer auto-expands; `MB` → `MiB`; `다운로드` / `다시 받기` → `저장` / `다시 저장` (same verb everywhere);
+  the `✓` / `▾` pseudo-elements use empty alt text (`content: "✓" / ""`) so screen readers do not read them twice; zh-Hans /
+  zh-Hant wording polished (`当前位置周边` / `目前位置周邊`, `存储空间不足` / `儲存空間不足`, `提前下载旅行城市` / `提前下載旅行城市`);
+  the Korean-location note now also explains that saving around you still works in Korea (for when the built-in pack fails).
+- **LN-04** (`ui-lang.ts`): language preference saves are serialised with last-selection-wins coalescing, so rapid `ko → ja → zh`
+  changes cannot finish out of order.
+- **SE-03/04**: Even Hub `Store listing` description refreshed for v0.6.3 (save only — not submitted for Public review; no public
+  phone number entered).
+
+### Version alignment `0.6.3`
+- `app/app.json`, `app/package.json`, `app/package-lock.json`, `src/config.ts APP_VERSION`, `.github/workflows/ci.yml`,
+  `README.md`, `README.ko.md`, `app/README.md`, `docs/ARCHITECTURE.md`, `docs/DEPLOYMENT.md`, `docs/EVEN_HUB_SUBMISSION_CHECKLIST.md`,
+  `site/index.html`, `site/privacy.html`, `PRIVACY.md`, `CHANGELOG.md`.
+- Verification: `tsc --noEmit` 0 errors · **vitest 51 files / 672 tests** (was 50 / 647; new `v063-regression` 17 + dark-theme v0.6.3
+  4 + rewritten v0.6.0 store tests for generation staging) · `vite build` · `build:web` OK · Python `unittest` 62/62 ·
+  `verify_layer_separation.py` 0 problems · `audit_public_repo.py` 0 hits · `.ehpk` `build/toilet-nav-v0.6.3.ehpk`.
+
 ## [0.6.2] — 2026-12-27 (data `2026.12.27.4`, unchanged) — save roads around your current location (worldwide offline pin) + phone UI/UX overhaul (Beta)
 
 Beta build (uploaded to Even Hub and promoted to Beta in place of 0.6.1; no Public submission, no forum post, the

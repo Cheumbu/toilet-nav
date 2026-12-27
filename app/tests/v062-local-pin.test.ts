@@ -259,6 +259,83 @@ describe('v0.6.2 saveLocalPin — 원자적 staging 저장', () => {
     expect(list).toHaveLength(1)
     expect(list[0].downloadedAt).toBe(2000)
   })
+  it('v0.6.3 P0-1 — 재저장 실패·취소·용량 초과 시 기존 핀이 100% 보존된다', async () => {
+    const store = new MemoryOfflineRoadPackStore(2000)
+    const first = await saveLocalPin({
+      store, lat: TOKYO.lat, lon: TOKYO.lon, now: () => 1000,
+      fetchTile: async (tile) => new Uint8Array(100).fill(1),
+    })
+    expect(first.bytes).toBe(900)
+
+    // ① 재저장이 용량 초과로 실패 → 기존 핀 유지
+    await expect(
+      saveLocalPin({
+        store, lat: TOKYO.lat, lon: TOKYO.lon, now: () => 2000,
+        fetchTile: async (tile) => new Uint8Array(200).fill(2), // 9×200=1800 + 기존 900 > 2000
+      }),
+    ).rejects.toThrow()
+    let meta = (await store.getMeta(first.id)) as (typeof first) | null
+    expect(meta?.bytes).toBe(900)
+    expect(meta?.downloadedAt).toBe(1000)
+    expect((await store.getBundle(first.id, first.files[0]))?.[0]).toBe(1)
+    expect(await store.bytesUsed()).toBe(900)
+
+    // ② 재저장이 중단(abort) → 기존 핀 유지
+    const ctrl = new AbortController()
+    let n = 0
+    await expect(
+      saveLocalPin({
+        store, lat: TOKYO.lat, lon: TOKYO.lon, now: () => 3000, signal: ctrl.signal,
+        fetchTile: async (tile) => {
+          n += 1
+          if (n === 3) ctrl.abort()
+          return new Uint8Array(50).fill(3)
+        },
+      }),
+    ).rejects.toThrow(/aborted/)
+    meta = (await store.getMeta(first.id)) as (typeof first) | null
+    expect(meta?.bytes).toBe(900)
+    expect(meta?.downloadedAt).toBe(1000)
+    expect(await store.bytesUsed()).toBe(900)
+
+    // ③ 재저장 성공 → 확정 시에만 새 핀으로 교체
+    const second = await saveLocalPin({
+      store, lat: TOKYO.lat + 0.001, lon: TOKYO.lon + 0.001, now: () => 4000,
+      fetchTile: async (tile) => new Uint8Array(100).fill(4),
+    })
+    expect(second.id).toBe(first.id)
+    expect(second.downloadedAt).toBe(4000)
+    expect(await store.bytesUsed()).toBe(900)
+    expect((await store.getBundle(first.id, first.files[0]))?.[0]).toBe(4)
+  })
+
+  it('v0.6.3 P0-7 — 취소 직후 대기 중 쓰기가 staging 을 재생성하지 않는다', async () => {
+    const store = new MemoryOfflineRoadPackStore()
+    // 쓰기가 느린 저장소를 흉내: putReplacementBundle 이 지연되는 동안 abort
+    const slow: typeof store = store
+    const origPut = slow.putReplacementBundle.bind(slow)
+    let releaseFirst: () => void = () => undefined
+    const firstGate = new Promise<void>((r) => { releaseFirst = r })
+    let calls = 0
+    slow.putReplacementBundle = async (h, file, bytes) => {
+      calls += 1
+      if (calls === 1) await firstGate
+      return origPut(h, file, bytes)
+    }
+    const ctrl = new AbortController()
+    const p = saveLocalPin({
+      store: slow, lat: TOKYO.lat, lon: TOKYO.lon, signal: ctrl.signal,
+      fetchTile: async (tile) => new Uint8Array(100).fill(1),
+    })
+    await sleep(5)
+    ctrl.abort()
+    releaseFirst()
+    await expect(p).rejects.toThrow(/aborted/)
+    // 대기 중이던 쓰기가 끝난 뒤에도 고아 staging 이 남지 않는다
+    expect(await store.bytesUsed()).toBe(0)
+    expect(await store.listMeta()).toHaveLength(0)
+    expect(await store.cleanupOrphans(Date.now() + STAGING_STALE_MS * 2)).toBe(0)
+  })
 })
 
 describe('v0.6.2 loader — 주변 도로 저장 → 오프라인 조회 → 삭제', () => {
@@ -387,8 +464,8 @@ describe('v0.6.2 IndexedDB v2 오프라인 저장소 — 핀 영속·삭제·고
       const factory = new FakeIndexedDBFactory()
       const store = new IndexedDbOfflineRoadPackStore(factory as unknown as IDBFactory, 50 * 1024 * 1024, 'off-pin-orphan')
       const id = localPinId(TOKYO.lat, TOKYO.lon)
-      await store.beginPack(id, 0)
-      await store.putBundle(id, 'z13/1/1.pbf', new Uint8Array(300).fill(1))
+      const h = await store.beginReplacement(id, 0)
+      await store.putReplacementBundle(h, 'z13/1/1.pbf', new Uint8Array(300).fill(1))
       expect(await store.bytesUsed()).toBe(300)
       // 아직 1시간 안 → 정리하지 않는다
       expect(await store.cleanupOrphans(STAGING_STALE_MS - 1)).toBe(0)

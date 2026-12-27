@@ -491,6 +491,8 @@ export class IndexedDbLayerCache implements LayerCacheStore {
 /**
  * v0.6.0 — IndexedDB 손상·접근 불가(프라이빗 브라우징, 열기 거부, 트랜잭션 InvalidState 등) 시
  * 같은 작업을 메모리 캐시로 내려 실행하는 강등 래퍼. 용량 부족(QuotaExceededError)은 강등하지 않고 그대로 알린다.
+ * v0.6.3 CA-02 — 비쿼터 오류는 **한 번 제한 재시도**한 뒤에만 강등한다(일시 오류 보호).
+ * 강등되면 `isDegraded`/`kind === 'memory'` 로 UI 가 경고할 수 있다.
  */
 export class ResilientLayerCache implements LayerCacheStore {
   readonly maxBytes: number
@@ -513,11 +515,17 @@ export class ResilientLayerCache implements LayerCacheStore {
         return await op(this.primary)
       } catch (e) {
         if (isQuotaExceededError(e)) throw e
-        this.degraded = true
+        // 일시 오류 제한 재시도 — 한 번 더 시도하고, 그래도 실패하면 그때만 메모리로 강등한다
         try {
-          this.primary.close?.()
-        } catch {
-          /* ignore */
+          return await op(this.primary)
+        } catch (e2) {
+          if (isQuotaExceededError(e2)) throw e2
+          this.degraded = true
+          try {
+            this.primary.close?.()
+          } catch {
+            /* ignore */
+          }
         }
       }
     }

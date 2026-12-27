@@ -559,3 +559,40 @@ describe('v0.6.2 폰 UI 개편 — 접이식 상태 요약 · 게이지 · 핀 �
     for (const [a, b] of borders) expect(contrast(T[a], T[b]), `${a} on ${b}`).toBeGreaterThanOrEqual(3)
   })
 })
+
+describe('v0.6.3 안정 패치 — 강등 배너 · 언어 보류 안내 · 삭제 확인 — 고대비 다크 AA · 44px', () => {
+  const v063Classes = [
+    'tn-storage-warning', 'tn-lang-busy-note', 'tn-pin-confirm', 'tn-pin-confirm-text', 'tn-pin-confirm-actions',
+    'tn-pin-cancel',
+  ]
+
+  it('v0.6.3 클래스가 전부 index.html CSS 에 정의되어 있다', () => {
+    for (const cls of v063Classes) expect(indexCss, cls).toContain(`.${cls}`)
+  })
+
+  it('강등 경고 배너·언어 보류 안내·삭제 확인이 테마 토큰만 쓴다', () => {
+    const warn = ruleBody(indexCss, '.tn-storage-warning')
+    expect(warn).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-warn\)/)
+    expect(warn).toMatch(/background-color\s*:\s*var\(--tn-warn-bg\)/)
+    expect(warn).toMatch(/border\s*:[^;]*var\(--tn-warn-border\)/)
+    expect(ruleBody(indexCss, '.tn-lang-busy-note')).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-warn\)/)
+    expect(ruleBody(indexCss, '.tn-pin-cancel')).toMatch(/min-height\s*:\s*44px/)
+    expect(ruleBody(indexCss, '.tn-pin-cancel')).toMatch(/background-color\s*:\s*var\(--tn-btn-bg\)/)
+    expect(ruleBody(indexCss, '.tn-lang-btn:disabled')).toMatch(/background-color\s*:\s*var\(--tn-disabled-bg\)/)
+    expect(ruleBody(indexCss, '.tn-pin-confirm-text')).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-fg\)/)
+  })
+
+  it('새 요소 글자 대비 >= 4.5:1 (AA)', () => {
+    const text: Array<[string, string]> = [
+      ['--tn-warn', '--tn-warn-bg'],
+      ['--tn-fg', '--tn-btn-bg'],
+      ['--tn-disabled-fg', '--tn-disabled-bg'],
+    ]
+    for (const [fg, bg] of text) expect(contrast(T[fg], T[bg]), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('✓·▾ 의사요소는 대체 텍스트를 비워 스크린리더 중복 낭독을 막는다', () => {
+    expect(indexCss).toMatch(/\[aria-pressed="true"\]::after\s*\{\s*content:\s*" ✓"\s*\/\s*"";/)
+    expect(indexCss).toMatch(/\.tn-cities-summary::after\s*\{\s*content:\s*"▾"\s*\/\s*"";/)
+  })
+})

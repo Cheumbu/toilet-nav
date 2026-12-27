@@ -105,13 +105,25 @@ export function createLangPrefStore(deps: LangPrefStoreDeps = {}): LangPrefStore
     }
   }
 
+  // v0.6.3 LN-04 — 저장 요청을 직렬화하고 '마지막 선택 우선'으로 합친다.
+  //  빠른 연속 언어 변경(한국어→일본어→중국어)에서 저장 완료 순서가 뒤엎여 이전 언어로 돌아가는 것을 막는다.
+  let writeChain: Promise<void> = Promise.resolve()
+  let pendingValue: string | null = null
+
   return {
     key,
     async load() {
       return parseLangPref(await readRaw())
     },
     async save(pref: LangPref) {
-      await writeRaw(pref)
+      pendingValue = pref
+      const run = writeChain.then(async () => {
+        const v = pendingValue
+        pendingValue = null
+        if (v != null) await writeRaw(v)
+      })
+      writeChain = run.catch(() => undefined)
+      await run
     },
   }
 }
