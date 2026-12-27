@@ -1,0 +1,16 @@
+{
+ "regions": {
+  "kr": {
+   "data_version": "kr-2026.12.27.1",
+   "content_hash": "98e907ec880ace3ec5529b336a23babf6dbdb71f5c8c70f4626637e5c25ae444",
+   "seq": 1,
+   "items": 4579,
+   "packs": 5,
+   "updated_at": "2026-12-27T07:44:24+09:00"
+  }
+ },
+ "versions": [
+  "2026.12.27.1"
+ ],
+ "latest": "2026.12.27.1"
+}

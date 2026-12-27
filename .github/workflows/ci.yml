@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pipeline:
+    name: Pipeline tests & layer-separation check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+      - name: Unit tests (opening hours, geo/merge, layer separation, roads)
+        run: python3 -m unittest discover -s tests -v
+      - name: Layer-separation cross-check of the published site/
+        run: python3 scripts/verify_layer_separation.py --dist site --report reports/layer_separation_verification.json
+      - name: Public-repo audit (secrets, personal data, banned paths)
+        run: python3 scripts/audit_public_repo.py
+
+  app:
+    name: App type-check, tests & build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - name: Type-check (tsc --noEmit)
+        run: npm run typecheck
+      - name: Tests (vitest, 11 files / 86 tests incl. site/ integration)
+        run: npm test
+      - name: Production build (vite build)
+        run: npm run build

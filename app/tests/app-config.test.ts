@@ -1,0 +1,68 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import { DATA_SOURCES, OPENFREEMAP_STYLE_URL, PUBLIC_OWNER, PUBLIC_REPO, DATA_TAG, CACHE_MAX_BYTES } from '../src/config.ts'
+import { SUPPORTED_LANGUAGES as I18N_LANG } from '../src/i18n/index.ts'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const appJson = JSON.parse(readFileSync(`${root}/app.json`, 'utf-8'))
+
+// Before release the owner is the `<owner>` placeholder; after
+// `scripts/configure_owner.py --owner <name>` it is a real GitHub name.
+const OWNER_OK = /^(<owner>|[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)$/
+const REPO_OK = /^(<repo>|[A-Za-z0-9._-]+)$/
+const TAG_OK = /^(<data_tag>|[A-Za-z0-9._-]+)$/
+const PKG_ID_OK = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$/
+
+describe('app.json manifest (Even Hub)', () => {
+  it('app name is at most 20 characters and does not contain "Even"', () => {
+    expect(appJson.name.length).toBeLessThanOrEqual(20)
+    expect(appJson.name.toLowerCase()).not.toContain('even')
+    expect(typeof appJson.tagline).toBe('string')
+    expect(appJson.tagline.length).toBeLessThanOrEqual(50)
+  })
+
+  it('package_id is a valid Even Hub package id (placeholder com.example.toiletnav or configured)', () => {
+    // com.example.toiletnav before release; scripts/configure_owner.py --package-id replaces it
+    expect(appJson.package_id).toMatch(PKG_ID_OK)
+    expect(appJson.package_id.split('.').length).toBeGreaterThanOrEqual(2)
+    expect(appJson.entrypoint).toBe('index.html')
+    expect(appJson.min_sdk_version).toBe('0.0.16')
+  })
+
+  it('declares 8 supported languages — en/de/fr/es/it/zh/ja/ko', () => {
+    expect(appJson.supported_languages).toEqual(['en', 'de', 'fr', 'es', 'it', 'zh', 'ja', 'ko'])
+    expect(appJson.supported_languages).toEqual([...I18N_LANG])
+  })
+
+  it('network whitelist lists exactly three origins — GitHub Pages, OpenFreeMap, jsDelivr', () => {
+    const net = appJson.permissions.find((p: any) => p.name === 'network')
+    expect(net).toBeTruthy()
+    expect(net.whitelist).toEqual([
+      `https://${PUBLIC_OWNER}.github.io`,
+      'https://tiles.openfreemap.org',
+      'https://cdn.jsdelivr.net',
+    ])
+    for (const w of net.whitelist) expect(w.startsWith('https://')).toBe(true)
+    expect(net.whitelist.some((w: string) => w.includes('*'))).toBe(false)
+  })
+
+  it('declares the location permission with a description', () => {
+    const loc = appJson.permissions.find((p: any) => p.name === 'location')
+    expect(loc).toBeTruthy()
+    expect(loc.desc.length).toBeGreaterThan(10)
+  })
+})
+
+describe('config placeholders and constants', () => {
+  it('owner/repo/data tag are placeholders or valid names (no personal data)', () => {
+    expect(PUBLIC_OWNER).toMatch(OWNER_OK)
+    expect(PUBLIC_REPO).toMatch(REPO_OK)
+    expect(DATA_TAG).toMatch(TAG_OK)
+    expect(DATA_SOURCES.map((s) => s.id)).toEqual(['github-pages', 'jsdelivr'])
+    expect(DATA_SOURCES[0].baseUrl).toBe(`https://${PUBLIC_OWNER}.github.io/${PUBLIC_REPO}`)
+    expect(DATA_SOURCES[1].baseUrl).toBe(`https://cdn.jsdelivr.net/gh/${PUBLIC_OWNER}/${PUBLIC_REPO}@${DATA_TAG}`)
+    expect(OPENFREEMAP_STYLE_URL.startsWith('https://tiles.openfreemap.org/')).toBe(true)
+    expect(CACHE_MAX_BYTES).toBe(20 * 1024 * 1024)
+  })
+})

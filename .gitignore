@@ -1,0 +1,43 @@
+# Secrets and local environment — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Node / build
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+.ehpk
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Local raw caches and working layers (never publish: contact fields, size)
+data/raw/
+data/normalized/
+data/merged/
+data/layers/
+.work/
+work/
+scratch/
+tmp/
+
+# Generated verification reports (CI writes reports/layer_separation_verification.json)
+reports/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Note: the published static site IS tracked on main under site/ (odbl/**, public-seoul/**,
+# roads/kr/**, *.html, .nojekyll) and deployed by .github/workflows/deploy-pages.yml.
+# Working data under data/ (raw/normalized/merged/layers) is never committed.

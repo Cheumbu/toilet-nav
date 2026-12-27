@@ -1,0 +1,29 @@
+# Data source adapter metadata — template
+# Copy this folder to pipeline/adapters/{country_code}/{source_id}/ and fill every field.
+# Values left as null are UNVERIFIED and must never be treated as true/allowed.
+# A source with null license fields is kept out of the merged ODbL layer (separate or excluded).
+
+country: XX                    # ISO 3166-1 alpha-2 (lowercase in folder path), e.g. kr
+source_id: example_source      # lowercase slug, unique within the country
+title: ""                      # official dataset title as published
+provider: ""                   # institution name (for attribution)
+source_url: ""                 # dataset landing page (official)
+download_url: ""               # direct file/API endpoint, or "see adapter.py"
+license:
+  name: ""                     # e.g. "이용허락범위 제한 없음", "KOGL Type 1 (Attribution)", "ODbL 1.0"
+  license_url: ""              # official license/terms URL
+  attribution_text: ""         # exact attribution string required (or recommended)
+  attribution_required: null   # true | false | null
+  commercial_use_allowed: null # true | false | null
+  derivatives_allowed: null    # true | false | null
+  redistribution_allowed: null # true | false | null  (null = unverified; NOT allowed)
+  odbl_compatible: null        # true | false | "unknown" | null (null = unverified)
+  merge_policy: separate       # merge | separate | exclude   (default separate until verified)
+  verification_notes: ""       # what you read, when, and where (quote page/version)
+update_interval_days: null     # expected refresh cadence; null = unknown
+has_coords: null               # true | false | null
+coordinate_system: WGS84       # document if different
+timezone_source: facility_location  # never use the server/operator timezone for opening status
+fields_used: []                # e.g. [name, lat, lon, opening_hours, wheelchair, changing_table, fee, access]
+fields_excluded: []            # personal/contact fields to drop (phone, manager, etc.)
+notes: ""

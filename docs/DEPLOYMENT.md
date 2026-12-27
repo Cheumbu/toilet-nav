@@ -1,0 +1,138 @@
+# Deployment guide
+
+This repository is staged locally: **no GitHub repository, Pages site, data tag or Even Hub project exists yet**.
+Everything below is the short sequence to run once the public owner is decided.
+
+## 0. Prerequisites
+
+| Item | Version / note |
+|---|---|
+| Git | any recent version |
+| Node.js | 22 (20.17+ also works for Vite 5) |
+| Python | 3.12 (pipeline tests only need the standard library) |
+| Even Hub CLI | `@evenrealities/evenhub-cli` (0.3.1 tested) — only for `.ehpk` packaging/upload |
+| Accounts | GitHub user or organisation (the "owner") · Even Realities Hub account |
+
+Nothing here costs money: GitHub public repositories, GitHub Pages and GitHub Actions are free for public projects;
+OpenFreeMap is free and keyless.
+
+## 1. Substitute the placeholders (one command)
+
+The repository contains four placeholders: `<owner>`, `<repo>`, `<data_tag>` and the package id `com.example.toiletnav`.
+
+```bash
+# preview: validates arguments, lists every replacement, writes nothing
+python3 scripts/configure_owner.py --owner <owner> --repo toilet-nav \
+    --package-id <com.your.bundle.id> --data-tag data-2026.12.27.1 --dry-run
+
+# apply
+python3 scripts/configure_owner.py --owner <owner> --repo toilet-nav \
+    --package-id <com.your.bundle.id> --data-tag data-2026.12.27.1
+
+# verify: 0 placeholders remain
+python3 scripts/configure_owner.py --check
+```
+
+- The package id must be a real Even Hub id (`com.<you>.<app>`, lowercase). `com.example.*` is refused unless
+  `--allow-example-package-id` is passed for a local test build.
+- After applying, re-run the checks (step 2) and commit the changes.
+
+## 2. Re-verify locally
+
+```bash
+python3 -m unittest discover -s tests -v
+python3 scripts/verify_layer_separation.py --dist site
+python3 scripts/audit_public_repo.py
+
+cd app && npm ci && npm run typecheck && npm test && npm run build && cd ..
+bash scripts/build_ehpk.sh          # build/toilet-nav-<version>.ehpk (git-ignored)
+```
+
+Confirm `app/tests/app-config.test.ts` passes with the new owner/package id (it derives expected URLs from `src/config.ts`).
+
+## 3. Create the public repository and push
+
+Create an **empty** public repository `<owner>/<repo>` on GitHub (no README, no .gitignore, no license), then:
+
+```bash
+git remote add origin https://github.com/<owner>/<repo>.git
+git push -u origin main
+```
+
+The staged repository already has a clean single-commit history with a neutral author
+(`Toilet Nav contributors`); do not import any other history.
+
+## 4. GitHub Pages
+
+1. Repository → **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+2. Push to `main` (or run **Actions → Deploy GitHub Pages → Run workflow**).
+   `.github/workflows/deploy-pages.yml` uploads `site/` with `actions/upload-pages-artifact` and deploys with
+   `actions/deploy-pages`.
+3. Check:
+   - `https://<owner>.github.io/<repo>/` — landing page
+   - `https://<owner>.github.io/<repo>/privacy.html` — privacy policy (needed for the Even Hub listing)
+   - `https://<owner>.github.io/<repo>/attribution.html` — data licenses
+   - `https://<owner>.github.io/<repo>/odbl/manifest.json`, `/public-seoul/manifest.json`, `/roads/kr/manifest.json`
+   - Response header `Access-Control-Allow-Origin: *` (GitHub Pages sends it) — required by the Even Hub WebView.
+4. `ci.yml` runs on every push/PR: Python tests, layer-separation check, repo audit, app type-check/tests/build.
+
+Notes:
+- A custom Actions workflow is used on purpose: the built-in Jekyll Pages pipeline is limited to 10 builds per hour,
+  while an uploaded artifact (a few MB) deploys quickly. Re-deploys happen only when `site/**` changes.
+- Pages caches files for 10 minutes (`max-age=600`); pack file names embed a content hash, so updates never collide.
+- Site size is ~17.4 MB (odbl 13.8 MB, public-seoul 0.17 MB, roads 3.4 MB) against the 1 GB Pages site limit.
+
+## 5. jsDelivr fallback mirror (optional but recommended)
+
+The app falls back to `https://cdn.jsdelivr.net/gh/<owner>/<repo>@<data_tag>/…` when GitHub Pages fails.
+jsDelivr serves the repository content at the tag path, so the tag's **root** must be the contents of `site/`
+(`odbl/`, `public-seoul/`, `roads/`), not `site/…`. Create an orphan tag whose tree is the `site` subtree:
+
+```bash
+TAG=data-2026.12.27.1
+git tag -a "$TAG" -m "Data $TAG" "$(git commit-tree "$(git rev-parse main:site)" -m "Data $TAG")"
+git push origin "$TAG"
+```
+
+Check `https://cdn.jsdelivr.net/gh/<owner>/<repo>@data-2026.12.27.1/odbl/manifest.json` (HTTP 200, `access-control-allow-origin: *`).
+The same tag is a convenient archive of the exact published data. If `DATA_TAG` in `app/src/config.ts` differs, re-run
+`configure_owner.py --data-tag <tag>` and rebuild the app.
+
+## 6. Even Hub package and Beta build
+
+```bash
+# install the CLI once (or use npx @evenrealities/evenhub-cli)
+npm install -g @evenrealities/evenhub-cli
+bash scripts/build_ehpk.sh        # npm ci + vite build + evenhub pack app.json dist --sdk-ver 0.0.16
+```
+
+The script puts the package in `build/toilet-nav-<version>.ehpk` and prints the CLI output. It does **not** contact any
+server (`--sdk-ver 0.0.16` uses the CLI's bundled SDK map; `--check` is not used).
+
+Upload and promote (one-time, by a person):
+
+1. Sign in at `https://hub.evenrealities.com/hub` → **Upload package** → choose the `.ehpk` → app name, tagline, icon
+   → **Create project** (or `evenhub login` then `evenhub create build/toilet-nav-0.1.0.ehpk`).
+2. The first build lands as a **Private** build. On the project's **Builds** tab click the `Private` tag → `Beta` →
+   **Promote to Beta** (or `evenhub promote <version> --to beta`). Each app has one beta slot; promoting replaces it.
+3. **Testing group** tab → invite testers → they must accept the invitation and show `Active` before installing.
+4. Public review/publishing happens in the portal; released public builds are immutable (fix-forward).
+5. On the phone: Even Realities App → Even Hub → Private/Beta builds → install → open the app → grant location → test.
+
+## 7. Pre-release checklist (confirm before pressing publish)
+
+- [ ] `<owner>` chosen and `configure_owner.py --check` reports 0 placeholders.
+- [ ] Seoul KOGL notice: publication year and author copied verbatim from the Seoul dataset pages into
+      `ATTRIBUTION.md`, `site/attribution.html`, `src/toiletnav/layers.py` (the manifest attribution) and rebuild
+      `public-seoul` if changed. (Not present in the bulk files; currently `〈작성연도〉`.)
+- [ ] Re-check OpenFreeMap terms/attribution text and that `https://tiles.openfreemap.org/styles/liberty` responds.
+- [ ] Pages is live, `privacy.html` and `attribution.html` return 200, manifests return 200 with CORS `*`.
+- [ ] Even Hub checklist items in [`EVEN_HUB_SUBMISSION_CHECKLIST.md`](EVEN_HUB_SUBMISSION_CHECKLIST.md) all pass on a
+      real G2 device (lock screen 5 minutes, root double-tap exit, permission denial path, sketch image).
+- [ ] `ci.yml` is green on the pushed `main`.
+
+## 8. What is deliberately NOT used
+
+- No Cloudflare R2 / Workers / D1 / Cron — static hosting is enough at this size and keeps the project at $0.
+- No paid map APIs (Google, Kakao, Naver); no Refuge Restrooms (unknown license).
+- No server-side accounts, analytics or location storage.

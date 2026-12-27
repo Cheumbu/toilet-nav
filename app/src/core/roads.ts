@@ -1,0 +1,217 @@
+/**
+ * roads 팩(한국 간선) 디코딩 + 288×144 약도 모델(북쪽 고정).
+ *
+ * 인코딩(roads_build.py/manifest.encoding 과 동일):
+ *  - 0.05° 타일: t{floor((lat+90)*20)}_{floor((lon+180)*20)} · 원점 = (a/20-90, b/20-180)
+ *  - 0.5° 번들: b{floor(a/10)}_{floor(b/10)} · JSON {"b", "td":0.05, "tiles": {tileKey: [[class, x0,y0,dx1,dy1,...], ...]}}
+ *  - 좌표: 1e-5° 정수, 타일 원점 기준. 첫 점 절대, 이후 직전 점 기준 델타.
+ *  - class: 1 motorway · 2 trunk · 3 primary · 4 secondary · 5 tertiary · 11~15 각 _link
+ */
+import { haversineM } from './geo.ts'
+
+export const ROAD_TILE_DEG = 0.05
+export const ROAD_BUNDLE_DEG = 0.5
+export const ROAD_COORD_SCALE = 100000
+
+export interface RoadsManifestBundle {
+  b: string
+  f: string
+  bytes: number
+  sha256: string
+  tiles: number
+  lines: number
+  points: number
+  bb: [number, number, number, number]
+  block_bb?: [number, number, number, number]
+}
+
+export interface RoadsManifest {
+  dataset: string
+  layer: string
+  region: string
+  version: string
+  license: string
+  attribution: Record<string, string>
+  tile_deg: number
+  bundle_deg: number
+  stats: Record<string, unknown>
+  bundles: RoadsManifestBundle[]
+  encoding?: Record<string, unknown>
+}
+
+export interface RoadsBundle {
+  b: string
+  td: number
+  tiles: Record<string, number[][]>
+}
+
+export interface RoadLine {
+  classCode: number
+  points: Array<[number, number]> // [lat, lon]
+}
+
+export function tileIndex(lat: number, lon: number): [number, number] {
+  return [Math.floor((lat + 90) * 20), Math.floor((lon + 180) * 20)]
+}
+
+export function tileKeyFor(lat: number, lon: number): string {
+  const [a, b] = tileIndex(lat, lon)
+  return `t${a}_${b}`
+}
+
+export function parseTileKey(tk: string): [number, number] {
+  const [a, b] = tk.slice(1).split('_')
+  return [Number(a), Number(b)]
+}
+
+export function tileOrigin(ta: number, tb: number): [number, number] {
+  return [ta / 20 - 90, tb / 20 - 180]
+}
+
+export function bundleKeyForTile(tk: string): string {
+  const [a, b] = parseTileKey(tk)
+  return `b${Math.floor(a / 10)}_${Math.floor(b / 10)}`
+}
+
+export function bundleKeyFor(lat: number, lon: number): string {
+  return bundleKeyForTile(tileKeyFor(lat, lon))
+}
+
+export function parseBundleKey(b: string): [number, number] {
+  const [a, c] = b.slice(1).split('_')
+  return [Number(a), Number(c)]
+}
+
+export function decodeRoadLine(line: number[], tileKey: string): RoadLine {
+  const [ta, tb] = parseTileKey(tileKey)
+  const [lat0, lon0] = tileOrigin(ta, tb)
+  const classCode = line[0]
+  let x = line[1]
+  let y = line[2]
+  const points: Array<[number, number]> = [[lat0 + x / ROAD_COORD_SCALE, lon0 + y / ROAD_COORD_SCALE]]
+  for (let i = 3; i + 1 < line.length; i += 2) {
+    x += line[i]
+    y += line[i + 1]
+    points.push([lat0 + x / ROAD_COORD_SCALE, lon0 + y / ROAD_COORD_SCALE])
+  }
+  return { classCode, points }
+}
+
+export function linesInTile(bundle: RoadsBundle | null | undefined, tileKey: string): RoadLine[] {
+  const raw = bundle?.tiles?.[tileKey]
+  if (!raw) return []
+  const out: RoadLine[] = []
+  for (const ln of raw) {
+    if (Array.isArray(ln) && ln.length >= 5) out.push(decodeRoadLine(ln, tileKey))
+  }
+  return out
+}
+
+/** 현재 위치 주변 타일(3×3) 중 주어진 번들 맵에 있는 도로선을 모은다. */
+export function linesAround(bundles: Map<string, RoadsBundle>, lat: number, lon: number): RoadLine[] {
+  const [ta, tb] = tileIndex(lat, lon)
+  const out: RoadLine[] = []
+  for (let da = -1; da <= 1; da++) {
+    for (let db = -1; db <= 1; db++) {
+      const tk = `t${ta + da}_${tb + db}`
+      const bk = bundleKeyForTile(tk)
+      const b = bundles.get(bk)
+      if (!b) continue
+      out.push(...linesInTile(b, tk))
+    }
+  }
+  return out
+}
+
+export const ROAD_CLASS_NAMES: Record<number, string> = {
+  1: 'motorway', 2: 'trunk', 3: 'primary', 4: 'secondary', 5: 'tertiary',
+  11: 'motorway_link', 12: 'trunk_link', 13: 'primary_link', 14: 'secondary_link', 15: 'tertiary_link',
+}
+
+// --------------------------------------------------------------------------- sketch model
+export interface SketchLine {
+  classCode: number
+  px: Array<[number, number]>
+}
+
+export interface SketchModel {
+  mode: 'roads' | 'dots'
+  width: number
+  height: number
+  spanM: number
+  mPerPx: number
+  lines: SketchLine[]
+  /** 시설(목표) 픽셀 좌표 */
+  target: [number, number] | null
+  /** 현재 위치(자기) 픽셀 좌표 — 약도 중심 */
+  self: [number, number] | null
+  reason?: string
+}
+
+export interface SketchOpts {
+  /** 약도 중심(보통 현재 위치, 위치 없으면 목표 시설) */
+  center: { lat: number; lon: number }
+  target?: { lat: number; lon: number } | null
+  self?: { lat: number; lon: number } | null
+  /** 주변 도로선 — null/빈 배열이면 점 약도(A안) fallback */
+  lines?: RoadLine[] | null
+  width?: number
+  height?: number
+  spanM?: number
+}
+
+/**
+ * 약도 모델 생성 — **북쪽 고정**(회전 없음). 도로 데이터가 없으면 즉시 점 약도(A안) fallback.
+ * 화면 크기 기본 288×144, 표시 폭 기본 500m.
+ */
+export function buildSketchModel(opts: SketchOpts): SketchModel {
+  const width = opts.width ?? 288
+  const height = opts.height ?? 144
+  const spanM = opts.spanM ?? 500
+  const mPerPx = spanM / width
+  const ky = 110540
+  const kx = Math.cos((opts.center.lat * Math.PI) / 180) * 111320
+  const proj = (lat: number, lon: number): [number, number] => [
+    width / 2 + ((lon - opts.center.lon) * kx) / mPerPx,
+    height / 2 - ((lat - opts.center.lat) * ky) / mPerPx,
+  ]
+  const margin = 30
+  const hasLines = Array.isArray(opts.lines) && opts.lines.length > 0
+  const lines: SketchLine[] = []
+  if (hasLines) {
+    for (const ln of opts.lines!) {
+      let minX = Infinity
+      let maxX = -Infinity
+      let minY = Infinity
+      let maxY = -Infinity
+      const px: Array<[number, number]> = []
+      for (const [la, lo] of ln.points) {
+        const [x, y] = proj(la, lo)
+        px.push([Math.round(x * 10) / 10, Math.round(y * 10) / 10])
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+      }
+      if (maxX < -margin || minX > width + margin || maxY < -margin || minY > height + margin) continue
+      lines.push({ classCode: ln.classCode, px })
+    }
+  }
+  const mode: SketchModel['mode'] = lines.length > 0 ? 'roads' : 'dots'
+  return {
+    mode,
+    width,
+    height,
+    spanM,
+    mPerPx,
+    lines,
+    target: opts.target ? proj(opts.target.lat, opts.target.lon) : null,
+    self: opts.self ? proj(opts.self.lat, opts.self.lon) : null,
+    reason: mode === 'dots' ? (hasLines ? 'no-lines-in-view' : 'roads-unavailable') : undefined,
+  }
+}
+
+/** 화면 밖으로 크게 벗어난 표식은 그리지 않기 위한 거리(m) */
+export function distanceFromCenterM(lat: number, lon: number, center: { lat: number; lon: number }): number {
+  return haversineM(center.lat, center.lon, lat, lon)
+}

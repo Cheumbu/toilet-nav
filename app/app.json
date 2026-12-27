@@ -1,0 +1,26 @@
+{
+  "package_id": "com.example.toiletnav",
+  "edition": "202601",
+  "name": "공공 화장실 내비",
+  "tagline": "가까운 공공 화장실과 약도를 안경에서",
+  "version": "0.1.0",
+  "min_app_version": "2.5.0",
+  "min_sdk_version": "0.0.16",
+  "entrypoint": "index.html",
+  "permissions": [
+    {
+      "name": "network",
+      "desc": "Downloads toilet packs, the Seoul layer and road-sketch packs from GitHub Pages (jsDelivr fallback) and phone-map tiles from OpenFreeMap (tiles.openfreemap.org).",
+      "whitelist": [
+        "https://<owner>.github.io",
+        "https://tiles.openfreemap.org",
+        "https://cdn.jsdelivr.net"
+      ]
+    },
+    {
+      "name": "location",
+      "desc": "Uses your current location and heading to sort nearby toilets and draw the sketch map. Location is used in device memory only and is never stored or sent to a server."
+    }
+  ],
+  "supported_languages": ["en", "de", "fr", "es", "it", "zh", "ja", "ko"]
+}

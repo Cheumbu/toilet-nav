@@ -1,0 +1,61 @@
+/**
+ * App configuration — public deployment values are placeholders until the public
+ * repository owner is confirmed. Run `python3 scripts/configure_owner.py --owner <owner>`
+ * at the repository root to substitute `<owner>`, `<repo>`, `<data_tag>` and the package id.
+ *
+ * - `PUBLIC_OWNER` / `PUBLIC_REPO` build the GitHub Pages data base URL.
+ * - `DATA_TAG` is the git tag (or branch) holding the published data on jsDelivr
+ *   (fallback mirror), e.g. `data-2026.12.27.1`.
+ */
+import type { LayerId } from './data/types.ts'
+
+export const PUBLIC_OWNER = '<owner>'
+export const PUBLIC_REPO = '<repo>'
+/** Data tag for the jsDelivr mirror (set by scripts/configure_owner.py --data-tag). */
+export const DATA_TAG = '<data_tag>'
+
+/** Primary data source (1st): GitHub Pages project site */
+export const PAGES_DATA_BASE = `https://${PUBLIC_OWNER}.github.io/${PUBLIC_REPO}`
+/** Fallback (2nd): jsDelivr mirror of the same data tag (plain GET, no custom headers) */
+export const JSDELIVR_DATA_BASE = `https://cdn.jsdelivr.net/gh/${PUBLIC_OWNER}/${PUBLIC_REPO}@${DATA_TAG}`
+
+export interface DataSource {
+  id: 'github-pages' | 'jsdelivr'
+  baseUrl: string
+}
+
+export const DATA_SOURCES: DataSource[] = [
+  { id: 'github-pages', baseUrl: PAGES_DATA_BASE },
+  { id: 'jsdelivr', baseUrl: JSDELIVR_DATA_BASE },
+]
+
+/** Per-layer sub-path (layers are separate files, manifests and cache keys) */
+export const LAYER_PATHS: Record<LayerId, string> = {
+  odbl: 'odbl',
+  'public-seoul': 'public-seoul',
+}
+
+export const ROADS_KR_MANIFEST_PATH = 'roads/kr/manifest.json'
+
+/** Phone map: single OpenFreeMap origin (free, no API key) + MapLibre GL JS */
+export const OPENFREEMAP_ORIGIN = 'https://tiles.openfreemap.org'
+export const OPENFREEMAP_STYLE_URL = `${OPENFREEMAP_ORIGIN}/styles/liberty`
+export const OPENFREEMAP_STYLE_FALLBACKS = [`${OPENFREEMAP_ORIGIN}/styles/bright`, `${OPENFREEMAP_ORIGIN}/styles/positron`]
+
+/** IndexedDB per-layer cache cap (20 MB total, LRU) */
+export const CACHE_MAX_BYTES = 20 * 1024 * 1024
+
+/** G2 glasses screen and sketch image size */
+export const G2_SCREEN_WIDTH = 576
+export const G2_SCREEN_HEIGHT = 288
+export const SKETCH_WIDTH = 288
+export const SKETCH_HEIGHT = 144
+
+/** Arrival thresholds — never claims "at the entrance"; shows "Arrived · look around" */
+export const ARRIVE_CONFIRM_M = 20
+export const ARRIVE_NEAR_M = 30
+
+/** Default nearby search radius (m) */
+export const NEARBY_SEARCH_RADIUS_M = 1500
+
+export const APP_LABEL = '공공 화장실 내비'
