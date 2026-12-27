@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Toilet Nav — public toilet finder for Even Realities G2</title>
+<meta name="description" content="Toilet Nav: nearest public toilets with opening status, direction and a small road sketch on Even Realities G2 glasses. Free, open data, no account, location stays on the phone.">
+<style>
+  :root { color-scheme: light dark; --fg:#16181d; --bg:#f7f8fa; --card:#ffffff; --muted:#5b6472; --line:#dfe3e9; --accent:#1d6f42; --accent-soft:#e6f2ea; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e9edf2; --bg:#111418; --card:#191d23; --muted:#9aa5b4; --line:#2a303a; --accent:#78d39b; --accent-soft:#173323; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", "Apple SD Gothic Neo", sans-serif; color:var(--fg); background:var(--bg); line-height:1.6; }
+  main { max-width: 820px; margin: 0 auto; padding: 32px 20px 48px; }
+  header h1 { font-size: 34px; margin: 0 0 4px; letter-spacing: -.02em; }
+  .tag { font-size: 17px; color: var(--muted); margin: 0 0 14px; }
+  .status { display:inline-block; background: var(--accent-soft); color: var(--accent); border-radius: 999px; padding: 3px 12px; font-size: 13px; font-weight: 600; }
+  nav a { color: var(--accent); text-decoration: none; margin-right: 14px; font-size: 14px; }
+  nav a:hover { text-decoration: underline; }
+  h2 { font-size: 21px; margin: 34px 0 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin: 12px 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .num { font-size: 26px; font-weight: 700; letter-spacing: -.01em; }
+  .num small { font-size: 13px; font-weight: 500; color: var(--muted); }
+  .muted { color: var(--muted); font-size: 14px; }
+  table { width:100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align:left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  code { background: var(--accent-soft); border-radius: 5px; padding: 1px 5px; font-size: 13px; }
+  a { color: var(--accent); }
+  footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+  ul { padding-left: 20px; }
+  li { margin: 4px 0; }
+  .notice { border-left: 3px solid var(--accent); padding: 2px 0 2px 12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Toilet Nav</h1>
+    <p class="tag">Nearest public toilets — with opening status, direction and a small road sketch on Even Realities G2 glasses.</p>
+    <p><span class="status">v0.1.0 · pre-release</span></p>
+    <nav>
+      <a href="#data">Data</a>
+      <a href="#layers">Layers &amp; licenses</a>
+      <a href="#limits">Limitations</a>
+      <a href="privacy.html">Privacy</a>
+      <a href="attribution.html">Attribution</a>
+      <a href="https://github.com/Cheumbu/toilet-nav">Source code</a>
+    </nav>
+  </header>
+
+  <section class="card">
+    <p><strong>Toilet Nav</strong> is a free, open-source companion app for Even Realities G2 smart glasses.
+    The phone does the computing; the glasses show a short list, distance and direction, and a tiny sketch map.
+    No account, no ads, and <strong>your location is never sent to or stored on a server</strong>.</p>
+    <ul>
+      <li><strong>Nearest first</strong> — sorted from the phone's location, with opening status computed from each facility's own timezone
+      (<em>Open</em> / <em>Closed</em> / <em>Hours unknown</em>).</li>
+      <li><strong>Glasses-first</strong> — a 3-line list and a detail screen with distance, free/paid, wheelchair, changing table,
+      then a north-up road sketch with a heading arrow (labelled <em>“Sketch · not navigation”</em>).</li>
+      <li><strong>Phone map companion</strong> — MapLibre GL JS + OpenFreeMap vector map (free, no API key),
+      UI in English, Korean and Japanese (5 more declared languages fall back to English).</li>
+    </ul>
+    <p class="muted">The app is an unofficial community project. It is not affiliated with or endorsed by Even Realities,
+    OpenStreetMap, Seoul Metropolitan Government, or any data provider.</p>
+  </section>
+
+  <h2 id="data">Data in this package</h2>
+  <p class="muted">Everything the app downloads at runtime is a static file on this site. All data files are content-hashed packs behind a manifest.</p>
+  <div class="grid">
+    <div class="card">
+      <div class="num">533,313 <small>facilities</small></div>
+      <div>ODbL layer · 212 regions · 446 packs · 13.4 MB gzip</div>
+      <div class="muted">OpenStreetMap <code>amenity=toilets</code> worldwide + Korean public datasets with no usage restrictions.</div>
+      <p><a href="odbl/manifest.json">odbl/manifest.json</a> · <a href="odbl/ATTRIBUTION.md">attribution</a> · <a href="odbl/LICENSE-DATA.md">license</a></p>
+    </div>
+    <div class="card">
+      <div class="num">4,579 <small>facilities</small></div>
+      <div>Seoul layer (KOGL Type 1) · 5 packs · 0.16 MB gzip</div>
+      <div class="muted">Smart Seoul Map theme 100106 and Seoul OA-22586, with opening hours and facilities detail. A separate layer — never merged into the ODbL database.</div>
+      <p><a href="public-seoul/manifest.json">public-seoul/manifest.json</a> · <a href="public-seoul/ATTRIBUTION.md">attribution</a> · <a href="public-seoul/LICENSE-NOTICE.md">license notice</a></p>
+    </div>
+    <div class="card">
+      <div class="num">283,713 <small>ways</small></div>
+      <div>Korean main roads · 122,093 km · 87 bundles · 3.36 MB gzip</div>
+      <div class="muted">Motorway–tertiary roads from OpenStreetMap (ODbL), simplified to 20 m, 0.05° tiles in 0.5° bundles for lazy loading on the glasses.</div>
+      <p><a href="roads/kr/manifest.json">roads/kr/manifest.json</a> · <a href="roads/kr/ATTRIBUTION.md">attribution</a> · <a href="roads/kr/LICENSE-DATA.md">license</a></p>
+    </div>
+  </div>
+
+  <h2 id="layers">Layers and licenses</h2>
+  <div class="card">
+    <table>
+      <tr><th>Layer</th><th>Contents</th><th>License</th></tr>
+      <tr>
+        <td><code>odbl/</code> (default)</td>
+        <td>OpenStreetMap <code>amenity=toilets</code> (216 countries queried) + Korean public datasets with no usage restrictions (MOIS public toilet info, Seoul Metro, Jeju City, Busan Dongnae-gu, Busan Galmaetgil)</td>
+        <td><strong>ODbL 1.0</strong> — © OpenStreetMap contributors.<br>Share-Alike: this adapted database is offered under ODbL 1.0.</td>
+      </tr>
+      <tr>
+        <td><code>public-seoul/</code> (separate, Korea only)</td>
+        <td>Seoul Smart Seoul Map theme 100106, Seoul OA-22586 (+ MOIS attribute enrichment)</td>
+        <td><strong>KOGL Type 1 (Attribution)</strong> — not ODbL, not merged. Required notice on <a href="attribution.html">Attribution</a>.</td>
+      </tr>
+      <tr>
+        <td><code>roads/kr/</code></td>
+        <td>OpenStreetMap main roads in Korea (motorway, trunk, primary, secondary, tertiary and links)</td>
+        <td><strong>ODbL 1.0</strong> — © OpenStreetMap contributors.</td>
+      </tr>
+    </table>
+    <p class="muted">Code is MIT licensed (see the repository <code>LICENSE</code>); data is licensed separately (see <a href="attribution.html">Attribution</a> and the repository <code>LICENSE-DATA.md</code>).</p>
+  </div>
+
+  <h2 id="limits">Honest limitations</h2>
+  <div class="card notice">
+    <ul>
+      <li><strong>Opening hours are known for about 5.4% of facilities worldwide</strong> (7.6% in Korea). The rest show
+      “Hours unknown”. Opening status is derived from published schedules — it is not real-time.</li>
+      <li><strong>No real-time occupancy or fault data exists</strong> anywhere; the app never claims a toilet is “open right now”.</li>
+      <li>The glasses sketch is a simple sketch, <strong>not turn-by-turn navigation</strong>; distances are straight-line.</li>
+      <li>Road sketches are bundled for Korea only (87 bundles). Elsewhere the app falls back to a point sketch and the list.</li>
+      <li>Data may be incomplete or outdated; providers disclaim accuracy and continuity.</li>
+    </ul>
+  </div>
+
+  <h2>Privacy</h2>
+  <p>Location is processed in the phone's memory to sort nearby toilets and is <strong>never sent to or stored on any server</strong>.
+  There is no account, no analytics and no tracking. Requests go only to this site (<code>https://cheumbu.github.io</code>),
+  the optional jsDelivr fallback, and <code>https://tiles.openfreemap.org</code> for the phone map.
+  Read the full <a href="privacy.html">Privacy Policy</a>.</p>
+
+  <h2>Source and contributing</h2>
+  <p>Code, the data pipeline and build instructions: <a href="https://github.com/Cheumbu/toilet-nav">github.com/Cheumbu/toilet-nav</a>.
+  Data corrections and new country adapters are welcome — see <code>CONTRIBUTING.md</code>.</p>
+
+  <footer>
+    <p>© OpenStreetMap contributors — ODbL 1.0 (<a href="https://www.openstreetmap.org/copyright">openstreetmap.org/copyright</a>).
+    Korean public data: 행정안전부 공중화장실정보 · 서울교통공사 역사공중화장실정보 · 제주특별자치도 제주시 공중화장실 · 부산광역시 동래구 개방화장실 현황 · 부산광역시 갈맷길 화장실정보.
+    Seoul KOGL Type 1 layer: 서울특별시 스마트서울맵 공중화장실 정보(theme 100106) · 서울시 공중화장실 위치정보(OA-22586) — see <a href="attribution.html">Attribution</a>.</p>
+    <p>Map for the phone companion: OpenFreeMap (<a href="https://openfreemap.org">openfreemap.org</a>), MapLibre GL JS (BSD-3-Clause).
+    Toilet Nav is an unofficial project, not affiliated with or endorsed by Even Realities or any data provider.</p>
+  </footer>
+</main>
+</body>
+</html>

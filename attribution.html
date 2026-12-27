@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attribution and licenses — Toilet Nav</title>
+<meta name="description" content="Data sources, attribution notices and licenses for Toilet Nav: OpenStreetMap ODbL 1.0, Korean public datasets, and the separate Seoul KOGL Type 1 layer.">
+<style>
+  :root { color-scheme: light dark; --fg:#16181d; --bg:#f7f8fa; --card:#ffffff; --muted:#5b6472; --line:#dfe3e9; --accent:#1d6f42; --accent-soft:#e6f2ea; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e9edf2; --bg:#111418; --card:#191d23; --muted:#9aa5b4; --line:#2a303a; --accent:#78d39b; --accent-soft:#173323; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", "Apple SD Gothic Neo", sans-serif; color:var(--fg); background:var(--bg); line-height:1.65; }
+  main { max-width: 820px; margin: 0 auto; padding: 32px 20px 48px; }
+  h1 { font-size: 30px; margin: 0 0 6px; letter-spacing: -.02em; }
+  h2 { font-size: 20px; margin: 30px 0 8px; }
+  h3 { font-size: 16px; margin: 20px 0 6px; }
+  .meta { color: var(--muted); font-size: 14px; margin: 0 0 18px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin: 12px 0; }
+  pre { background: var(--accent-soft); border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; font-size: 13px; overflow-wrap: anywhere; }
+  table { width:100%; border-collapse: collapse; font-size: 14px; margin: 8px 0; }
+  th, td { text-align:left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  code { background: var(--accent-soft); border-radius: 5px; padding: 1px 5px; font-size: 13px; }
+  a { color: var(--accent); }
+  ul { padding-left: 20px; }
+  li { margin: 4px 0; }
+  nav a { margin-right: 14px; font-size: 14px; text-decoration: none; }
+  nav a:hover { text-decoration: underline; }
+  footer { margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <nav><a href="index.html">← Toilet Nav</a><a href="privacy.html">Privacy Policy</a></nav>
+  <h1>Attribution and licenses</h1>
+  <p class="meta">Toilet Nav is an unofficial, non-commercial open-source project. It is <strong>not affiliated with, sponsored by, or endorsed by</strong>
+  Even Realities, OpenStreetMap, Seoul Metropolitan Government, or any data provider listed below.</p>
+
+  <h2>Where attribution appears in the app</h2>
+  <ul>
+    <li>Glasses start screen / phone companion footer: <code>Data: © OpenStreetMap contributors (ODbL) + 공공데이터</code></li>
+    <li>About / Data licenses screen: the notices below, with links.</li>
+    <li>Phone map corner: <code>© OpenStreetMap contributors</code> (plus OpenFreeMap / OpenMapTiles credit via the map style).</li>
+    <li>Each facility detail shows its source layer badge: <code>서울시 상세</code> (Seoul KOGL Type 1 layer) or <code>ODbL</code> (default layer).</li>
+  </ul>
+
+  <h2>1. OpenStreetMap — ODbL layer (default)</h2>
+  <div class="card">
+    <pre>© OpenStreetMap contributors — Open Database License (ODbL) 1.0
+https://www.openstreetmap.org/copyright</pre>
+    <p>The ODbL database (packs, indexes and manifests under <a href="odbl/"><code>odbl/</code></a>) is available at
+    <code>https://cheumbu.github.io/toilet-nav/odbl/</code> (<a href="odbl/manifest.json">manifest.json</a>) and released under the
+    <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License 1.0</a> (Share-Alike).
+    If you publicly use an adapted version of this database, you must also offer that adapted database under ODbL 1.0.</p>
+    <p>The road-sketch packs under <a href="roads/kr/"><code>roads/kr/</code></a> come from OpenStreetMap and carry the same ODbL 1.0 terms
+    (<a href="roads/kr/manifest.json">manifest.json</a>).</p>
+  </div>
+
+  <h3>Public datasets with no usage restrictions (included in the ODbL layer)</h3>
+  <div class="card">
+    <pre>행정안전부 공중화장실정보 · 서울교통공사 역사공중화장실정보 · 제주특별자치도 제주시 공중화장실 ·
+부산광역시 동래구 개방화장실 현황 · 부산광역시 갈맷길 화장실정보
+(data.go.kr, 이용허락범위 제한 없음)</pre>
+    <p>Attribution is not a legal condition for these datasets; source credit is kept here and in every pack's <code>source_refs</code>.</p>
+  </div>
+
+  <h2>2. Seoul Metropolitan Government — KOGL Type 1 layer (separate layer)</h2>
+  <div class="card">
+    <p>Kept separate from the ODbL database and never merged into it. Required KOGL Type 1 notice:</p>
+    <pre>본 저작물은 '서울특별시'에서 '〈작성연도〉' 작성하여 공공누리 제1유형(출처표시)으로
+개방한 '스마트서울맵 공중화장실 정보(theme 100106)' 및 '서울시 공중화장실 위치정보(OA-22586)'를
+이용하였으며, 해당 저작물은 '서울특별시, https://map.seoul.go.kr' 및
+'https://data.seoul.go.kr'에서 무료로 내려받으실 수 있습니다.</pre>
+    <ul>
+      <li>Source: Seoul Smart Seoul Map (<a href="https://map.seoul.go.kr">map.seoul.go.kr</a>, theme 100106) and Seoul Open Data Plaza OA-22586
+      (<a href="https://data.seoul.go.kr/dataList/OA-22586/S/1/datasetView.do">data.seoul.go.kr</a>).</li>
+      <li>License: Korea Open Government License (KOGL) Type 1 — Attribution
+      (<a href="https://www.kogl.or.kr/info/licenseType1.do">kogl.or.kr</a>). Not ODbL.</li>
+      <li>Layer files: <a href="public-seoul/manifest.json">public-seoul/manifest.json</a>,
+      <a href="public-seoul/LICENSE-NOTICE.md">LICENSE-NOTICE.md</a>, <a href="public-seoul/ATTRIBUTION.md">ATTRIBUTION.md</a>.</li>
+      <li>No endorsement: Seoul Metropolitan Government does not sponsor or endorse this app.
+      This app is an unofficial open-source project that receives no sponsorship, endorsement or partnership from Seoul Metropolitan Government
+      or any other public data provider.</li>
+      <li><em>Pre-release note:</em> the publication year and author of the Seoul datasets must be copied verbatim from the dataset pages
+      before the public release (they are not present in the bulk files).</li>
+    </ul>
+  </div>
+
+  <h2>3. Map and libraries (phone companion)</h2>
+  <ul>
+    <li><strong>OpenFreeMap</strong> — <a href="https://openfreemap.org">openfreemap.org</a> (map style, tiles, glyphs, sprites;
+    data © OpenStreetMap contributors, ODbL; OpenMapTiles schema). Not stored in this repository.</li>
+    <li><strong>MapLibre GL JS</strong> — BSD-3-Clause (<a href="https://github.com/maplibre/maplibre-gl-js">github.com/maplibre/maplibre-gl-js</a>).</li>
+    <li><strong>Even Hub SDK</strong> — subject to Even Realities' own terms.</li>
+  </ul>
+
+  <h2>4. Full data license details</h2>
+  <p>See the repository <code>LICENSE-DATA.md</code> (<a href="https://github.com/Cheumbu/toilet-nav/blob/main/LICENSE-DATA.md">LICENSE-DATA.md</a>)
+  and <code>ATTRIBUTION.md</code>. Code is MIT licensed (<code>LICENSE</code>); the MIT license does not apply to data.</p>
+
+  <footer>
+    Data is provided “as is” without warranty of any kind. Opening hours coverage is incomplete, real-time occupancy is unknown,
+    and the glasses sketch map is not navigation. See <a href="index.html">the home page</a> and the <a href="privacy.html">Privacy Policy</a>.
+  </footer>
+</main>
+</body>
+</html>
