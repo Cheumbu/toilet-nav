@@ -16,7 +16,10 @@ import {
 } from './diag.ts'
 import { mountPhoneRoutingSettings, type PhoneRoutingDeps, type PhoneRoutingView } from './phone-routing-settings.ts'
 import { mountPhoneRoadPacks, type PhoneRoadPacksDeps, type PhoneRoadPacksView } from './phone-road-packs.ts'
-import { diagLang, diagText } from './diag-i18n.ts'
+import { diagLang, diagText, type DiagText } from './diag-i18n.ts'
+import { FEEDBACK_FORM_URL, FEEDBACK_ISSUES_URL } from './config.ts'
+import { LANGUAGE_LABELS } from './i18n/index.ts'
+import { LANG_PREFS, type LangPref } from './ui-lang.ts'
 
 export interface PhoneDiagOptions {
   onRetry: () => void
@@ -26,6 +29,10 @@ export interface PhoneDiagOptions {
   routing?: PhoneRoutingDeps
   /** v0.5.2 — `[오프라인 도로 팩]` 섹션(진단·도보 경로 설정과 분리). 없으면 표시하지 않는다. */
   roadPacks?: PhoneRoadPacksDeps
+  /** v0.6.1 — 현재 언어 선택값(`auto` | 언어). 없으면 `auto` 로 표시(선택 바는 항상 그린다) */
+  langPref?: LangPref
+  /** v0.6.1 — 언어 선택 바에서 값을 고르면 호출(저장·전체 재렌더·안경 반영은 호출자 몫) */
+  onLanguageChange?: (pref: LangPref) => void
 }
 
 export interface PhoneDiagView {
@@ -78,12 +85,51 @@ async function copyToClipboard(text: string): Promise<boolean> {
 }
 
 function timeText(ms: number, lang?: string): string {
-  const locale = diagLang(lang) === 'ko' ? 'ko-KR' : diagLang(lang) === 'ja' ? 'ja-JP' : 'en-US'
+  const l = diagLang(lang)
+  const locale =
+    l === 'ko' ? 'ko-KR' : l === 'ja' ? 'ja-JP' : l === 'zh-Hans' ? 'zh-CN' : l === 'zh-Hant' ? 'zh-TW' : 'en-US'
   try {
     return new Date(ms).toLocaleTimeString(locale, { hour12: false })
   } catch {
     return new Date(ms).toISOString().slice(11, 19)
   }
+}
+
+/** v0.6.1 — 폰 화면 최상단 언어 선택 바: 자동 + 5개 언어(한국어·English·日本語·简体中文·繁體中文) */
+function buildLangBar(T: DiagText, current: LangPref, onSelect?: (pref: LangPref) => void): HTMLElement {
+  const bar = el('div', 'tn-langbar')
+  bar.setAttribute('role', 'group')
+  bar.setAttribute('aria-label', T.langLabel)
+  for (const pref of LANG_PREFS) {
+    const active = pref === current
+    const btn = el('button', `tn-lang-btn${active ? ' is-active' : ''}`, pref === 'auto' ? T.langAuto : LANGUAGE_LABELS[pref])
+    btn.type = 'button'
+    btn.dataset.pref = pref
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false')
+    btn.addEventListener('click', () => {
+      if (!active && onSelect) onSelect(pref)
+    })
+    bar.appendChild(btn)
+  }
+  return bar
+}
+
+/** v0.6.1 — 하단 피드백 링크(Google Form 5개 국어 분기 · GitHub Issues) — 0원 · 개인 연락처 0건 */
+function buildFeedback(T: DiagText): HTMLElement {
+  const sec = el('section', 'tn-feedback')
+  sec.appendChild(el('h2', 'tn-feedback-title', T.feedbackTitle))
+  const links = el('div', 'tn-feedback-links')
+  const form = el('a', 'tn-feedback-link tn-feedback-link-form', T.feedbackForm)
+  form.setAttribute('href', FEEDBACK_FORM_URL)
+  form.setAttribute('target', '_blank')
+  form.setAttribute('rel', 'noopener noreferrer')
+  const issues = el('a', 'tn-feedback-link', T.feedbackIssues)
+  issues.setAttribute('href', FEEDBACK_ISSUES_URL)
+  issues.setAttribute('target', '_blank')
+  issues.setAttribute('rel', 'noopener noreferrer')
+  links.append(form, issues)
+  sec.append(links, el('p', 'tn-feedback-note', T.feedbackNote))
+  return sec
 }
 
 export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): PhoneDiagView {
@@ -100,9 +146,11 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
   const title = el('h1', 'tn-diag-title', T.appTitle)
   const ver = el('span', 'tn-diag-ver', '')
   titleRow.append(title, ver)
+  // v0.6.1 — 앱 제목·버전 바로 아래에 눈에 띄는 언어 선택 바
+  const langBar = buildLangBar(T, opts.langPref ?? 'auto', opts.onLanguageChange)
   const lead = el('p', 'tn-diag-lead', T.lead)
   const overall = el('div', 'tn-diag-overall', '')
-  header.append(titleRow, lead, overall)
+  header.append(titleRow, langBar, lead, overall)
 
   const list = el('ol', 'tn-diag-steps')
 
@@ -135,6 +183,8 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
     wrap.appendChild(roadPacksWrap)
     roadPacksView = mountPhoneRoadPacks(roadPacksWrap, opts.roadPacks!)
   }
+  // v0.6.1 — 피드백 링크(폰 UI 하단)
+  wrap.appendChild(buildFeedback(T))
   wrap.appendChild(footer)
   root.appendChild(wrap)
 

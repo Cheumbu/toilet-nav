@@ -111,8 +111,8 @@ function routeResult(req: RouteRequest, provider: ProviderId = 'ors'): RouteResu
     duration: 95,
     polyline: [req.origin, req.destination],
     steps: [
-      { distance: 130, duration: 95, maneuverType: 'depart', instruction: { ko: '직진', en: 'Go', ja: '直進' }, geometryIndex: 0 },
-      { distance: 0, duration: 0, maneuverType: 'arrive', instruction: { ko: '도착', en: 'Arrive', ja: '到着' }, geometryIndex: 1 },
+      { distance: 130, duration: 95, maneuverType: 'depart', instruction: { ko: '직진', en: 'Go', ja: '直進', 'zh-Hans': 'Go', 'zh-Hant': 'Go' }, geometryIndex: 0 },
+      { distance: 0, duration: 0, maneuverType: 'arrive', instruction: { ko: '도착', en: 'Arrive', ja: '到着', 'zh-Hans': 'Arrive', 'zh-Hant': 'Arrive' }, geometryIndex: 1 },
     ],
     fetchedAt: 1,
     origin: req.origin,
@@ -308,7 +308,7 @@ describe('폰 설정 화면 — BYOK 도보 경로 3단계 온보딩 (v0.4.0 · 
     expect(s.container.byClass('tn-routing-saved')!.textContent).toBe('저장된 키: tm...****')
   })
 
-  it('영어·일본어 라벨', async () => {
+  it('영어·일본어·중국어(간·번체) 라벨', async () => {
     const en = await setup('en')
     expect(en.container.textContent).toContain('Walking directions (optional)')
     expect(en.container.byClass('tn-routing-test')!.textContent).toBe('Test key')
@@ -316,6 +316,17 @@ describe('폰 설정 화면 — BYOK 도보 경로 3단계 온보딩 (v0.4.0 · 
     const ja = await setup('ja')
     expect(ja.container.textContent).toContain('徒歩ルート設定（任意）')
     expect(ja.container.byClass('tn-routing-save')!.textContent).toBe('保存')
+    // v0.6.1 — 중국어 간체·번체
+    const zh = await setup('zh-Hans')
+    expect(zh.container.textContent).toContain('步行路线设置（可选）')
+    expect(zh.container.byClass('tn-routing-test')!.textContent).toBe('测试密钥')
+    expect(zh.container.byClass('tn-routing-save')!.textContent).toBe('保存')
+    expect(zh.container.byClass('tn-routing-summary-badge')!.textContent).toBe('未保存密钥 · 直线方向模式')
+    const zhT = await setup('zh-Hant')
+    expect(zhT.container.textContent).toContain('步行路線設定（選填）')
+    expect(zhT.container.byClass('tn-routing-test')!.textContent).toBe('測試金鑰')
+    expect(zhT.container.byClass('tn-routing-delete')!.textContent).toBe('刪除金鑰')
+    expect(zhT.container.byClass('tn-routing-summary-badge')!.textContent).toBe('未儲存金鑰 · 直線方向模式')
   })
 
   it('mountPhoneDiag 에 routing 을 넘기면 진단 6단계 아래에 설정 섹션이 붙고 destroy 로 함께 사라진다', async () => {

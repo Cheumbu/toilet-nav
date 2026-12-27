@@ -106,18 +106,20 @@ export function errorText(e: unknown): string {
 
 export function describeStartupResult(code: number | null, lang?: string | null): string {
   const l = diagLang(lang)
+  const zhH = l === 'zh-Hans'
+  const zhT = l === 'zh-Hant'
   switch (code) {
     case 0:
-      return l === 'en' ? 'success(0)' : l === 'ja' ? '成功(0)' : '성공(0)'
+      return l === 'en' ? 'success(0)' : l === 'ja' ? '成功(0)' : zhH ? '成功(0)' : zhT ? '成功(0)' : '성공(0)'
     case 1:
-      return l === 'en' ? 'invalid(1) — bad container layout' : l === 'ja' ? 'invalid(1) — コンテナ構成が不正' : 'invalid(1) — 컨테이너 구성이 잘못됨'
+      return l === 'en' ? 'invalid(1) — bad container layout' : l === 'ja' ? 'invalid(1) — コンテナ構成が不正' : zhH ? 'invalid(1) — 容器布局无效' : zhT ? 'invalid(1) — 容器版面無效' : 'invalid(1) — 컨테이너 구성이 잘못됨'
     case 2:
-      return l === 'en' ? 'oversize(2) — screen size exceeded' : l === 'ja' ? 'oversize(2) — 画面サイズ超過' : 'oversize(2) — 화면 크기 초과'
+      return l === 'en' ? 'oversize(2) — screen size exceeded' : l === 'ja' ? 'oversize(2) — 画面サイズ超過' : zhH ? 'oversize(2) — 超出屏幕尺寸' : zhT ? 'oversize(2) — 超出螢幕尺寸' : 'oversize(2) — 화면 크기 초과'
     case 3:
-      return l === 'en' ? 'outOfMemory(3) — glasses out of memory' : l === 'ja' ? 'outOfMemory(3) — グラスのメモリ不足' : 'outOfMemory(3) — 안경 메모리 부족'
+      return l === 'en' ? 'outOfMemory(3) — glasses out of memory' : l === 'ja' ? 'outOfMemory(3) — グラスのメモリ不足' : zhH ? 'outOfMemory(3) — 眼镜内存不足' : zhT ? 'outOfMemory(3) — 眼鏡記憶體不足' : 'outOfMemory(3) — 안경 메모리 부족'
     default:
-      if (code == null) return l === 'en' ? 'no response' : l === 'ja' ? '応答なし' : '응답 없음'
-      return l === 'en' ? `unknown code(${code})` : l === 'ja' ? `不明なコード(${code})` : `알 수 없는 코드(${code})`
+      if (code == null) return l === 'en' ? 'no response' : l === 'ja' ? '応答なし' : zhH ? '无响应' : zhT ? '無回應' : '응답 없음'
+      return l === 'en' ? `unknown code(${code})` : l === 'ja' ? `不明なコード(${code})` : zhH ? `未知代码(${code})` : zhT ? `未知代碼(${code})` : `알 수 없는 코드(${code})`
   }
 }
 

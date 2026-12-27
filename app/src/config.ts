@@ -173,7 +173,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.6.0'
+export const APP_VERSION = '0.6.1'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -226,5 +226,13 @@ export const TMAP_PORTAL_URL = 'https://openapi.sk.com/'
 
 /** Accuracy above this gets an "~" prefix on distances. */
 export const APPROX_DISTANCE_ACCURACY_M = 50
+
+/** v0.6.1 — 피드백 채널(0원 · 개인 연락처 0건). Google Form 은 5개 국어 분기 · 비로그인 공개. */
+export const FEEDBACK_FORM_URL =
+  'https://docs.google.com/forms/d/e/1FAIpQLSdlbQx_zLJhudVB3uTfB-gL2teoAdJ1F7zybMHW9gkx9XXLQw/viewform'
+/** v0.6.1 — GitHub Issue 템플릿 선택 페이지(버그 / 화장실 정보 오류 / 기능·사용성 제안) */
+export const FEEDBACK_ISSUES_URL = `https://github.com/${PUBLIC_OWNER}/${PUBLIC_REPO}/issues/new/choose`
+/** v0.6.1 — 폰 화면 언어 선택(사용자 지정) 저장 키 — host localStorage(bridge.setLocalStorage) 우선, 없으면 localStorage */
+export const UI_LANG_STORAGE_KEY = 'tn.ui.lang.v1'
 
 export const APP_LABEL = '공공 화장실 내비'

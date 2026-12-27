@@ -169,4 +169,10 @@ export const ja: Record<MessageKey, string> = {
   menuKeepDirect: '直線を維持',
   menuCancelRoute: '要求取消',
   menuKeyHelp: 'キー案内',
+
+  // v0.6.1 フィードバックリンク（ウェブ版フッター・スマホ画面）
+  feedbackTitle: 'フィードバック',
+  feedbackForm: 'フィードバックを送る',
+  feedbackIssues: 'GitHub Issues',
+  feedbackNote: 'ログイン不要 · 個人情報は書かないでください',
 }

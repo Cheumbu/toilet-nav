@@ -24,10 +24,13 @@ import { LOADING_ART_HEIGHT, LOADING_ART_WIDTH, LOADING_ART_Y, LOADING_DOTS_INTE
 import { LOADING_ART_LEVELS, loadingArtRawBytes, renderLoadingArtGray4 } from '../src/glasses/loading-art.ts'
 
 /** v0.5.4 UX-01 — 용어 통일: 휴대폰의 [오프라인 도로 팩] 과 같은 낱말 */
-const EXPECTED: Record<'ko' | 'en' | 'ja', [string, string]> = {
+const LANGS5 = ['ko', 'en', 'ja', 'zh-Hans', 'zh-Hant'] as const
+const EXPECTED: Record<'ko' | 'en' | 'ja' | 'zh-Hans' | 'zh-Hant', [string, string]> = {
   ko: ['더 자세한 안내를 위해 휴대폰에서', '오프라인 도로 팩을 받아 두시는 걸 권장합니다.'],
   en: ['For more detailed maps, we recommend', 'downloading offline road packs in the phone app.'],
   ja: ['より詳しい案内のため、スマホアプリで', 'オフライン道路パックのダウンロードをおすすめします。'],
+  'zh-Hans': ['如需更详细的地图，建议在手机上', '下载离线道路包。'],
+  'zh-Hant': ['如需更詳細的地圖，建議在手機上', '下載離線道路包。'],
 }
 
 function fakeBridge(): GlassesBridgeLike {
@@ -40,8 +43,8 @@ function fakeBridge(): GlassesBridgeLike {
   }
 }
 
-describe('v0.5.2 로딩 화면 안내 2줄 — ko/en/ja 확정 문구 · 어절 단위 줄바꿈 · 가운데 정렬', () => {
-  for (const lang of ['ko', 'en', 'ja'] as const) {
+describe('v0.5.2 로딩 화면 안내 2줄 — ko/en/ja/zh-Hans/zh-Hant 확정 문구 · 어절 단위 줄바꿈 · 가운데 정렬', () => {
+  for (const lang of LANGS5) {
     it(`${lang}: 문구·줄바꿈·폭 검증 통과`, () => {
       const notice = buildLoadingNotice(lang)
       expect(notice.fits).toBe(true)
@@ -64,7 +67,7 @@ describe('v0.5.2 로딩 화면 안내 2줄 — ko/en/ja 확정 문구 · 어절 
         expect(ln.w).toBeGreaterThanOrEqual(ln.textW)
       }
       // 어절 단위로 나뉜 두 줄을 이으면 문장이 된다(공백 언어는 공백 1개, ko 도 공백 1개, ja 는 공백 없음)
-      const joiner = lang === 'ja' ? '' : ' '
+      const joiner = lang === 'ja' || lang === 'zh-Hans' || lang === 'zh-Hant' ? '' : ' '
       expect(`${EXPECTED[lang][0]}${joiner}${EXPECTED[lang][1]}`).toMatch(/[.。]$/)
       // 두 줄의 가운데가 같다(가운데 정렬)
       const center0 = notice.lines[0].x + notice.lines[0].textW / 2
@@ -74,7 +77,7 @@ describe('v0.5.2 로딩 화면 안내 2줄 — ko/en/ja 확정 문구 · 어절 
   }
 
   it('loadingSpec (v0.5.3 1안) — 가운데 정렬 텍스트 5개 + 핀 아트 이미지 1개 · 안내 2줄 문구·위치 유지', () => {
-    for (const lang of ['ko', 'en', 'ja'] as const) {
+    for (const lang of LANGS5) {
       const plugin = new ToiletGlassesPlugin({
         bridge: fakeBridge(),
         lang,
@@ -122,8 +125,10 @@ describe('v0.5.2 로딩 화면 안내 2줄 — ko/en/ja 확정 문구 · 어절 
         expect(Math.abs(t.x + tw / 2 - SCREEN_WIDTH / 2)).toBeLessThanOrEqual(1)
       }
       // 앱 이름 · 힌트 · 로딩 점(첫 프레임) 문구
-      expect(title.content).toBe(lang === 'ko' ? '공공 화장실 내비' : lang === 'en' ? 'Public Toilet Navigator' : '公衆トイレナビ')
-      expect(hint.content).toBe(lang === 'ko' ? '더블탭: 종료' : lang === 'en' ? 'Double-tap: exit' : 'ダブルタップ: 終了')
+      const TITLE = { ko: '공공 화장실 내비', en: 'Public Toilet Navigator', ja: '公衆トイレナビ', 'zh-Hans': '公厕导航', 'zh-Hant': '公廁導航' } as const
+      const HINT = { ko: '더블탭: 종료', en: 'Double-tap: exit', ja: 'ダブルタップ: 終了', 'zh-Hans': '双击: 退出', 'zh-Hant': '雙擊: 結束' } as const
+      expect(title.content).toBe(TITLE[lang])
+      expect(hint.content).toBe(HINT[lang])
       expect(dots.content).toBe(LOADING_DOTS_FRAMES[0])
       // 핀 아트 이미지 컨테이너 1개 — 96×110, 가운데 x=240, y=12 (SDK 한도 20~288 × 20~144 안)
       expect(spec.images).toHaveLength(1)
@@ -164,6 +169,8 @@ describe('v0.5.2 로딩 화면 안내 2줄 — ko/en/ja 확정 문구 · 어절 
     expect(buildLoadingView('ko').fits).toBe(true)
     expect(buildLoadingView('en').fits).toBe(true)
     expect(buildLoadingView('ja').fits).toBe(true)
+    expect(buildLoadingView('zh-Hans').fits).toBe(true)
+    expect(buildLoadingView('zh-Hant').fits).toBe(true)
     expect(LOADING_DOTS_INTERVAL_MS).toBe(1000) // v0.5.4 UX-02 — 600 → 1,000 ms(G2 ≈800ms 갱신)
   })
 

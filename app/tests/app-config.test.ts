@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { DATA_SOURCES, OPENFREEMAP_STYLE_URL, PUBLIC_OWNER, PUBLIC_REPO, DATA_TAG, CACHE_MAX_BYTES } from '../src/config.ts'
-import { SUPPORTED_LANGUAGES as I18N_LANG } from '../src/i18n/index.ts'
+import { resolveLanguage, SUPPORTED_LANGUAGES as I18N_LANG } from '../src/i18n/index.ts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const appJson = JSON.parse(readFileSync(`${root}/app.json`, 'utf-8'))
@@ -30,13 +30,23 @@ describe('app.json manifest (Even Hub)', () => {
     expect(appJson.min_sdk_version).toBe('0.0.16')
   })
 
-  it('declares 3 supported languages — en/ko/ja, matching the complete dictionaries', () => {
-    expect(appJson.supported_languages).toEqual(['en', 'ko', 'ja'])
-    expect(appJson.supported_languages).toEqual([...I18N_LANG])
+  it('declares the Even Hub manifest languages — en/ko/ja/zh (v0.6.1; the CLI schema accepts only zh for Chinese) and every one resolves to a complete dictionary', () => {
+    // Even Hub `evenhub pack` schema: valid values are en, de, fr, es, it, zh, ja, ko — script variants are not allowed.
+    expect(appJson.supported_languages).toEqual(['en', 'ko', 'ja', 'zh'])
+    expect([...I18N_LANG]).toEqual(['en', 'ko', 'ja', 'zh-Hans', 'zh-Hant'])
+    for (const l of appJson.supported_languages as string[]) {
+      if (l === 'zh') continue // manifest `zh` covers both scripts
+      expect(I18N_LANG as readonly string[]).toContain(l) // en·ko·ja
+    }
+    // Chinese: the manifest `zh` covers both scripts, which the app resolves itself
+    expect(resolveLanguage('zh-CN')).toBe('zh-Hans')
+    expect(resolveLanguage('zh-TW')).toBe('zh-Hant')
+    expect(resolveLanguage('zh')).toBe('zh-Hans')
+    expect(resolveLanguage('zh-Hant')).toBe('zh-Hant')
   })
 
-  it('version 0.6.0, min_app_version 2.2.10 (the floor for the APIs used)', () => {
-    expect(appJson.version).toBe('0.6.0')
+  it('version 0.6.1, min_app_version 2.2.10 (the floor for the APIs used)', () => {
+    expect(appJson.version).toBe('0.6.1')
     expect(appJson.min_app_version).toBe('2.2.10')
     const pkg = JSON.parse(readFileSync(`${root}/package.json`, 'utf-8'))
     expect(pkg.version).toBe(appJson.version)

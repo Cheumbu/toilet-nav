@@ -342,8 +342,8 @@ describe('v0.5.2 오프라인 도로 팩 설정 화면 (휴대폰 WebView)', () 
     expect(s.container.byClass('tn-packs-status')!.textContent).toBe('지역 목록을 불러오지 못했어요. 연결을 확인해 주세요.')
   })
 
-  it('ko/en/ja 문구 — 제목·버튼·배지·attribution', async () => {
-    for (const lang of ['en', 'ja'] as const) {
+  it('ko/en/ja/zh-Hans/zh-Hant 문구 — 제목·버튼·배지·attribution', async () => {
+    for (const lang of ['en', 'ja', 'zh-Hans', 'zh-Hant'] as const) {
       const s = await setup({ lang })
       const T = ROAD_PACKS_TEXT[lang]
       expect(s.container.byClass('tn-packs-title')!.textContent).toBe(T.title)
@@ -352,7 +352,7 @@ describe('v0.5.2 오프라인 도로 팩 설정 화면 (휴대폰 WebView)', () 
       expect(tokyo.byClass('tn-packs-redownload')!.textContent).toBe(T.redownload)
       expect(tokyo.byClass('tn-packs-delete')!.textContent).toBe(T.delete)
       expect(tokyo.byClass('tn-packs-badge')!.textContent).toBe(T.saved)
-      expect(tokyo.byClass('tn-packs-city')!.textContent).toBe(lang === 'en' ? 'Tokyo' : '東京')
+      expect(tokyo.byClass('tn-packs-city')!.textContent).toBe(lang === 'en' ? 'Tokyo' : lang === 'zh-Hans' ? '东京' : '東京')
       expect(s.container.byClass('tn-packs-attr')!.textContent).toBe('© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles')
       expect(T.usage).toContain('{used} / {cap} MB')
       expect(T.progress).toContain('{pct}%')
@@ -387,9 +387,9 @@ describe('v0.6.0 오프라인 도로 팩 접근성 — 진행률 aria-live · �
     expect(tokyo.byClass('tn-packs-progress')!.getAttribute('role')).toBe('status')
   })
 
-  it('국기 이모지는 aria-hidden="true" 이고 화면 낭독기용 국가명을 도시명 옆에 병기한다(ko/en/ja)', async () => {
-    const expected: Record<string, string> = { ko: '일본', en: 'Japan', ja: '日本' }
-    for (const lang of ['ko', 'en', 'ja'] as const) {
+  it('국기 이모지는 aria-hidden="true" 이고 화면 낭독기용 국가명을 도시명 옆에 병기한다(ko/en/ja/zh-Hans/zh-Hant)', async () => {
+    const expected: Record<string, string> = { ko: '일본', en: 'Japan', ja: '日本', 'zh-Hans': '日本', 'zh-Hant': '日本' }
+    for (const lang of ['ko', 'en', 'ja', 'zh-Hans', 'zh-Hant'] as const) {
       const s = await setup({ lang })
       const tokyo = s.container.allByClass('tn-packs-item')[0]
       const flag = tokyo.byClass('tn-packs-flag')!

@@ -1,0 +1,85 @@
+name: Bug report (버그 제보 · バグ報告 · 错误报告)
+description: The app crashes, shows the wrong screen, or a feature does not work as described
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Write in any language — 한국어 · English · 日本語 · 简体中文 · 繁體中文 모두 OK.**
+        Thanks for reporting a bug. Please do **not** include personal information
+        (your phone number, home address, or API keys). Security issues are handled separately — see [SECURITY.md](../blob/main/SECURITY.md).
+        For quick feedback without a GitHub account, use the [5-language feedback form](https://docs.google.com/forms/d/e/1FAIpQLSdlbQx_zLJhudVB3uTfB-gL2teoAdJ1F7zybMHW9gkx9XXLQw/viewform).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did it happen? / 어디에서 문제가 생겼나요?
+      options:
+        - Glasses screen (G2) — list / detail / move / loading
+        - Glasses screen (G2) — walking route (BYOK ORS / TMAP)
+        - Glasses screen (G2) — sketch map or offline road pack
+        - Phone screen — diagnostics page / language bar
+        - Phone screen — walking route settings (API key)
+        - Phone screen — offline road packs
+        - Web companion (map)
+        - Startup / launch
+        - Other / 잘 모르겠음
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version / 앱 버전
+      description: Shown on the phone diagnostics page, e.g. v0.6.1
+      placeholder: v0.6.1
+    validations:
+      required: true
+  - type: dropdown
+    id: language
+    attributes:
+      label: App language / 표시 언어
+      options:
+        - 한국어
+        - English
+        - 日本語
+        - 简体中文
+        - 繁體中文
+        - Auto (system language)
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Phone and glasses / 휴대폰 · 안경
+      description: e.g. Galaxy S25 Ultra · Even Realities G2 · Even App version
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / 어떤 일이 있었나요?
+      description: What did you see, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 재현 단계
+      description: One step per line — the exact taps, double-taps or menu choices, and what was on the glasses.
+    validations:
+      required: true
+  - type: textarea
+    id: diag
+    attributes:
+      label: Diagnostics text (optional) / 진단 복사 내용 (선택)
+      description: On the phone screen tap "Copy diagnostics / 진단 복사" and paste it here. API keys are masked; check that no personal info is included.
+      render: text
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Checks / 확인
+      options:
+        - label: I have not included personal information (phone numbers, home addresses, API keys).
+          required: true
+        - label: This is a bug report, not a security vulnerability (see SECURITY.md).
+          required: true

@@ -73,7 +73,7 @@ import { redactSecrets } from '../core/routing/redact.ts'
 import { RoutingSettingsStore } from '../core/routing/settings.ts'
 import { RouteTracker, type TrackerState } from '../core/routing/tracker.ts'
 import type { ProviderId, RouteResult } from '../core/routing/types.ts'
-import { glassesLanguage, t, type MessageKey } from '../i18n/index.ts'
+import { glassesLanguage, resolveLanguage, t, type MessageKey } from '../i18n/index.ts'
 import { isKorea } from '../data/loader.ts'
 import { dialModelKey, dialRawBytes, renderDialGray4, type DialModel } from './dial.ts'
 import {
@@ -587,6 +587,8 @@ export class ToiletGlassesPlugin {
   private routeNoticeTimer: ReturnType<typeof setTimeout> | null = null
   /** v0.5.4 UX-07 — `주변에 없음` 자동 재검색 기준(마지막 검색 위치·시각) */
   private noNearbyAnchor: { lat: number; lon: number; at: number } | null = null
+  /** v0.6.1 — 언어를 바꿀 때 진단 데이터 문구를 다시 만들기 위한 마지막 데이터 요약 */
+  private dataDetailParts: { n: number; km: string; regionText?: string; layers?: string; sources?: string } | null = null
 
   constructor(deps: ToiletPluginDeps) {
     this.deps = deps
@@ -644,6 +646,37 @@ export class ToiletGlassesPlugin {
       routingAvailable: this.routingAvailable(),
       lastRenderOk: this.lastRenderOk,
     }
+  }
+
+  /**
+   * v0.6.1 — 폰 화면에서 언어를 바꿨을 때 안경 화면 문구를 즉시 그 언어로 다시 그린다.
+   *  같은 레이아웃이면 바뀐 텍스트만 textContainerUpgrade, 목록·OS 메뉴(문구)가 바뀌면 rebuild 로 적용된다.
+   */
+  setLang(lang: string): void {
+    const next = resolveLanguage(lang)
+    if (next === this.lang) return
+    this.lang = next
+    this.relocalizeDiag()
+    if (!this.created) return
+    void this.requestRender()
+  }
+
+  /** 언어 변경 뒤 폰 진단의 데이터 요약 문구를 새 언어로 다시 만든다 */
+  private relocalizeDiag(): void {
+    const T = diagText(this.lang)
+    if (this.diag.data === 'skipped') {
+      this.diag.dataDetail = T.dataNoLocation
+    } else if (this.diag.data === 'pending') {
+      this.diag.dataDetail = T.dataRequesting(String(Math.round(this.searchRadiusM / 100) / 10))
+    } else if (this.dataDetailParts) {
+      const p = this.dataDetailParts
+      const parts: string[] = [T.dataFacilities(p.n), T.dataRadius(p.km)]
+      if (p.regionText) parts.push(T.dataRegion(p.regionText))
+      if (p.layers) parts.push(T.dataLayers(p.layers))
+      if (p.sources) parts.push(T.dataSources(p.sources))
+      this.diag.dataDetail = parts.join(' · ')
+    }
+    this.publishDiag()
   }
 
   /** 폰 진단 화면용 상태 복사본(v0.2.1) */
@@ -934,6 +967,13 @@ export class ToiletGlassesPlugin {
     if (regionText) parts.push(T.dataRegion(regionText))
     if (res.layersLoaded && res.layersLoaded.length > 0) parts.push(T.dataLayers(res.layersLoaded.join('+')))
     if (res.sourcesUsed && res.sourcesUsed.length > 0) parts.push(T.dataSources(res.sourcesUsed.join('+')))
+    this.dataDetailParts = {
+      n: res.facilities.length,
+      km,
+      regionText: regionText ?? undefined,
+      layers: res.layersLoaded && res.layersLoaded.length > 0 ? res.layersLoaded.join('+') : undefined,
+      sources: res.sourcesUsed && res.sourcesUsed.length > 0 ? res.sourcesUsed.join('+') : undefined,
+    }
     this.diag.dataDetail = parts.join(' · ')
     this.diag.dataError = res.errors && res.errors.length > 0 ? res.errors.join(' | ') : null
     this.diag.data = res.facilities.length === 0 ? 'empty' : 'ok'

@@ -169,4 +169,10 @@ export const ko: Record<MessageKey, string> = {
   menuKeepDirect: '직선 유지',
   menuCancelRoute: '요청 취소',
   menuKeyHelp: '키 설정 안내',
+
+  // v0.6.1 피드백 링크(웹 동반 앱 푸터 · 폰 화면)
+  feedbackTitle: '피드백',
+  feedbackForm: '피드백 보내기',
+  feedbackIssues: 'GitHub Issues',
+  feedbackNote: '로그인 없이 보내기 · 개인정보는 적지 마세요',
 }

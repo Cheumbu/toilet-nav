@@ -31,6 +31,10 @@ export interface LocalizedText {
   ko: string
   en: string
   ja: string
+  /** v0.6.1 — 중국어 간체 */
+  'zh-Hans': string
+  /** v0.6.1 — 중국어 번체 */
+  'zh-Hant': string
 }
 
 export interface RouteStep {

@@ -382,3 +382,80 @@ describe('v0.6.0 폰 UI 터치 영역 44px · 화면 낭독기 전용 클래스'
     expect(ruleBody(indexCss, '.tn-sr-only')).toMatch(/clip\s*:\s*rect\(/)
   })
 })
+
+describe('v0.6.1 폰 최상단 언어 선택 바 · 피드백 링크 — 고대비 다크 AA · 44px 터치', () => {
+  const v061Classes = [
+    'tn-langbar', 'tn-lang-btn', 'tn-feedback', 'tn-feedback-title', 'tn-feedback-links',
+    'tn-feedback-link', 'tn-feedback-link-form', 'tn-feedback-note',
+  ]
+
+  it('언어 바·피드백 클래스가 전부 index.html CSS 에 정의되어 있다', () => {
+    for (const cls of v061Classes) expect(indexCss, cls).toContain(`.${cls}`)
+  })
+
+  it('언어 버튼·피드백 링크는 min-height 44px 이상(누를 수 있는 영역)', () => {
+    expect(ruleBody(indexCss, '.tn-lang-btn')).toMatch(/min-height\s*:\s*44px/)
+    expect(ruleBody(indexCss, '.tn-feedback-link')).toMatch(/min-height\s*:\s*44px/)
+    // v0.6.0 44px 목록에도 포함해 둔다
+    for (const sel of ['.tn-lang-btn', '.tn-feedback-link']) {
+      expect(ruleBody(indexCss, sel), sel).toMatch(/min-height\s*:\s*44px/)
+    }
+  })
+
+  it('언어 버튼(기본·선택됨)·피드백 링크가 테마 토큰으로 배경·글자·경계를 명시한다', () => {
+    const btn = ruleBody(indexCss, '.tn-lang-btn')
+    expect(btn).toMatch(/background-color\s*:\s*var\(--tn-btn-bg\)/)
+    expect(btn).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-btn-fg\)/)
+    expect(btn).toMatch(/border\s*:[^;]*var\(--tn-border-strong\)/)
+    const active = ruleBody(indexCss, '.tn-lang-btn[aria-pressed="true"]')
+    expect(active).toMatch(/background-color\s*:\s*var\(--tn-btn-bg-primary\)/)
+    expect(active).toMatch(/border-color\s*:\s*var\(--tn-border-primary\)/)
+    expect(active).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-fg\)/)
+    expect(ruleBody(indexCss, '.tn-lang-btn:active')).toMatch(/background-color\s*:\s*var\(--tn-btn-bg-active\)/)
+
+    const sec = ruleBody(indexCss, '.tn-feedback')
+    expect(sec).toMatch(/background-color\s*:\s*var\(--tn-card\)/)
+    expect(sec).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-fg\)/)
+    expect(sec).toMatch(/border\s*:[^;]*var\(--tn-border-strong\)/)
+    const link = ruleBody(indexCss, '.tn-feedback-link')
+    expect(link).toMatch(/background-color\s*:\s*var\(--tn-btn-bg\)/)
+    expect(link).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-btn-fg\)/)
+    expect(link).toMatch(/border\s*:[^;]*var\(--tn-border-strong\)/)
+    // 방문한 링크(:visited) 도 글자가 배경에 묻히지 않게 같은 토큰
+    expect(ruleBody(indexCss, '.tn-feedback-link:visited')).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-btn-fg\)/)
+    // 기본 피드백 버튼(Google Form)은 기본 버튼 토큰
+    const form = ruleBody(indexCss, '.tn-feedback-link-form')
+    expect(form).toMatch(/background-color\s*:\s*var\(--tn-btn-bg-primary\)/)
+    expect(form).toMatch(/border-color\s*:\s*var\(--tn-border-primary\)/)
+    expect(ruleBody(indexCss, '.tn-feedback-note')).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-muted\)/)
+  })
+
+  it('언어 버튼·피드백 링크 글자 대비 >= 4.5:1, 경계 >= 3:1 (AA)', () => {
+    const text: Array<[string, string]> = [
+      ['--tn-btn-fg', '--tn-btn-bg'],
+      ['--tn-fg', '--tn-btn-bg-primary'],
+      ['--tn-fg', '--tn-card'],
+      ['--tn-muted', '--tn-card'],
+      ['--tn-muted', '--tn-bg'],
+    ]
+    for (const [fg, bg] of text) expect(contrast(T[fg], T[bg]), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+    // 버튼 경계는 기존 .tn-diag-btn·.tn-routing-btn 과 같은 --tn-border-strong 토큰(카드·페이지 바탕 기준 3:1 이상)
+    const borders: Array<[string, string]> = [
+      ['--tn-border-strong', '--tn-card'],
+      ['--tn-border-strong', '--tn-bg'],
+      ['--tn-border-primary', '--tn-btn-bg-primary'],
+      ['--tn-border-primary', '--tn-bg'],
+    ]
+    for (const [a, b] of borders) expect(contrast(T[a], T[b]), `${a} on ${b}`).toBeGreaterThanOrEqual(3)
+  })
+
+  it('web.html(웹 동반 빌드)도 피드백 링크에 같은 토큰을 쓰고 토큰이 정의되어 있다', () => {
+    for (const cls of ['tn-feedback', 'tn-feedback-title', 'tn-feedback-links', 'tn-feedback-link', 'tn-feedback-link-form', 'tn-feedback-note']) {
+      expect(webCss, cls).toContain(`.${cls}`)
+    }
+    expect(W['--tn-btn-bg-primary']).toBeTruthy()
+    expect(W['--tn-border-primary']).toBeTruthy()
+    expect(ruleBody(webCss, '.tn-feedback-link')).toMatch(/min-height\s*:\s*44px/)
+    expect(ruleBody(webCss, '.tn-feedback')).toMatch(/background-color\s*:\s*var\(--tn-card\)/)
+  })
+})

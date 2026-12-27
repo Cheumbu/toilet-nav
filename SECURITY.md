@@ -9,4 +9,4 @@
   Please do not open a public issue for an active vulnerability.
 
 Data accuracy issues (wrong toilet, wrong hours) are not security issues: use the
-"Data correction" issue template instead.
+"Toilet data issue" GitHub template (or the 5-language feedback form linked in the issue chooser) instead.

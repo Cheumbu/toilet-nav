@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "Beta feedback form — 한국어 · English · 日本語 · 简体中文 · 繁體中文 (no login needed)"
+    url: "https://docs.google.com/forms/d/e/1FAIpQLSdlbQx_zLJhudVB3uTfB-gL2teoAdJ1F7zybMHW9gkx9XXLQw/viewform"
+    about: "Pick your language on the first page, then answer 7 short questions. Please do not enter personal info or API keys."
+  - name: "Security report — SECURITY.md"
+    url: "https://github.com/Cheumbu/toilet-nav/blob/main/SECURITY.md"
+    about: "Report a security issue privately as described in SECURITY.md (do not open a public issue)."
+  - name: "Privacy policy — 개인정보처리방침"
+    url: "https://cheumbu.github.io/toilet-nav/privacy.html"
+    about: "What the app collects (nothing stored on a server) and how location is used in memory only."

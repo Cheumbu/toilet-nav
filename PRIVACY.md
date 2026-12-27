@@ -1,6 +1,6 @@
 # Privacy Policy — Toilet Nav (Even Realities G2 companion app)
 
-- Effective date: 2026-12-27 · This version: 2026-12-27 (v0.6.0, data `2026.12.27.4`)
+- Effective date: 2026-12-27 · This version: 2026-12-27 (v0.6.1, data `2026.12.27.4`)
 - App: Toilet Nav (공공 화장실 내비) — an unofficial, non-commercial open-source
   companion app for Even Realities G2 smart glasses. Not affiliated with or
   endorsed by Even Realities, any government body, HeiGIT / openrouteservice or SK open API.
@@ -44,13 +44,16 @@
 | Overseas road tiles (OpenFreeMap z13) | Road sketch for overseas positions | In the same on-device 20 MB LRU cache only (no developer server); the tile coordinates sent to OpenFreeMap identify an area of roughly 2–5 km, not your exact position |
 | Offline road packs you downloaded (city bundles) | Draw the road sketch without internet; the list of saved cities could hint at a place of interest to someone with access to this device | Separate on-device IndexedDB `toilet-nav-offline-roads` (capped at 50 MiB, best-effort — the OS may remove it; a small on-device index of bundle sizes and unfinished downloads sits beside the bundles and is cleaned up); delete any city with **삭제** or by uninstalling the app |
 | Road setting: automatic road layer on/off (`tn.roads.v1.autoLive`) | Remember your choice so overseas live road requests are skipped when off | Even Hub host local storage on this device only |
+| Language choice (`tn.ui.lang.v1`): `auto`, `ko`, `en`, `ja`, `zh-Hans` or `zh-Hant` (v0.6.1) | Show the app in the language you picked, or follow the phone's system language when `auto` | Even Hub host local storage on this device only (browser localStorage if host storage is unavailable); no personal data; change it any time on the phone language bar |
 | Routing settings (opt-in, BYOK): chosen provider (`ors` or `tmap`), the API key you pasted, the one-time coordinate-transfer consent flag | Save your choice so walking directions work after a restart; send requests with your own key | Even Hub host local storage on this device only (`tn.routing.v1.*` keys); never sent to the developer; delete with **Delete key** or by uninstalling the app |
 | Daily call counter `{date, count}` (no coordinates, no key) | Enforce the app's own daily cap of 50 route calls | Same on-device storage; resets when the local date changes |
 | Computed walking route (polyline, steps, distance, time) | Show the route line, next-turn arrow and remaining distance on the glasses | Memory only for the current session (cached at most 5 minutes; never saved into the static data packs) |
 
-The language follows the phone's system language (English, Korean or Japanese). The only settings stored are the optional
-routing settings (only when you choose to enable walking directions) and the single on/off flag for the automatic overseas road
-layer (on by default; no personal data). Offline road packs are stored only when you tap **다운로드** for a city.
+The language follows the phone's system language by default (English, Korean, Japanese, Simplified Chinese or Traditional Chinese)
+and you can change it any time on the language bar at the top of the phone screen — the choice is kept on this device only
+(`tn.ui.lang.v1`). The only settings stored are the optional routing settings (only when you choose to enable walking directions),
+the single on/off flag for the automatic overseas road layer (on by default; no personal data) and that language choice.
+Offline road packs are stored only when you tap **다운로드** for a city.
 
 ## 3. Network requests and third parties (all origins)
 
@@ -150,7 +153,12 @@ sent — it corrects stale wording about how a walking route is started (a tap o
 layer (on by default) sends z13 grid-tile coordinates to `tiles.openfreemap.org` with no developer server
 involved; v0.6.0 made no change to what is collected or sent — it only restructures the on-device cache
 (a small index of cached file sizes and access times beside the cached bytes, and a memory-only fallback
-when on-device storage is unavailable or full) and changes no data category, recipient or retention rule).
+when on-device storage is unavailable or full) and changes no data category, recipient or retention rule;
+v0.6.1 made no change to what is collected or sent — it adds a language choice kept on this device
+(`tn.ui.lang.v1`) and, in the phone screen and web companion, links to an external 5-language feedback
+Google Form and GitHub Issues. Nothing is sent to them unless you open the link yourself and submit it
+under that service's own terms — the app has no developer server — so please do not enter personal
+information there).
 
 ## 9. Data sources, licenses and disclaimers
 

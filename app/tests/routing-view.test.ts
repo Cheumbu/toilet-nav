@@ -6,7 +6,7 @@ import type { TrackerState } from '../src/core/routing/tracker.ts'
 import type { ManeuverType } from '../src/core/routing/types.ts'
 import { isGlyphSupported } from '../src/glasses/metrics.ts'
 
-const LANGS = ['ko', 'en', 'ja'] as const
+const LANGS = ['ko', 'en', 'ja', 'zh-Hans', 'zh-Hant'] as const
 const FORBIDDEN = /[⏱⌖░▓—]/
 
 function state(over: Partial<TrackerState> = {}): TrackerState {
@@ -76,6 +76,14 @@ describe('도보 경로 화면 문구 — 156px/572px 예산, 잘림(…) 없음
     expect(approachParts('straight', 4, 'ko').dist).toBe('')
     expect(approachParts('arrive', 0, 'en')).toEqual({ dir: 'Arrived', dist: '' })
     expect(approachParts('unknown', 50, 'ko')).toEqual({ dir: '경로 확인', dist: '' })
+    // v0.6.1 — 중국어 간·번체 2줄 분리
+    expect(approachParts('right', 50, 'zh-Hans')).toEqual({ dir: '右转', dist: '50m后' })
+    expect(approachParts('right', 50, 'zh-Hant')).toEqual({ dir: '右轉', dist: '50m後' })
+    expect(approachParts('right', 10, 'zh-Hans')).toEqual({ dir: '右转', dist: '即将' })
+    expect(approachParts('sharp_right', 500, 'zh-Hant')).toEqual({ dir: '右急轉', dist: '500m後' })
+    expect(approachParts('straight', 120, 'zh-Hans')).toEqual({ dir: '直行', dist: '120m后' })
+    expect(approachParts('arrive', 0, 'zh-Hans')).toEqual({ dir: '已到达', dist: '' })
+    expect(approachParts('unknown', 50, 'zh-Hant')).toEqual({ dir: '查看路線', dist: '' })
   })
 
   it('길 따라 화면 텍스트 — dirWord·dirDist·dirState 2줄·dirBasis ≤156, bodyInfo ≤572, 잘림 없음', () => {
@@ -105,7 +113,7 @@ describe('도보 경로 화면 문구 — 156px/572px 예산, 잘림(…) 없음
               expect(textWidthPx(ln), `${lang} bodyInfo ${ln}`).toBeLessThanOrEqual(ROUTE_TEXT_PX)
               expect(fitLinePx(ln, ROUTE_TEXT_PX), `${lang} bodyInfo ${ln}`).toBe(ln)
             }
-            expect(rt.bodyInfo).toContain(attributionKey('ors') === 'routeAttributionOrs' ? (lang === 'ko' ? 'ORS · OSM 도보경로' : lang === 'en' ? 'ORS · OSM walk route' : 'ORS · OSM 徒歩ルート') : '')
+            expect(rt.bodyInfo).toContain(attributionKey('ors') === 'routeAttributionOrs' ? (lang === 'ko' ? 'ORS · OSM 도보경로' : lang === 'en' ? 'ORS · OSM walk route' : lang === 'ja' ? 'ORS · OSM 徒歩ルート' : lang === 'zh-Hans' ? 'ORS · OSM步行路线' : 'ORS · OSM步行路線') : '')
           }
         }
       }

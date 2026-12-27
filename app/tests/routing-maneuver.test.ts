@@ -18,7 +18,7 @@ const TYPES: ManeuverType[] = [
   'depart', 'straight', 'left', 'right', 'slight_left', 'slight_right',
   'sharp_left', 'sharp_right', 'uturn', 'roundabout', 'stairs', 'crossing', 'arrive', 'unknown',
 ]
-const LANGS = ['ko', 'en', 'ja'] as const
+const LANGS = ['ko', 'en', 'ja', 'zh-Hans', 'zh-Hant'] as const
 const FORBIDDEN = /[⏱⌖░▓—]/
 
 describe('maneuver — 자체 ko/en/ja 지침 (v0.4.0)', () => {
@@ -53,6 +53,17 @@ describe('maneuver — 자체 ko/en/ja 지침 (v0.4.0)', () => {
     expect(approachInstruction('straight', 120, 'ja')).toBe('直進 120m')
     expect(approachInstruction('straight', 5, 'ko')).toBe('직진')
     expect(approachInstruction('depart', 80, 'ko')).toBe('직진 80m')
+    // v0.6.1 중국어 간·번체
+    expect(approachInstruction('straight', 120, 'zh-Hans')).toBe('直行 120m')
+    expect(approachInstruction('straight', 120, 'zh-Hant')).toBe('直行 120m')
+    expect(approachInstruction('right', 50, 'zh-Hans')).toBe('50m后右转')
+    expect(approachInstruction('right', 50, 'zh-Hant')).toBe('50m後右轉')
+    expect(approachInstruction('right', 15, 'zh-Hans')).toBe('即将右转')
+    expect(approachInstruction('right', 15, 'zh-Hant')).toBe('即將右轉')
+    expect(approachInstruction('right', 16, 'zh-Hans')).toBe('20m后右转')
+    expect(approachInstruction('unknown', 50, 'zh-Hans')).toBe('查看路线')
+    expect(approachInstruction('arrive', 0, 'zh-Hans')).toBe('已到达 · 环顾四周')
+    expect(approachInstruction('arrive', 0, 'zh-Hant')).toBe('已抵達 · 環顧四周')
   })
 
   it('도착 문구는 입구 도착을 단정하지 않는다 — 도착 · 주변 확인', () => {
@@ -78,7 +89,10 @@ describe('maneuver — 자체 ko/en/ja 지침 (v0.4.0)', () => {
   })
 
   it('instructionFor 은 ko/en/ja 묶음을 만들고 임박 여부를 거리로 판단한다', () => {
-    expect(instructionFor('left', 40)).toEqual({ ko: '40m 후 좌회전', en: 'Turn left in 40m', ja: '40m先を左折' })
+    expect(instructionFor('left', 40)).toEqual({
+      ko: '40m 후 좌회전', en: 'Turn left in 40m', ja: '40m先を左折',
+      'zh-Hans': '40m后左转', 'zh-Hant': '40m後左轉',
+    })
     expect(instructionFor('left', 10).ko).toBe('곧 좌회전')
     expect(instructionFor('arrive', 0).en).toBe('Arrived · look around')
   })

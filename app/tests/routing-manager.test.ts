@@ -14,8 +14,8 @@ function routeResult(req: RouteRequest, provider: ProviderId = 'ors'): RouteResu
     duration: 75,
     polyline: [req.origin, [(req.origin[0] + req.destination[0]) / 2, (req.origin[1] + req.destination[1]) / 2], req.destination],
     steps: [
-      { distance: 100, duration: 75, maneuverType: 'depart', instruction: { ko: '직진', en: 'Go', ja: '直進' }, geometryIndex: 0 },
-      { distance: 0, duration: 0, maneuverType: 'arrive', instruction: { ko: '도착', en: 'Arrive', ja: '到着' }, geometryIndex: 2 },
+      { distance: 100, duration: 75, maneuverType: 'depart', instruction: { ko: '직진', en: 'Go', ja: '直進', 'zh-Hans': 'Go', 'zh-Hant': 'Go' }, geometryIndex: 0 },
+      { distance: 0, duration: 0, maneuverType: 'arrive', instruction: { ko: '도착', en: 'Arrive', ja: '到着', 'zh-Hans': 'Arrive', 'zh-Hant': 'Arrive' }, geometryIndex: 2 },
     ],
     fetchedAt: 1,
     origin: req.origin,

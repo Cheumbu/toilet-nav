@@ -3,7 +3,9 @@
 [한국어 README](README.ko.md) · Source: `https://github.com/Cheumbu/toilet-nav` · Site: `https://cheumbu.github.io/toilet-nav/`
 
 > **Unofficial community project.** Not affiliated with or endorsed by Even Realities, OpenStreetMap, Seoul Metropolitan Government,
-> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.6.0, data `2026.12.27.4`) — public repository and Pages, plus Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 / v0.5.1 / v0.5.2 / v0.5.3 / v0.5.4 (private) and **v0.6.0 promoted to Beta** (not submitted for Public review) for testing on the author's own glasses.**
+> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.6.1, data `2026.12.27.4`) — public repository and Pages, plus Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 / v0.5.1 / v0.5.2 / v0.5.3 / v0.5.4 / v0.6.0 (private) and **v0.6.1 promoted to Beta** (not submitted for Public review) for testing on the author's own glasses.**
+>
+> **Feedback:** [5-language beta feedback form](https://docs.google.com/forms/d/e/1FAIpQLSdlbQx_zLJhudVB3uTfB-gL2teoAdJ1F7zybMHW9gkx9XXLQw/viewform) (no login — 한국어 · English · 日本語 · 简体中文 · 繁體中文) · [GitHub Issues](https://github.com/Cheumbu/toilet-nav/issues/new/choose) (bug report · toilet data issue · feature suggestion). Please do not enter personal information or API keys.
 
 **Toilet Nav** is a free, open-source companion app for Even Realities G2 smart glasses.
 The phone does the computing (through the Even Hub bridge); the glasses show a short list, distance and direction, and a tiny road sketch.
@@ -11,7 +13,7 @@ No account, no ads, and **in the default mode (no API key) your exact location i
 The optional **walking-directions mode is BYOK** (bring your own key): if you save your own ORS/HeiGIT or TMAP key, start and end coordinates go
 **directly from your phone to that provider only when you start a route** — no developer server, no bundled key, no shared free routing server.
 
-## What it does (v0.6.0 G2 build · worldwide 212 regions · cache & storage redesign · overseas road sketch (live z13 · offline packs) · loading screen 1안 · two-line turn guidance · gesture contract v1 + BYOK walking directions)
+## What it does (v0.6.1 G2 build · 5 languages + phone language bar · feedback links · worldwide 212 regions · cache & storage redesign · overseas road sketch (live z13 · offline packs) · loading screen 1안 · two-line turn guidance · gesture contract v1 + BYOK walking directions)
 
 1. **Nearest public toilets first** — sorted from the phone's location in any of the 212 covered regions. Opening status is *hours-based*:
    derived from each facility's published schedule in its own timezone — *Hours-based open* / *Hours-based closed* /
@@ -38,7 +40,7 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
    only**, so overseas it says *TMAP Korea only* and stays on the direct guide. Hong Kong and Macau have no separate region code —
    their facilities live in the `cn` region packs and are found through the same index. An ocean or desert coordinate simply shows
    “No toilets within 1.5 km” (no automatic long-distance suggestion, no default city).
-5. **3 languages** — English, Korean and Japanese (glasses UI, store description). The phone language selects the language.
+5. **5 languages + phone language bar (v0.6.1)** — English, Korean, Japanese, Simplified Chinese (`zh-Hans`) and Traditional Chinese (`zh-Hant`) across the glasses UI and the phone screens. The phone follows the system locale (`zh-TW`/`zh-HK`/`zh-MO`/`zh-Hant*` → Traditional, other `zh*` → Simplified, `ja*` → Japanese, `ko*` → Korean, else English) and a language bar at the top of the phone screen (Auto · 한국어 · English · 日本語 · 简体中文 · 繁體中文) saves the choice (`tn.ui.lang.v1`) and re-renders the whole phone screen and the glasses screen at once.
 6. **Web companion (source only, not in the G2 package)** — a separate Vite build (`npm run build:web`) keeps the
    MapLibre GL JS + OpenFreeMap phone map for a later phase; it is not shipped in the v0.2.1 `.ehpk`.
 7. **Optional walking directions — BYOK (v0.4.0)** — the default guide (no key) is the same v0.3.0 straight-direction screen and makes
@@ -78,6 +80,16 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
     from rule boundaries (no 11,520-step minute loop), and the Korea boundary (`KR_BBOXES`) no longer includes Tsushima or Kyushu.
     Phone road-pack screen: progress announced with `role="status"` / `aria-live="polite"`, flag emoji `aria-hidden` with the
     country name beside the city, 44 px touch targets; `redactSecrets` regression tests cover timeout, JSON-parse and stack errors.
+14. **Simplified & Traditional Chinese, phone language bar, feedback links (v0.6.1)** — complete zh-Hans · zh-Hant dictionaries
+    (157 keys each) for glasses, phone and companion screens plus Chinese maneuver instructions and the 15 offline-pack city names
+    (东京/東京 …), all checked against the measured G2 font table (156 px turn column, 560 px list rows ≤ 63 bytes, 8-line detail,
+    500 px message cards, centred 2-line loading notice, 32-byte menu labels). The phone language bar (`src/ui-lang.ts`) stores
+    Auto or one of the five languages in Even Hub host storage (`tn.ui.lang.v1`, browser `localStorage` fallback) and applies it
+    immediately to every phone section and — through `ToiletGlassesPlugin.setLang` — to the glasses screen on display. The phone UI
+    bottom and the web companion footer link the **5-language Google Form** and **GitHub Issues** (new tab, no personal contact
+    details; nothing is sent unless the user opens them). `.github/ISSUE_TEMPLATE/` now has `bug_report.yml`, `data_issue.yml`
+    (toilet data: location · hours · fee · wheelchair · changing table · access · closed/missing) and `feature_request.yml`, with
+    `config.yml` disabling blank issues and pointing to the feedback form, SECURITY.md and the privacy policy.
 
 ## Architecture
 
@@ -192,7 +204,11 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
   errors) — the app then says “No toilets within 1.5 km”. Hong Kong/Macau facilities are stored in the `cn` region packs (no
   separate `hk`/`mo` code). TMAP walking routes are Korea only (ORS works worldwide).
 - **Not yet verified on hardware:** Even Hub WebView location bridge, 4-bit sketch upload, G2 glyph wrapping, lock-screen
-  behaviour and `.ehpk` install. **v0.6.0 on-device checks open:** cache/store v2 migration on a device that already holds v1 caches
+  behaviour and `.ehpk` install. **v0.6.1 on-device checks open:** whether the G2 firmware font actually renders the
+  Simplified/Traditional Chinese glyphs (the bundled advance table covers the CJK ranges and every zh string passes the
+  glyph-table test, but no device run yet), the phone language bar and its persistence in Even Hub host storage, the glasses
+  redraw on a language change, the feedback links opening in the Even App WebView, and the 5-language loading/detail screens in
+  the G2 font. **v0.6.0 on-device checks open:** cache/store v2 migration on a device that already holds v1 caches
   and offline packs (no re-download after the update), the 50 MiB store staging (`저장 공간이 부족해요` on a full store, partial
   download cleanup after an app kill), the phone road-pack progress announcement and country-name reading, 44 px buttons, and the
   corrected Korea boundary (Tsushima/Fukuoka open the overseas path instead of `roads/kr`).
@@ -203,7 +219,7 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
   y=12 — placement, crispness over BLE, 4-bit nibble order) and the 3-dot cycle timing/centring in the G2 font.
   **v0.5.2 on-device checks still open:** direct OpenFreeMap z13 GET (whitelist · CORS ·
   Referer/UA), overseas road sketch legibility, IndexedDB 50 MiB offline pack store/eviction, the phone `[오프라인 도로 팩]`
-  screen, and the centred two-line loading notice. Even Hub builds (v0.2.0 … v0.5.4 private, **v0.6.0 promoted to Beta**) are uploaded for the author's own
+  screen, and the centred two-line loading notice. Even Hub builds (v0.2.0 … v0.6.0 private, **v0.6.1 promoted to Beta**) are uploaded for the author's own
   glasses; nothing has been submitted for Public review yet.
 
 ## Repository layout
@@ -213,7 +229,7 @@ toilet-nav/
 ├── README.md · README.ko.md · LICENSE (MIT, code only) · LICENSE-DATA.md · ATTRIBUTION.md
 ├── PRIVACY.md · SECURITY.md · CONTRIBUTING.md · CHANGELOG.md
 ├── app/                     Even Hub app (G2 glasses plugin + source-only web companion), Vite + TypeScript
-│   ├── app.json             manifest: name ≤ 20 chars, en/ko/ja, network/location permissions (2 origins)
+│   ├── app.json             manifest: name ≤ 20 chars, en/ko/ja/zh (Even Hub schema; zh → zh-Hans/zh-Hant in app), network/location permissions (2 origins)
 │   ├── src/                 glasses/, companion/, core/, data/, i18n/
 │   ├── tests/               vitest (glasses plugin, loader, coordinate gate, buildSpec contract, companion …)
 │   └── dist/                G2 build (`npm run build`) — no MapLibre chunk
@@ -230,7 +246,7 @@ toilet-nav/
 │                            index.html, privacy.html, attribution.html, .nojekyll
 ├── docs/                    ARCHITECTURE · PIPELINE · DATA_SOURCES · LAYER_SEPARATION · DEPLOYMENT ·
 │                            EVEN_HUB_SUBMISSION_CHECKLIST · LAUNCH_POSTS
-└── .github/                 workflows/ (ci.yml, deploy-pages.yml) · ISSUE_TEMPLATE/ (data correction)
+└── .github/                 workflows/ (ci.yml, deploy-pages.yml) · ISSUE_TEMPLATE/ (bug_report · data_issue · feature_request · config)
 ```
 
 ## Build & test
@@ -273,8 +289,15 @@ Short version: **exact location stays in phone memory; no account; no tracking.*
 chosen provider (`api.heigit.org` or `apis.openapi.sk.com`). The data host receives your IP address and the requested static
 file path (the index file, then a regional pack path — a 0.25° grid cell or region code such as `kr`, not your exact position).
 
+## Feedback
+
+- **Beta feedback form (no login, 5 languages):** <https://docs.google.com/forms/d/e/1FAIpQLSdlbQx_zLJhudVB3uTfB-gL2teoAdJ1F7zybMHW9gkx9XXLQw/viewform> — pick 한국어 · English · 日本語 · 简体中文 · 繁體中文 on the first page, then 7 short questions.
+- **GitHub Issues:** <https://github.com/Cheumbu/toilet-nav/issues/new/choose> — `Bug report`, `Toilet data issue` and `Feature or usability suggestion` templates.
+- Both are free and need no account. Please do **not** enter personal information (phone numbers, home addresses, API keys).
+  The app itself sends nothing to either service unless you open the link and submit it.
+
 ## Contributing
 
 Issues and pull requests are welcome — especially new public-data adapters with a verified license
-(`pipeline/adapters/template/`) and data corrections via the “Data correction” issue template.
+(`pipeline/adapters/template/`) and data corrections via the `Toilet data issue` template or the feedback form.
 Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`LICENSE-DATA.md`](LICENSE-DATA.md) first.

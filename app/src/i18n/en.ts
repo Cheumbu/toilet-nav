@@ -167,6 +167,12 @@ export const en = {
   menuKeepDirect: 'Keep direct',
   menuCancelRoute: 'Cancel request',
   menuKeyHelp: 'Key help',
+
+  // v0.6.1 feedback links (web companion footer · phone screen)
+  feedbackTitle: 'Feedback',
+  feedbackForm: 'Send feedback',
+  feedbackIssues: 'GitHub Issues',
+  feedbackNote: 'No login needed · Please do not include personal info',
 } as const
 
 export type MessageKey = keyof typeof en

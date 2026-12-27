@@ -23,7 +23,7 @@ function step(distance: number, maneuverType: ManeuverType, geometryIndex?: numb
     distance,
     duration: distance,
     maneuverType,
-    instruction: { ko: '', en: '', ja: '' },
+    instruction: { ko: '', en: '', ja: '', 'zh-Hans': '', 'zh-Hant': '' },
     ...(geometryIndex != null ? { geometryIndex } : {}),
     ...(location ? { location } : {}),
   }

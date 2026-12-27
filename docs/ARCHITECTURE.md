@@ -142,6 +142,15 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
     decoded-bundle LRU (12 / 8 MiB, in-flight sharing) and the OFM tile memo (48 entries), TileJSON retries after 60 s; `isKorea` uses
     `KR_BBOXES` (south-coast band to Geoje 128.85°E, central/southern band, capital/Gangwon band, Jeju, Ulleungdo, Dokdo).
     `core/opening-hours.ts`: `scheduleBoundaries()` + `nextChangeAt()` replace the minute loop.
+9f. **v0.6.1 Chinese + phone language bar + feedback links** — `i18n/zh-Hans.ts` · `zh-Hant.ts` (157 keys each, complete
+    dictionaries beside en/ko/ja; `resolveLanguage` maps `zh-TW/HK/MO/Hant*` → `zh-Hant`, other `zh*` → `zh-Hans`); `diag-i18n.ts`
+    `ZH_HANS`/`ZH_HANT`, `maneuver.ts` `Lang3` + `LocalizedText` with zh-Hans/zh-Hant, `phone-routing-settings.ts` /
+    `phone-road-packs.ts` (`ROAD_PACKS_TEXT`, `REGION_NAME_ZH`). `ui-lang.ts` holds the language preference (`auto` | 5 languages;
+    key `tn.ui.lang.v1` via host `bridge.setLocalStorage`, `localStorage` fallback) and `effectiveLanguage(pref, systemTag)`;
+    `phone-diag.ts` draws the language bar under the title/version and the feedback links (Google Form · GitHub Issues);
+    `main.ts` remounts the whole phone diagnostic view on a change and calls `ToiletGlassesPlugin.setLang`, which re-localises
+    diagnostics and requests a redraw (`textContainerUpgrade` for text-only changes, `rebuildPageContainer` when list/menu text
+    changes); `config.ts` `FEEDBACK_FORM_URL` · `FEEDBACK_ISSUES_URL` · `UI_LANG_STORAGE_KEY`.
 
 9c. **Loading screen 1안 (v0.5.3)** — 1 image container `loadingArt` (96×110 4-bit pin + restroom pictogram + ripples, x=240, y=12;
     `loading-art.ts`, 5,280 B) + 5 centred text containers: app name (y=122 tc4) · loading dots (y=154 tc3, capture — `● ○ ○` →

@@ -38,13 +38,14 @@
   <header>
     <h1>Toilet Nav</h1>
     <p class="tag">Nearest public toilets — with hours-based status, direction and a small road sketch on Even Realities G2 glasses.</p>
-    <p><span class="status">v0.6.0 · worldwide 212 regions · cache &amp; storage redesign (IndexedDB meta store + stats counters + index-cursor eviction · 50 MiB offline store staging · Korean road-bundle LRU · boundary-based opening-hours next change · corrected Korea boundary) · v0.5.4 stability patch · loading screen 1안 · overseas road sketch (OpenFreeMap live z13 · 15 offline city packs) · gesture contract v1 · private/Beta build (not submitted for Public review)</span></p>
+    <p><span class="status">v0.6.1 · 5 languages (한국어 · English · 日本語 · 简体中文 · 繁體中文) + phone language bar · feedback form &amp; GitHub issue templates · worldwide 212 regions · cache &amp; storage redesign (v0.6.0) · overseas road sketch (OpenFreeMap live z13 · 15 offline city packs) · loading screen 1안 · gesture contract v1 · Beta build (not submitted for Public review)</span></p>
     <nav>
       <a href="#data">Data</a>
       <a href="#layers">Layers &amp; licenses</a>
       <a href="#limits">Limitations</a>
       <a href="privacy.html">Privacy</a>
       <a href="attribution.html">Attribution</a>
+      <a href="#feedback">Feedback</a>
       <a href="https://github.com/Cheumbu/toilet-nav">Source code</a>
     </nav>
   </header>
@@ -74,7 +75,8 @@
       <li><strong>Loading screen 1안 (v0.5.3 · v0.5.4 wording + timing)</strong> — a centred location pin with a restroom pictogram and floor ripples (96×110 4-bit image), the app name, three loading dots (● ○ ○ → ○ ● ○ → ○ ○ ●, 1,000 ms in v0.5.4) and the centred two-line notice (ko/en/ja) that recommends downloading an offline road pack in the phone app; the bottom hint (`더블탭: 종료`) is centred too.</li>
       <li><strong>Stability &amp; clarity patch (v0.5.4)</strong> — every glasses send goes through one serial SDK executor with a screen-generation guard; list rows read <code>25m · name · status · tag</code>; turn guidance is split into two 156 px lines (direction word / distance phrase); a refused or failed reroute keeps the existing route and shows a short notice; overnight closing hours apply to the next day; corrupt cached packs are refetched once; the <code>주변에 없음</code> screen re-searches after 100 m / 15 s; the phone diagnostics page is localised (ko/en/ja); the companion map keeps its view and credits OpenMapTiles.</li>
       <li><strong>Cache &amp; storage redesign (v0.6.0)</strong> — the 20 MB on-device cache keeps a small metadata store, running byte counters and a <code>[layer, at]</code> index cursor instead of reading every cached blob on each write (schema v1 → v2 migrated in place); the 50 MiB offline road-pack store tracks bundle sizes in counters, stages city downloads (<code>beginPack</code> → <code>commitPack</code> / <code>abortPack</code>) and cleans up orphan bundles; storage-quota errors are told apart from other failures and the app falls back to memory-only when on-device storage is unavailable; Korean road bundles are decoded once into a bounded LRU (12 bundles / 8 MiB); opening-hours next-change is computed from rule boundaries instead of a minute-by-minute loop; the Korea boundary no longer includes Tsushima or Kyushu; the phone road-pack screen announces progress to screen readers, pairs the flag with the country name for assistive tech and uses 44 px touch targets.</li>
-      <li><strong>3 languages</strong> — English, Korean and Japanese are complete; the glasses and store description are in those three.</li>
+      <li><strong>5 languages &amp; phone language picker (v0.6.1)</strong> — English, Korean, Japanese, Simplified Chinese (<code>zh-Hans</code>) and Traditional Chinese (<code>zh-Hant</code>) are complete across the glasses screens, the phone diagnostics / walking-route / offline-pack screens and the web companion. The phone language is detected from the system locale (<code>zh-TW</code>/<code>zh-HK</code>/<code>zh-MO</code>/<code>zh-Hant*</code> → Traditional, other <code>zh*</code> → Simplified) and can be changed at the top of the phone screen (Auto · 한국어 · English · 日本語 · 简体中文 · 繁體中文 — saved as <code>tn.ui.lang.v1</code>); the change applies at once to the whole phone screen and the glasses screen.</li>
+      <li><strong>Feedback channels (v0.6.1)</strong> — the phone screen and web companion link a <a href="#feedback">5-language Google Form</a> (no login) and the GitHub issue templates (bug report · toilet data issue · feature suggestion). Both are free and ask for no personal contact details.</li>
     </ul>
     <p class="muted">The app is an unofficial community project. It is not affiliated with or endorsed by Even Realities,
     OpenStreetMap, Seoul Metropolitan Government, or any data provider.</p>
@@ -180,9 +182,18 @@
   (<code>https://api.heigit.org</code> or <code>https://apis.openapi.sk.com</code>) only when you start a route; the key stays on your
   device and can be deleted at any time. Read the full <a href="privacy.html">Privacy Policy</a>.</p>
 
+  <h2 id="feedback">Feedback</h2>
+  <div class="card">
+    <p><strong>Found a bug, wrong toilet information, or have an idea?</strong> Both channels are free and need no account — and please do <strong>not</strong> enter personal information (phone numbers, home addresses, API keys).</p>
+    <ul>
+      <li><a href="https://docs.google.com/forms/d/e/1FAIpQLSdlbQx_zLJhudVB3uTfB-gL2teoAdJ1F7zybMHW9gkx9XXLQw/viewform"><strong>Beta feedback form</strong></a> — pick your language on the first page (한국어 · English · 日本語 · 简体中文 · 繁體中文) and answer 7 short questions. No login needed.</li>
+      <li><a href="https://github.com/Cheumbu/toilet-nav/issues/new/choose"><strong>GitHub Issues</strong></a> — templates for a bug report, a toilet data issue (location / hours / fee / wheelchair / changing table / access) and a feature or usability suggestion.</li>
+    </ul>
+  </div>
+
   <h2>Source and contributing</h2>
   <p>Code, the data pipeline and build instructions: <a href="https://github.com/Cheumbu/toilet-nav">github.com/Cheumbu/toilet-nav</a>.
-  Data corrections and new country adapters are welcome — see <code>CONTRIBUTING.md</code> and the issue template “Data correction”.</p>
+  Data corrections and new country adapters are welcome — see <code>CONTRIBUTING.md</code>, the <a href="https://github.com/Cheumbu/toilet-nav/issues/new/choose">issue templates</a> (bug report · data issue · feature suggestion) or the <a href="https://docs.google.com/forms/d/e/1FAIpQLSdlbQx_zLJhudVB3uTfB-gL2teoAdJ1F7zybMHW9gkx9XXLQw/viewform">feedback form</a>.</p>
 
   <footer>
     <p>© OpenStreetMap contributors — ODbL 1.0 (<a href="https://www.openstreetmap.org/copyright">openstreetmap.org/copyright</a>).

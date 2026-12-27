@@ -81,6 +81,13 @@ export interface DiagText {
   sourceSys: string
   sourceOther: string
   menuItemPicked: string
+  // ── v0.6.1 폰 화면 언어 선택 바 + 피드백 링크
+  langLabel: string
+  langAuto: string
+  feedbackTitle: string
+  feedbackForm: string
+  feedbackIssues: string
+  feedbackNote: string
 }
 
 function secsText(ms: number, unit: string): string {
@@ -168,6 +175,12 @@ const KO: DiagText = {
   sourceSys: '시스템',
   sourceOther: '기타',
   menuItemPicked: '항목 선택',
+  langLabel: '언어',
+  langAuto: '자동',
+  feedbackTitle: '피드백',
+  feedbackForm: '피드백 보내기',
+  feedbackIssues: 'GitHub Issues',
+  feedbackNote: '로그인 없이 보내기 · 개인정보는 적지 마세요',
 }
 
 const EN: DiagText = {
@@ -251,6 +264,12 @@ const EN: DiagText = {
   sourceSys: 'system',
   sourceOther: 'other',
   menuItemPicked: 'item picked',
+  langLabel: 'Language',
+  langAuto: 'Auto',
+  feedbackTitle: 'Feedback',
+  feedbackForm: 'Send feedback',
+  feedbackIssues: 'GitHub Issues',
+  feedbackNote: 'No login needed · Please do not include personal info',
 }
 
 const JA: DiagText = {
@@ -334,11 +353,196 @@ const JA: DiagText = {
   sourceSys: 'システム',
   sourceOther: 'その他',
   menuItemPicked: '項目選択',
+  langLabel: '言語',
+  langAuto: '自動',
+  feedbackTitle: 'フィードバック',
+  feedbackForm: 'フィードバックを送る',
+  feedbackIssues: 'GitHub Issues',
+  feedbackNote: 'ログイン不要 · 個人情報は書かないでください',
 }
 
-export const DIAG_TEXT: Record<Lang, DiagText> = { ko: KO, en: EN, ja: JA }
 
-/** 언어 태그 → 지원 3개 언어. 지정하지 않으면 'ko'(기존 문구 호환). */
+const ZH_HANS: DiagText = {
+  appTitle: '公共厕所导航',
+  bridgeLabel: 'Even Hub 桥接',
+  startupLabel: '眼镜启动画面',
+  locationLabel: '位置',
+  dataLabel: '数据',
+  glassesLabel: '眼镜屏幕',
+  eventsLabel: '眼镜事件',
+  bridgeOk: (a, s) => `已连接 · 尝试 ${a}次 · ${s}`,
+  bridgeFail: (a, s, err) => `连接失败 · 尝试 ${a}次 · ${s} — ${err ?? 'Even Hub 桥接未响应'}`,
+  bridgePending: (a, s) => `正在确认连接… (尝试 ${a}次 · 已过 ${s})`,
+  bridgeDefaultError: 'Even Hub 桥接未响应',
+  startupOk: (c, a) => `创建成功 · 结果 0 · 容器 ${c}个 · 尝试 ${a}次`,
+  startupFail: (a, code, err) => `创建失败 · 尝试 ${a}次 · 结果代码 ${code} — ${err ?? `createStartUpPageContainer 失败 — 结果代码 ${code}`}`,
+  startupPending: (a) => `正在调用 createStartUpPageContainer… (尝试 ${a}次)`,
+  startupStarting: '正在创建启动画面…',
+  locationOk: (acc, n, off) => `已确认 · ${acc} · 更新 ${n}次${off ? ' · 未启动自动位置更新' : ''}`,
+  locationAccKnown: (m) => `精度 ±${m}m`,
+  locationAccUnknown: '无精度信息',
+  locationUpdatesOffNote: '未启动自动位置更新',
+  locationUnavailable: (err) =>
+    err
+      ? `无响应 — ${err}`
+      : '无响应 (位置权限被拒绝或超时) · 眼镜显示"无法获取位置"，点按眼镜可重试',
+  locationPending: '正在请求位置…',
+  dataOk: (detail, err) => `已接收 · ${detail}${err ? ` · 部分错误: ${err}` : ''}`,
+  dataEmpty: (detail) => `已接收但没有可显示的设施 · ${detail}`,
+  dataError: (err) => `失败 — ${err ?? '无错误文本'}`,
+  dataSkipped: (detail) => detail || '已跳过搜索',
+  dataPending: (detail) => detail || '正在请求附近的厕所数据…',
+  dataFacilities: (n) => `设施 ${n}处`,
+  dataRadius: (km) => `半径 ${km}km`,
+  dataRegion: (text) => `区域 ${text}`,
+  dataLayers: (text) => `图层 ${text}`,
+  dataSources: (text) => `来源 ${text}`,
+  dataRequesting: (km) => `正在请求周边 ${km}km 的数据…`,
+  dataNoLocation: '没有位置，未请求数据',
+  glassesStartupFail: '启动画面创建失败，无法在眼镜上显示',
+  glassesOk: (view, summary, n) => `${view}${summary} · 画面发送 ${n}次`,
+  eventsPending: '暂无 (等待眼镜点按 · 双击)',
+  eventsOk: (n, last) => `${n}次接收 · 最后: ${last}`,
+  lastUnknown: '未知',
+  waitingBridge: '正在等待桥接连接…',
+  waiting: '等待中…',
+  statusLabel: (st) => (st === 'ok' ? '正常' : st === 'warn' ? '注意' : st === 'fail' ? '失败' : st === 'skip' ? '跳过' : '等待'),
+  viewLabel: (view) =>
+    view === 'loading' ? '加载画面' : view === 'list' ? '列表画面' : view === 'detail' ? '详情画面' : view === 'move' ? '移动画面' : view === 'message' ? '提示消息' : view || '无画面',
+  osEventLabel: (type) => {
+    switch (type) {
+      case 0: return '点按'
+      case 1: return '向上滚动'
+      case 2: return '向下滚动'
+      case 3: return '双击'
+      case 4: return '进入前台'
+      case 5: return '离开前台'
+      case 6: return '异常退出'
+      case 7: return '系统退出'
+      case 8: return 'IMU 上报'
+      case 9: return '长按'
+      case 10: return '长按松开'
+      default: return `事件 ${type == null ? '?' : type}`
+    }
+  },
+  reportTitle: (v) => `公共厕所导航 v${v} 诊断`,
+  reportUpdated: (iso, s) => `更新 ${iso} · 启动后 ${s}`,
+  reportErrorsHeader: '--- 错误 ---',
+  secs: (ms) => secsText(ms, '秒'),
+  lead: '眼镜 (G2) 上出现画面即为正常。此页面在手机上显示进度和错误，供诊断使用。',
+  retryBtn: '重试',
+  copyBtn: '复制诊断',
+  copiedBtn: '已复制 ✓',
+  copyFailedBtn: '复制失败',
+  errorsTitle: '错误 (原文)',
+  overallPrefix: '整体状态: ',
+  footer: (updated, elapsed) => `更新 ${updated} · 启动后 ${elapsed}秒`,
+  sourceMenu: '菜单',
+  sourceList: '列表',
+  sourceText: '文本',
+  sourceSys: '系统',
+  sourceOther: '其他',
+  menuItemPicked: '选择项目',
+  langLabel: '语言',
+  langAuto: '自动',
+  feedbackTitle: '反馈',
+  feedbackForm: '发送反馈',
+  feedbackIssues: 'GitHub Issues',
+  feedbackNote: '无需登录 · 请勿填写个人信息',
+}
+
+const ZH_HANT: DiagText = {
+  appTitle: '公共廁所導航',
+  bridgeLabel: 'Even Hub 橋接',
+  startupLabel: '眼鏡啟動畫面',
+  locationLabel: '位置',
+  dataLabel: '資料',
+  glassesLabel: '眼鏡螢幕',
+  eventsLabel: '眼鏡事件',
+  bridgeOk: (a, s) => `已連線 · 嘗試 ${a}次 · ${s}`,
+  bridgeFail: (a, s, err) => `連線失敗 · 嘗試 ${a}次 · ${s} — ${err ?? 'Even Hub 橋接未回應'}`,
+  bridgePending: (a, s) => `正在確認連線… (嘗試 ${a}次 · 已過 ${s})`,
+  bridgeDefaultError: 'Even Hub 橋接未回應',
+  startupOk: (c, a) => `建立成功 · 結果 0 · 容器 ${c}個 · 嘗試 ${a}次`,
+  startupFail: (a, code, err) => `建立失敗 · 嘗試 ${a}次 · 結果代碼 ${code} — ${err ?? `createStartUpPageContainer 失敗 — 結果代碼 ${code}`}`,
+  startupPending: (a) => `正在呼叫 createStartUpPageContainer… (嘗試 ${a}次)`,
+  startupStarting: '正在建立啟動畫面…',
+  locationOk: (acc, n, off) => `已確認 · ${acc} · 更新 ${n}次${off ? ' · 未啟動自動位置更新' : ''}`,
+  locationAccKnown: (m) => `精度 ±${m}m`,
+  locationAccUnknown: '無精度資訊',
+  locationUpdatesOffNote: '未啟動自動位置更新',
+  locationUnavailable: (err) =>
+    err
+      ? `無回應 — ${err}`
+      : '無回應 (位置權限被拒絕或逾時) · 眼鏡顯示"無法取得位置"，點按眼鏡可重試',
+  locationPending: '正在請求位置…',
+  dataOk: (detail, err) => `已接收 · ${detail}${err ? ` · 部分錯誤: ${err}` : ''}`,
+  dataEmpty: (detail) => `已接收但沒有可顯示的設施 · ${detail}`,
+  dataError: (err) => `失敗 — ${err ?? '無錯誤文字'}`,
+  dataSkipped: (detail) => detail || '已略過搜尋',
+  dataPending: (detail) => detail || '正在請求附近的廁所資料…',
+  dataFacilities: (n) => `設施 ${n}處`,
+  dataRadius: (km) => `半徑 ${km}km`,
+  dataRegion: (text) => `區域 ${text}`,
+  dataLayers: (text) => `圖層 ${text}`,
+  dataSources: (text) => `來源 ${text}`,
+  dataRequesting: (km) => `正在請求周邊 ${km}km 的資料…`,
+  dataNoLocation: '沒有位置，未請求資料',
+  glassesStartupFail: '啟動畫面建立失敗，無法在眼鏡上顯示',
+  glassesOk: (view, summary, n) => `${view}${summary} · 畫面傳送 ${n}次`,
+  eventsPending: '尚無 (等待眼鏡點按 · 雙擊)',
+  eventsOk: (n, last) => `${n}次接收 · 最後: ${last}`,
+  lastUnknown: '未知',
+  waitingBridge: '正在等待橋接連線…',
+  waiting: '等待中…',
+  statusLabel: (st) => (st === 'ok' ? '正常' : st === 'warn' ? '注意' : st === 'fail' ? '失敗' : st === 'skip' ? '略過' : '等待'),
+  viewLabel: (view) =>
+    view === 'loading' ? '載入畫面' : view === 'list' ? '列表畫面' : view === 'detail' ? '詳情畫面' : view === 'move' ? '移動畫面' : view === 'message' ? '提示訊息' : view || '無畫面',
+  osEventLabel: (type) => {
+    switch (type) {
+      case 0: return '點按'
+      case 1: return '向上捲動'
+      case 2: return '向下捲動'
+      case 3: return '雙擊'
+      case 4: return '進入前景'
+      case 5: return '離開前景'
+      case 6: return '異常結束'
+      case 7: return '系統結束'
+      case 8: return 'IMU 回報'
+      case 9: return '長按'
+      case 10: return '長按放開'
+      default: return `事件 ${type == null ? '?' : type}`
+    }
+  },
+  reportTitle: (v) => `公共廁所導航 v${v} 診斷`,
+  reportUpdated: (iso, s) => `更新 ${iso} · 啟動後 ${s}`,
+  reportErrorsHeader: '--- 錯誤 ---',
+  secs: (ms) => secsText(ms, '秒'),
+  lead: '眼鏡 (G2) 上出現畫面即為正常。此頁面在手機上顯示進度與錯誤，供診斷使用。',
+  retryBtn: '重試',
+  copyBtn: '複製診斷',
+  copiedBtn: '已複製 ✓',
+  copyFailedBtn: '複製失敗',
+  errorsTitle: '錯誤 (原文)',
+  overallPrefix: '整體狀態: ',
+  footer: (updated, elapsed) => `更新 ${updated} · 啟動後 ${elapsed}秒`,
+  sourceMenu: '選單',
+  sourceList: '列表',
+  sourceText: '文字',
+  sourceSys: '系統',
+  sourceOther: '其他',
+  menuItemPicked: '選擇項目',
+  langLabel: '語言',
+  langAuto: '自動',
+  feedbackTitle: '意見回饋',
+  feedbackForm: '傳送意見回饋',
+  feedbackIssues: 'GitHub Issues',
+  feedbackNote: '無需登入 · 請勿填寫個人資料',
+}
+
+export const DIAG_TEXT: Record<Lang, DiagText> = { ko: KO, en: EN, ja: JA, 'zh-Hans': ZH_HANS, 'zh-Hant': ZH_HANT }
+
+/** 언어 태그 → 지원 5개 언어(ko/en/ja/zh-Hans/zh-Hant). 지정하지 않으면 'ko'(기존 문구 호환). */
 export function diagLang(lang?: string | null): Lang {
   if (lang == null || String(lang).trim() === '') return 'ko'
   return resolveLanguage(lang)

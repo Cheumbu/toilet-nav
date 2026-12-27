@@ -1,5 +1,5 @@
 /**
- * 자체 회전 지침(ko/en/ja) — provider 의 자연어 문장 대신 maneuver 코드에서 만든다(회의록 B-4).
+ * 자체 회전 지침(ko/en/ja/zh-Hans/zh-Hant) — provider 의 자연어 문장 대신 maneuver 코드에서 만든다(회의록 B-4).
  *
  * - `50m 후 우회전` / `Turn right in 50m` / `50m先を右折`
  * - 임박: `곧 우회전` / `Turn right soon` / `まもなく右折`
@@ -9,30 +9,32 @@
  */
 import type { LocalizedText, ManeuverType } from './types.ts'
 
-export type Lang3 = 'ko' | 'en' | 'ja'
+export type Lang3 = 'ko' | 'en' | 'ja' | 'zh-Hans' | 'zh-Hant'
 
 /** 회전 어휘(짧은 이름) — 안경 dirWord·폰 안내 공용 */
 export const MANEUVER_WORDS: Record<ManeuverType, LocalizedText> = {
-  depart: { ko: '출발', en: 'Start', ja: '出発' },
-  straight: { ko: '직진', en: 'Go straight', ja: '直進' },
-  left: { ko: '좌회전', en: 'Turn left', ja: '左折' },
-  right: { ko: '우회전', en: 'Turn right', ja: '右折' },
-  slight_left: { ko: '왼쪽 방향', en: 'Bear left', ja: '左方向' },
-  slight_right: { ko: '오른쪽 방향', en: 'Bear right', ja: '右方向' },
-  sharp_left: { ko: '크게 좌회전', en: 'Sharp left', ja: '急左折' },
-  sharp_right: { ko: '크게 우회전', en: 'Sharp right', ja: '急右折' },
-  uturn: { ko: '방향 돌리기', en: 'Turn around', ja: 'Uターン' },
-  roundabout: { ko: '회전교차로', en: 'Roundabout', ja: 'ロータリー' },
-  stairs: { ko: '계단', en: 'Stairs', ja: '階段' },
-  crossing: { ko: '횡단보도', en: 'Crosswalk', ja: '横断歩道' },
-  arrive: { ko: '도착', en: 'Arrived', ja: '到着' },
-  unknown: { ko: '경로 확인', en: 'Check route', ja: '経路を確認' },
+  depart: { ko: '출발', en: 'Start', ja: '出発', 'zh-Hans': '出发', 'zh-Hant': '出發' },
+  straight: { ko: '직진', en: 'Go straight', ja: '直進', 'zh-Hans': '直行', 'zh-Hant': '直行' },
+  left: { ko: '좌회전', en: 'Turn left', ja: '左折', 'zh-Hans': '左转', 'zh-Hant': '左轉' },
+  right: { ko: '우회전', en: 'Turn right', ja: '右折', 'zh-Hans': '右转', 'zh-Hant': '右轉' },
+  slight_left: { ko: '왼쪽 방향', en: 'Bear left', ja: '左方向', 'zh-Hans': '稍向左', 'zh-Hant': '稍向左' },
+  slight_right: { ko: '오른쪽 방향', en: 'Bear right', ja: '右方向', 'zh-Hans': '稍向右', 'zh-Hant': '稍向右' },
+  sharp_left: { ko: '크게 좌회전', en: 'Sharp left', ja: '急左折', 'zh-Hans': '左急转', 'zh-Hant': '左急轉' },
+  sharp_right: { ko: '크게 우회전', en: 'Sharp right', ja: '急右折', 'zh-Hans': '右急转', 'zh-Hant': '右急轉' },
+  uturn: { ko: '방향 돌리기', en: 'Turn around', ja: 'Uターン', 'zh-Hans': '掉头', 'zh-Hant': '迴轉' },
+  roundabout: { ko: '회전교차로', en: 'Roundabout', ja: 'ロータリー', 'zh-Hans': '环岛', 'zh-Hant': '圓環' },
+  stairs: { ko: '계단', en: 'Stairs', ja: '階段', 'zh-Hans': '楼梯', 'zh-Hant': '樓梯' },
+  crossing: { ko: '횡단보도', en: 'Crosswalk', ja: '横断歩道', 'zh-Hans': '人行横道', 'zh-Hant': '行人穿越道' },
+  arrive: { ko: '도착', en: 'Arrived', ja: '到着', 'zh-Hans': '到达', 'zh-Hant': '到達' },
+  unknown: { ko: '경로 확인', en: 'Check route', ja: '経路を確認', 'zh-Hans': '查看路线', 'zh-Hant': '查看路線' },
 }
 
 export const ARRIVE_TEXT: LocalizedText = {
   ko: '도착 · 주변 확인',
   en: 'Arrived · look around',
   ja: '到着 · 周りを確認',
+  'zh-Hans': '已到达 · 环顾四周',
+  'zh-Hant': '已抵達 · 環顧四周',
 }
 
 /** 방향 열 156px 예산용 짧은 도착 어휘(영어만 축약 — 전체 문구는 bodyInfo 에 표시) */
@@ -40,9 +42,10 @@ export const ARRIVE_SHORT: LocalizedText = {
   ko: '도착 · 주변 확인',
   en: 'Arrived',
   ja: '到着 · 周りを確認',
+  'zh-Hans': '已到达',
+  'zh-Hant': '已抵達',
 }
 
-/** 임박(이 거리 이하)이면 `곧 ~` / `~ soon` / `まもなく~` */
 export const MANEUVER_IMMINENT_M = 15
 
 export function maneuverWord(type: ManeuverType, lang: Lang3): string {
@@ -68,12 +71,13 @@ export function formatStepDistance(distanceM: number): string {
   return `${Math.max(10, rounded)}m`
 }
 
-/** 회전 지침 문장 — ko/en/ja */
+/** 회전 지침 문장 — ko/en/ja/zh-Hans/zh-Hant */
 export function approachInstruction(type: ManeuverType, distanceM: number, lang: Lang3): string {
   if (type === 'arrive') return arriveText(lang)
   if (type === 'unknown') return MANEUVER_WORDS.unknown[lang]
   const word = maneuverWord(type === 'depart' ? 'straight' : type, lang)
   const d = formatStepDistance(distanceM)
+  const isZh = lang === 'zh-Hans' || lang === 'zh-Hant'
   const straightLike = type === 'straight' || type === 'depart' || type === 'roundabout' || type === 'stairs' || type === 'crossing'
   if (straightLike) {
     if (lang === 'ko') return distanceM <= 5 ? word : `${word} ${d}`
@@ -89,6 +93,7 @@ export function approachInstruction(type: ManeuverType, distanceM: number, lang:
   if (distanceM <= MANEUVER_IMMINENT_M) {
     if (lang === 'ko') return `곧 ${word}`
     if (lang === 'en') return `${type === 'uturn' ? 'U-turn' : word} soon`
+    if (isZh) return `${lang === 'zh-Hans' ? '即将' : '即將'}${word}`
     return `まもなく${word}`
   }
   if (lang === 'ko') {
@@ -104,6 +109,7 @@ export function approachInstruction(type: ManeuverType, distanceM: number, lang:
     const enWord = type === 'uturn' ? 'U-turn' : word
     return (enWord === 'Turn right' || enWord === 'Turn left') && dShort.length <= 3 ? `${enWord} in ${dShort}` : `${enWord} ${dShort}`
   }
+  if (isZh) return `${d}${lang === 'zh-Hans' ? '后' : '後'}${word}` // 156px 예산: `50m后右转` / `50m後右轉`
   if (lang === 'ja' && type === 'uturn') return `${word} ${d}` // 156px 예산
   return `${d}先を${word}`
 }
@@ -113,6 +119,8 @@ export function instructionFor(type: ManeuverType, distanceM: number): Localized
     ko: approachInstruction(type, distanceM, 'ko'),
     en: approachInstruction(type, distanceM, 'en'),
     ja: approachInstruction(type, distanceM, 'ja'),
+    'zh-Hans': approachInstruction(type, distanceM, 'zh-Hans'),
+    'zh-Hant': approachInstruction(type, distanceM, 'zh-Hant'),
   }
 }
 
@@ -135,15 +143,17 @@ export function approachParts(type: ManeuverType, distanceM: number, lang: Lang3
   if (type === 'arrive') return { dir: arriveWord(lang), dist: '' }
   if (type === 'unknown') return { dir: MANEUVER_WORDS.unknown[lang], dist: '' }
   const word = maneuverWord(type === 'depart' ? 'straight' : type, lang)
+  const isZh = lang === 'zh-Hans' || lang === 'zh-Hant'
   const straightLike = type === 'straight' || type === 'depart' || type === 'roundabout' || type === 'stairs' || type === 'crossing'
-  const distPhrase = (d: string): string => (lang === 'ko' ? `${d} 후` : lang === 'en' ? `In ${d}` : `${d}先`)
+  const distPhrase = (d: string): string =>
+    lang === 'ko' ? `${d} 후` : lang === 'en' ? `In ${d}` : isZh ? `${d}${lang === 'zh-Hans' ? '后' : '後'}` : `${d}先`
   if (straightLike) {
     const dir = lang === 'en' && word === 'Go straight' ? 'Straight' : word
     if (!Number.isFinite(distanceM) || distanceM <= 5) return { dir, dist: '' }
     return { dir, dist: distPhrase(formatStepDistance(distanceM)) }
   }
   if (distanceM <= MANEUVER_IMMINENT_M) {
-    const soon = lang === 'ko' ? '곧' : lang === 'en' ? 'Soon' : 'まもなく'
+    const soon = lang === 'ko' ? '곧' : lang === 'en' ? 'Soon' : isZh ? (lang === 'zh-Hans' ? '即将' : '即將') : 'まもなく'
     return { dir: word, dist: soon }
   }
   return { dir: word, dist: distPhrase(formatStepDistance(distanceM)) }

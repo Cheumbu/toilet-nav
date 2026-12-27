@@ -13,12 +13,14 @@ import { buildSketchModel } from '../core/roads.ts'
 import type { ToiletDataLoader } from '../data/loader.ts'
 import { detailStatusText, evaluationOf, facilityName, facilityTags, isExcludedAccess, shortStatus } from '../glasses/view.ts'
 import { formatClockInZone } from '../core/opening-hours.ts'
-import { SUPPORTED_LANGUAGES, resolveLanguage, t, type Lang } from '../i18n/index.ts'
+import { LANGUAGE_LABELS as I18N_LANGUAGE_LABELS, SUPPORTED_LANGUAGES, resolveLanguage, t, type Lang } from '../i18n/index.ts'
+import { FEEDBACK_FORM_URL, FEEDBACK_ISSUES_URL } from '../config.ts'
 import type { GeoFix, LocationProvider } from './location.ts'
 import { PhoneMapController, type MapMode } from './map.ts'
 import { drawSketchToCanvas } from './sketch-canvas.ts'
 
-export const LANGUAGE_LABELS: Record<Lang, string> = { en: 'English', ko: '한국어', ja: '日本語' }
+/** v0.6.1 — 5개 국어 라벨(ko·en·ja·zh-Hans·zh-Hant)은 i18n 단일 출처를 그대로 쓴다 */
+export const LANGUAGE_LABELS: Record<Lang, string> = I18N_LANGUAGE_LABELS
 
 const DEBOUNCE_MIN_METERS = 100
 const DEBOUNCE_MIN_INTERVAL_MS = 15_000
@@ -267,6 +269,19 @@ export class CompanionApp {
     } else {
       root.appendChild(h('p', {}, this.tr('loading')))
     }
+    // v0.6.1 — 피드백 링크(Google Form 5개 국어 분기 · GitHub Issues) — 0원 · 개인 연락처 0건
+    root.appendChild(
+      h(
+        'section',
+        { class: 'tn-feedback' },
+        h('h2', { class: 'tn-feedback-title' }, this.tr('feedbackTitle')),
+        h('div', { class: 'tn-feedback-links' },
+          h('a', { class: 'tn-feedback-link tn-feedback-link-form', href: FEEDBACK_FORM_URL, target: '_blank', rel: 'noopener noreferrer' }, this.tr('feedbackForm')),
+          h('a', { class: 'tn-feedback-link', href: FEEDBACK_ISSUES_URL, target: '_blank', rel: 'noopener noreferrer' }, this.tr('feedbackIssues')),
+        ),
+        h('p', { class: 'tn-feedback-note' }, this.tr('feedbackNote')),
+      ),
+    )
     root.appendChild(
       h(
         'div',

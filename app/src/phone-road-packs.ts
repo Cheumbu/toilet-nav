@@ -126,6 +126,74 @@ export const ROAD_PACKS_TEXT: Record<Lang, PacksText> = {
     noRegions: '保存できる地域がありません。',
     attribution: '© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles',
   },
+  // v0.6.1 — 简体中文
+  'zh-Hans': {
+    title: '离线道路包',
+    lead: '将海外旅行城市的主要道路示意图保存到手机后，即使没有网络，眼镜示意图也会显示道路。',
+    toggle: '自动获取道路数据（OpenFreeMap 实时）',
+    toggleNote: '开启后，在海外会从 OpenFreeMap 获取道路瓦片来绘制示意图。关闭后只使用已保存的离线包，没有时显示点状示意图。',
+    usage: '已用 {used} / {cap} MB',
+    bestEffort: '设备清理存储空间时可能会被删除，可重新下载。',
+    saved: '已保存',
+    download: '下载',
+    redownload: '重新下载',
+    delete: '删除',
+    progress: '{pct}% · {mb} / {total} MB',
+    failed: '下载失败 · 请重试',
+    noSpace: '存储空间不足。请删除其他城市后再试。',
+    deleted: '已删除 {city} 离线包。',
+    savedOk: '已保存 {city} 离线包。',
+    loading: '正在加载城市列表…',
+    loadFailed: '无法加载城市列表。请检查网络连接。',
+    noRegions: '没有可保存的城市。',
+    attribution: '© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles',
+  },
+  // v0.6.1 — 繁體中文
+  'zh-Hant': {
+    title: '離線道路包',
+    lead: '將海外旅遊城市的主要道路示意圖儲存到手機後，即使沒有網路，眼鏡示意圖也會顯示道路。',
+    toggle: '自動取得道路資料（OpenFreeMap 即時）',
+    toggleNote: '開啟後，在海外會從 OpenFreeMap 取得道路圖磚來繪製示意圖。關閉後只使用已儲存的離線包，沒有時顯示點狀示意圖。',
+    usage: '已用 {used} / {cap} MB',
+    bestEffort: '裝置清理儲存空間時可能會被刪除，可重新下載。',
+    saved: '已儲存',
+    download: '下載',
+    redownload: '重新下載',
+    delete: '刪除',
+    progress: '{pct}% · {mb} / {total} MB',
+    failed: '下載失敗 · 請重試',
+    noSpace: '儲存空間不足。請刪除其他城市後再試。',
+    deleted: '已刪除 {city} 離線包。',
+    savedOk: '已儲存 {city} 離線包。',
+    loading: '正在載入城市列表…',
+    loadFailed: '無法載入城市列表。請檢查網路連線。',
+    noRegions: '沒有可儲存的城市。',
+    attribution: '© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles',
+  },
+}
+
+/** v0.6.1 — 도시 이름 중국어(간·번체) 라벨. 매니페스트 이름은 ko/en/ja 3개뿐이라 여기서 보완한다(데이터 파일 불변). */
+export const REGION_NAME_ZH: Record<string, { 'zh-Hans': string; 'zh-Hant': string }> = {
+  'jp-tokyo': { 'zh-Hans': '东京', 'zh-Hant': '東京' },
+  'jp-osaka': { 'zh-Hans': '大阪', 'zh-Hant': '大阪' },
+  'jp-kyoto': { 'zh-Hans': '京都', 'zh-Hant': '京都' },
+  'jp-fukuoka': { 'zh-Hans': '福冈', 'zh-Hant': '福岡' },
+  'tw-taipei': { 'zh-Hans': '台北', 'zh-Hant': '臺北' },
+  'hk-hongkong': { 'zh-Hans': '香港', 'zh-Hant': '香港' },
+  'sg-singapore': { 'zh-Hans': '新加坡', 'zh-Hant': '新加坡' },
+  'th-bangkok': { 'zh-Hans': '曼谷', 'zh-Hant': '曼谷' },
+  'fr-paris': { 'zh-Hans': '巴黎', 'zh-Hant': '巴黎' },
+  'gb-london': { 'zh-Hans': '伦敦', 'zh-Hant': '倫敦' },
+  'us-newyork': { 'zh-Hans': '纽约', 'zh-Hant': '紐約' },
+  'au-sydney': { 'zh-Hans': '悉尼', 'zh-Hant': '雪梨' },
+  'it-rome': { 'zh-Hans': '罗马', 'zh-Hant': '羅馬' },
+  'es-madrid': { 'zh-Hans': '马德里', 'zh-Hant': '馬德里' },
+  'de-berlin': { 'zh-Hans': '柏林', 'zh-Hant': '柏林' },
+}
+
+export function regionDisplayName(region: RoadsRegion, lang: Lang): string {
+  if (lang === 'zh-Hans' || lang === 'zh-Hant') return REGION_NAME_ZH[region.id]?.[lang] ?? region.name.en ?? region.id
+  return region.name[lang] || region.name.en || region.id
 }
 
 function fillTemplate(tpl: string, params: Record<string, string | number>): string {
@@ -233,7 +301,7 @@ export function mountPhoneRoadPacks(container: HTMLElement, deps: PhoneRoadPacks
   }
 
   function regionLabel(r: RoadsRegion): string {
-    return r.name[lang] || r.name.en || r.id
+    return regionDisplayName(r, lang)
   }
 
   function setProgress(row: RegionRow, b: BusyState): void {

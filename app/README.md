@@ -1,5 +1,11 @@
 # toilet-nav app — Even Hub app (G2 glasses UI + source-only web companion)
 
+> **v0.6.1** — Simplified (`zh-Hans`) + Traditional (`zh-Hant`) Chinese across every screen (5 complete dictionaries, 157 keys each),
+> phone language bar at the top of the phone screen (`src/ui-lang.ts` — Auto · 한국어 · English · 日本語 · 简体中文 · 繁體中文,
+> stored in Even Hub host storage `tn.ui.lang.v1` with a `localStorage` fallback, whole phone screen re-rendered and
+> `ToiletGlassesPlugin.setLang` redrawing the current glasses screen), feedback links (5-language Google Form + GitHub Issues) in
+> the phone UI bottom and the web companion footer, `.github/ISSUE_TEMPLATE/` bug_report · data_issue · feature_request · config.
+>
 > **v0.6.0** — cache & storage redesign + remaining v0.5.3-audit P1/P2 structure fixes: IndexedDB cache v2 (`meta` store · `stats` counters ·
 > `[layer, at]` index-cursor eviction · lossless v1→v2 migration); offline road-pack store v2 (`bundle_meta` + `by_pack` index · `stats`
 > counters · city staging `beginPack`/`commitPack`/`abortPack` · `cleanupOrphans`); `QuotaExceededError` told apart from other errors and
@@ -211,6 +217,7 @@ app/
 - Actual G2 glyph count per line, line wrapping, and the 999-byte simulator
 - Long-press back from detail and double-tap exit on a real G2 device; `.ehpk` install and the lock-screen test
 - OpenFreeMap tiles/glyphs/sprites CORS and MapLibre WebGL performance on a phone (web companion only)
+- v0.6.1 on device: G2 firmware font rendering of zh-Hans/zh-Hant glyphs, the phone language bar + host-storage persistence, the glasses redraw on a language change, feedback links opening in the Even App WebView.
 - v0.6.0 on device: v1→v2 cache/offline-store migration on a device with existing caches and saved city packs, `저장 공간이 부족해요` on a
   full store, partial-download cleanup after an app kill, screen-reader announcement of road-pack progress + country name, 44 px touch
   targets, and the corrected Korea boundary (Tsushima/Fukuoka take the overseas path).

@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.6.1] — 2026-12-27 (data `2026.12.27.4`, unchanged) — Simplified & Traditional Chinese + phone language bar + feedback links + GitHub issue templates (Beta)
+
+Beta build (uploaded to Even Hub and promoted to Beta in place of 0.6.0; no Public submission, no forum post, the
+`Privacy and terms` public phone number stays blank by the owner's decision — SEC-03). Data tag `data-2026.12.27.4`,
+site data (`odbl/`, `public-seoul/`, `roads/`) and gesture contract v1 (tap = forward, double-tap = back / exit confirm only
+at roots, tap-then-hold = OS menu) are unchanged.
+
+### Chinese (Simplified `zh-Hans` · Traditional `zh-Hant`) across all UI (`app/src/i18n/zh-Hans.ts`, `zh-Hant.ts`)
+- Two complete dictionaries (157 keys each) beside en · ko · ja — glasses screens (list · detail · move · message · loading),
+  routing instructions/maneuvers (`MANEUVER_WORDS`, `ARRIVE_TEXT`, `ARRIVE_SHORT`, `instructionFor`), the phone diagnostics
+  page (`diag-i18n.ts` `ZH_HANS` / `ZH_HANT`, `describeStartupResult`), walking-route settings (`phone-routing-settings.ts`),
+  offline road packs (`phone-road-packs.ts` + Chinese city names `REGION_NAME_ZH` for the 15 travel cities) and the web companion.
+- Locale detection: `zh-TW` / `zh-HK` / `zh-MO` / `zh-Hant*` → `zh-Hant`; every other `zh*` (including bare `zh`, `zh-CN`,
+  `zh-SG`, `zh-Hans*`) → `zh-Hans`; unsupported tags still resolve to English. `app.json` `supported_languages` =
+  `en, ko, ja, zh` (the Even Hub CLI schema accepts only `zh` for Chinese — script variants are resolved by the app).
+- Width verification on the measured G2 font table (Pretext): every zh string uses only glyphs in the G2 font data; 156 px turn
+  column (all maneuvers × distances, 2-line split, no truncation), list rows ≤ 560 px and ≤ 63 UTF-8 bytes, detail ≤ 8 lines,
+  message cards ≤ 500 px, loading notice 2 centred lines ≤ 560 px, OS menu labels ≤ 32 bytes — all tested
+  (`tests/v061-i18n-zh.test.ts`, plus 5-language sweeps in `layout`, `loading-notice`, `routing-maneuver`, `routing-view`, `heading`).
+- **Not verified on a real G2 device:** whether the firmware's built-in font actually renders the Simplified/Traditional glyphs
+  (the font advance table includes the CJK ranges and every string passes the glyph-table test, but no device run yet).
+
+### Phone language bar — pick Auto · 한국어 · English · 日本語 · 简体中文 · 繁體中文 (`src/ui-lang.ts`, `phone-diag.ts`, `main.ts`, `plugin.ts`)
+- Language bar directly under the phone title/version: `Auto` (system language) + the five languages as 44 px buttons
+  (dark high-contrast AA tokens, `aria-pressed` on the active one, `role="group"`).
+- Choosing a language saves it to the Even Hub host storage (`bridge.setLocalStorage`, key `tn.ui.lang.v1`; browser
+  `localStorage` fallback), re-renders the **whole phone screen** immediately (diagnostics steps, walking-route settings,
+  offline road packs, feedback links, error texts) and calls the new `ToiletGlassesPlugin.setLang(lang)` so the glasses redraw
+  the current screen in that language right away (changed texts via `textContainerUpgrade`, layout/menu changes via
+  `rebuildPageContainer`; diagnostics data summary re-localised).
+- On restart the saved choice wins; with no choice (or `Auto`) the browser/system locale is used with the same zh/ja/ko/en rules.
+
+### Feedback links (free · no personal contact details) (`config.ts`, `phone-diag.ts`, `companion.ts`, `index.html`, `web.html`)
+- Phone UI bottom (dark AA, 44 px) and web companion footer: **Send feedback** → 5-language Google Forms form
+  (https://docs.google.com/forms/d/e/1FAIpQLSdlbQx_zLJhudVB3uTfB-gL2teoAdJ1F7zybMHW9gkx9XXLQw/viewform, no login) and
+  **GitHub Issues** → https://github.com/Cheumbu/toilet-nav/issues/new/choose, with a note not to include personal information.
+  5-language labels (en · ko · ja · zh-Hans · zh-Hant). Links open in a new tab (`rel="noopener noreferrer"`); the app sends
+  nothing to either service unless the user opens the link.
+- `site/index.html`, `README.md`, `README.ko.md`, `PRIVACY.md`, `site/privacy.html` (v0.6.1 — language choice stored on device only,
+  feedback links external) updated.
+
+### GitHub issue templates (`.github/ISSUE_TEMPLATE/`)
+- `bug_report.yml` (Bug report), `data_issue.yml` (toilet data: location · hours · fee · wheelchair · changing table · access ·
+  closed/missing — supersedes the old English-only `data-correction.yml`), `feature_request.yml` (feature / usability suggestion),
+  and `config.yml` (`blank_issues_enabled: false`; contact links: the 5-language Google Form, SECURITY.md, privacy policy).
+- All three forms ask for no personal information and accept any of the five languages.
+
+### Version alignment `0.6.1`
+- `app/app.json` (version + `supported_languages`), `package.json`, `package-lock.json`, `src/config.ts APP_VERSION`,
+  `.github/workflows/ci.yml`, READMEs, `docs/EVEN_HUB_SUBMISSION_CHECKLIST.md`, `docs/ARCHITECTURE.md`, `docs/DEPLOYMENT.md`,
+  `site/index.html`, `site/privacy.html`, `PRIVACY.md`, `CHANGELOG.md`.
+- Verification: `tsc --noEmit` 0 errors · **vitest 48 files / 604 tests** (was 46 / 573) · `vite build` (344.50 kB, gzip 121.86 kB) ·
+  `build:web` OK · Python `unittest` 62/62 · `verify_layer_separation.py` 0 problems · `audit_public_repo.py` 0 hits ·
+  `.ehpk` `build/toilet-nav-v0.6.1.ehpk`.
+
 ## [0.6.0] — 2026-12-27 (data `2026.12.27.4`, unchanged) — cache & storage redesign + remaining audit P1/P2 structure fixes
 
 First build promoted to Even Hub **Beta** (Promote to Beta after Private upload; no Public submission, no forum post, the

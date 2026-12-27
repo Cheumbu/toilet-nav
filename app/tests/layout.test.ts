@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { en, ja, ko, type MessageKey } from '../src/i18n/index.ts'
+import { en, ja, ko, zhHans, zhHant, type MessageKey } from '../src/i18n/index.ts'
 import { advance1of16, fitLinePx, fitTextPx, isGlyphSupported, LINE_HEIGHT, linesThatFit, textWidthPx, wrapTextPx } from '../src/glasses/metrics.ts'
 import { stripEmoji } from '../src/glasses/text-guard.ts'
 import {
@@ -41,7 +41,7 @@ function entry(f: DisplayFacility, distanceM: number, bearingDeg: number): Displ
   return { facility: f, distanceM, bearingDeg }
 }
 
-const LANGS = ['ko', 'en', 'ja'] as const
+const LANGS = ['ko', 'en', 'ja', 'zh-Hans', 'zh-Hant'] as const
 
 describe('실측 폭 텍스트 엔진 (pretext 0.1.4 폰트 데이터)', () => {
   it('한글 18px · 라틴 대문자 14px · 소문자/숫자 12px · 블록 20px · 줄높이 27px', () => {
@@ -103,8 +103,8 @@ describe('실측 폭 텍스트 엔진 (pretext 0.1.4 폰트 데이터)', () => {
   })
 })
 
-describe('ko/en/ja 3개 언어 글리프·금지 문자 검증', () => {
-  const dicts: Array<[string, Record<MessageKey, string>]> = [['ko', ko], ['en', en], ['ja', ja]]
+describe('ko/en/ja/zh-Hans/zh-Hant 5개 언어 글리프·금지 문자 검증', () => {
+  const dicts: Array<[string, Record<MessageKey, string>]> = [['ko', ko], ['en', en], ['ja', ja], ['zh-Hans', zhHans], ['zh-Hant', zhHant]]
   const FORBIDDEN = /[⏱⌖░▓—]/
 
   it('사전의 모든 글자가 G2 폰트 글리프 표에 있고(폭 > 0), 이모지·금지 문자(⏱⌖░▓—)가 없다', () => {
@@ -163,7 +163,7 @@ describe('ko/en/ja 3개 언어 글리프·금지 문자 검증', () => {
   })
 })
 
-describe('목록 · 상세 · 이동 레이아웃 — 실측 폭 예산', () => {
+describe('목록 · 상세 · 이동 레이아웃 — 실측 폭 예산 (5개 언어)', () => {
   const f1 = fac({ id: 'a', lat: 35.1152, lon: 129.0433, name: '서울시청 본관 B1층 시민청 출입구', opening_hours: 'Mo-Su 07:00-22:00', fee: null, wheelchair: 'yes', changing_table: 'yes', access: 'public', sourceBadge: 'seoul-detail' })
   const f2 = fac({ id: 'b', lat: 35.1152, lon: 129.0460, name: '아주 아주 긴 이름의 공공 화장실 시설 이름 테스트용 시설명입니다 '.repeat(3).trim(), opening_hours: 'Mo-Fr 06:00-22:00; Sa,Su 08:00-20:00', fee: 'yes', wheelchair: 'limited', access: 'customers' })
   const f3 = fac({ id: 'c', lat: 35.1190, lon: 129.0422, name: '', opening_hours: null, fee: null, wheelchair: null, access: 'customers' })

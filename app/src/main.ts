@@ -19,7 +19,8 @@ import { ToiletDataLoader } from './data/loader.ts'
 import { createOfflineRoadPackStore } from './data/roads-regions.ts'
 import { errorText, type DiagSnapshot } from './diag.ts'
 import { ToiletGlassesPlugin, type GlassesBridgeLike } from './glasses/plugin.ts'
-import { mountPhoneDiag, type PhoneDiagView } from './phone-diag.ts'
+import { mountPhoneDiag, type PhoneDiagOptions, type PhoneDiagView } from './phone-diag.ts'
+import { browserLocalStorage, createLangPrefStore, effectiveLanguage, type LangPref } from './ui-lang.ts'
 
 export const BRIDGE_ATTEMPT_MS = 3000
 export const BRIDGE_MAX_ATTEMPTS = 4
@@ -75,11 +76,11 @@ export async function bootG2(): Promise<void> {
     updatedAt: startedAt,
   }
 
-  let diagView: PhoneDiagView | null = null
+  const diagRef: { current: PhoneDiagView | null } = { current: null }
   const publish = (): void => {
     state.updatedAt = Date.now()
     state.bridge.elapsedMs = state.updatedAt - startedAt
-    diagView?.update(state)
+    diagRef.current?.update(state)
   }
 
   // v0.4.0 BYOK 도보 경로 — 설정 저장소·관리자를 먼저 만들고 브리지 획득 뒤 host 저장소를 붙인다.
@@ -91,30 +92,69 @@ export async function bootG2(): Promise<void> {
   const loader = new ToiletDataLoader({ cache: createLayerCache(), offlineStore: offlineRoads })
   const uiLang = typeof navigator !== 'undefined' ? navigator.language : 'en'
 
-  if (root) {
-    diagView = mountPhoneDiag(root, {
-      onRetry: () => {
-        if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') window.location.reload()
-        else void bootG2()
-      },
-      lang: uiLang, // v0.5.4 UX-10 — 진단 화면 ko/en/ja
-      routing: {
-        settings: routingSettings,
-        manager: routingManager,
-        lang: uiLang,
-        onChanged: () => diagView?.refreshRouting(),
-      },
-      roadPacks: {
-        loadCatalog: () => loader.loadRoadsRegionsManifest(),
-        fetchFile: (file, signal) => loader.fetchRoadRegionFile(file, signal),
-        store: offlineRoads,
-        settings: roadSettings,
-        lang: uiLang,
-        onChanged: () => diagView?.refreshRoadPacks(),
-      },
-    })
+  // v0.6.1 — 폰 최상단 언어 선택(자동 + 5개 국어). 저장된 선택 → 없으면 시스템 로케일 자동 감지.
+  //  placeholder: 브리지 확보 전에는 localStorage, 확보 뒤에는 host localStorage(bridge.setLocalStorage)를 쓴다.
+  const langStoreDeps: { bridge?: { getLocalStorage?(k: string): Promise<string | null | undefined> | string | null | undefined; setLocalStorage?(k: string, v: string): Promise<boolean | void> | boolean | void } | null; local?: ReturnType<typeof browserLocalStorage> } = {
+    bridge: null,
+    local: browserLocalStorage(),
   }
-  publish()
+  const langStore = createLangPrefStore(langStoreDeps)
+  let langPref: LangPref = 'auto'
+  let effectiveLang = effectiveLanguage(langPref, uiLang)
+  const pluginRef: { current: ToiletGlassesPlugin | null } = { current: null }
+
+  const diagOptions = (): PhoneDiagOptions => ({
+    onRetry: () => {
+      if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') window.location.reload()
+      else void bootG2()
+    },
+    lang: effectiveLang, // v0.5.4 UX-10 — 진단 화면 다국어 · v0.6.1 5개 국어
+    langPref,
+    onLanguageChange: (pref) => {
+      void changeLanguage(pref, true)
+    },
+    routing: {
+      settings: routingSettings,
+      manager: routingManager,
+      lang: effectiveLang,
+      onChanged: () => diagRef.current?.refreshRouting(),
+    },
+    roadPacks: {
+      loadCatalog: () => loader.loadRoadsRegionsManifest(),
+      fetchFile: (file, signal) => loader.fetchRoadRegionFile(file, signal),
+      store: offlineRoads,
+      settings: roadSettings,
+      lang: effectiveLang,
+      onChanged: () => diagRef.current?.refreshRoadPacks(),
+    },
+  })
+
+  /** 폰 화면 전체를 현재 언어로 다시 그린다(진단·도보 경로 설정·오프라인 도로 팩·피드백 링크·오류 안내) */
+  const remountDiag = (): void => {
+    if (!root) return
+    diagRef.current?.destroy()
+    diagRef.current = mountPhoneDiag(root, diagOptions())
+    publish()
+    diagRef.current.refreshRouting()
+    diagRef.current.refreshRoadPacks()
+  }
+
+  /** 언어 선택 변경 — 저장(선택) + 폰 전체 즉시 재렌더 + G2 안경 화면 즉시 반영 */
+  const changeLanguage = async (pref: LangPref, persist: boolean): Promise<void> => {
+    langPref = pref
+    effectiveLang = effectiveLanguage(pref, uiLang)
+    if (persist) {
+      try {
+        await langStore.save(pref)
+      } catch {
+        /* 저장 실패가 화면 전환을 막지 않는다 */
+      }
+    }
+    remountDiag()
+    pluginRef.current?.setLang(effectiveLang)
+  }
+
+  remountDiag()
 
   const bridge = await waitForBridge({
     onAttempt: (n) => {
@@ -140,6 +180,15 @@ export async function bootG2(): Promise<void> {
   // Even Hub host-backed localStorage 에 붙여 저장된 키·동의·사용량·도로 설정을 읽는다(키는 기기에만).
   routingSettings.attachStorage(bridge as unknown as { setLocalStorage?(k: string, v: string): Promise<boolean>; getLocalStorage?(k: string): Promise<string> })
   roadSettings.attachStorage(bridge as unknown as { setLocalStorage?(k: string, v: string): Promise<boolean>; getLocalStorage?(k: string): Promise<string> })
+  // v0.6.1 — 브리지 확보 뒤 저장된 언어 선택을 읽어 우선 적용(없거나 'auto' 면 시스템 로케일 유지)
+  langStoreDeps.bridge = bridge as unknown as typeof langStoreDeps.bridge
+  try {
+    const savedPref = await langStore.load()
+    if (savedPref !== langPref) await changeLanguage(savedPref, false)
+  } catch (e) {
+    state.bootErrors.push(`ui-lang: ${errorText(e)}`)
+    publish()
+  }
   try {
     await routingSettings.load()
   } catch (e) {
@@ -152,14 +201,14 @@ export async function bootG2(): Promise<void> {
     state.bootErrors.push(`roads-settings: ${errorText(e)}`)
     publish()
   }
-  diagView?.refreshRouting()
-  diagView?.refreshRoadPacks()
+  diagRef.current?.refreshRouting()
+  diagRef.current?.refreshRoadPacks()
 
   try {
     const langTag = uiLang
     const plugin = new ToiletGlassesPlugin({
       bridge,
-      lang: langTag,
+      lang: effectiveLang,
       imperial: prefersImperial(langTag),
       routingSettings,
       routingManager,
@@ -181,6 +230,7 @@ export async function bootG2(): Promise<void> {
       loadRoadLines: (lat, lon, opts) =>
         loader.loadRoadLinesAround(lat, lon, { ...(opts ?? {}), autoLive: roadSettings.autoLive }),
     })
+    pluginRef.current = plugin
     // 백그라운드에서 돌아오면 위치 스트림이 끊겼을 수 있다 — Even Hub 문서 권고대로 재구독한다.
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {

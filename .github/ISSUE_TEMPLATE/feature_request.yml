@@ -1,0 +1,61 @@
+name: Feature or usability suggestion (기능·사용성 제안 · 機能・使いやすさの提案 · 功能建议)
+description: Suggest a feature, a wording change, or a usability improvement
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Write in any language — 한국어 · English · 日本語 · 简体中文 · 繁體中文 모두 OK.**
+        Please do **not** include personal information (phone numbers, home addresses, API keys).
+        For quick feedback without a GitHub account, use the [5-language feedback form](https://docs.google.com/forms/d/e/1FAIpQLSdlbQx_zLJhudVB3uTfB-gL2teoAdJ1F7zybMHW9gkx9XXLQw/viewform).
+        Reminder: the glasses show a **sketch map, not turn-by-turn directions**, and status is hours-based (real-time occupancy is unknown).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area / 영역
+      options:
+        - Glasses screen (G2) — layout, text, gestures
+        - Glasses screen (G2) — sketch map or road packs
+        - Walking route (BYOK ORS / TMAP)
+        - Phone screen — language, diagnostics, settings
+        - Language / translation (한국어 · English · 日本語 · 简体中文 · 繁體中文)
+        - Data coverage or data quality
+        - Documentation / website
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is hard or missing today? / 지금 무엇이 불편하거나 부족한가요?
+      description: Describe the situation where you needed it.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like instead? / 어떻게 바뀌면 좋을까요?
+      description: Expected behaviour, wording, or a sketch of the idea.
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: How much does it matter to you? / 얼마나 중요한가요?
+      options:
+        - Nice to have
+        - Would help often
+        - Blocks me from using the app
+  - type: input
+    id: version
+    attributes:
+      label: App version (optional) / 앱 버전
+      placeholder: v0.6.1
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Checks / 확인
+      options:
+        - label: I have not included personal information (phone numbers, home addresses, API keys).
+          required: true
