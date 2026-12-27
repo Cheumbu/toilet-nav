@@ -6,6 +6,11 @@
  *  ② API 키 입력(type="password") + "키는 이 기기에만 저장되고 개발자 서버로 가지 않아요." + 1회 좌표 전송 동의
  *  ③ `키 테스트`(명시적 탭 1회 · 호출 예산 포함 · 고정 공개 좌표) · `저장` · `키 삭제` + 일일 사용량 `N / 50`
  *
+ * v0.4.2 — 키 저장 상태 시인성:
+ *  - 카드 맨 위 요약 배지(`tn-routing-summary-badge`): 저장됨이면 초록 `✓ ORS 키 저장됨 (ey...****)`, 없으면 중립 `저장된 키 없음 · 직선 방향 모드`
+ *  - 서비스 라디오 라벨 끝에 키가 있는 provider 만 작은 초록 `저장됨` 배지(`tn-routing-tag-saved`)
+ *  - 입력란 바로 위 초록 상태 박스(`tn-routing-key-saved-banner`) + placeholder 동적 전환 + 저장된 키 없으면 `키 삭제` 비활성
+ *
  * - 팝업·강요 없음. 키 없는 사용자는 이 섹션을 열지 않아도 기본 직선 방향 앱이 그대로 동작한다.
  * - 키는 화면·상태 문구·오류에 원문으로 나오지 않는다(마스킹 `ey...****`, 오류는 redact).
  */
@@ -40,6 +45,11 @@ interface PhoneText {
   tmapLink: string
   step2: string
   keyPlaceholder: string
+  keyPlaceholderSaved: string
+  summarySaved: string
+  summaryEmpty: string
+  tagSaved: string
+  savedBanner: string
   keyNote: string
   consent: string
   step3: string
@@ -79,6 +89,11 @@ const TEXT: Record<Lang, PhoneText> = {
     tmapLink: 'SK open API 가입 / 마이페이지 > 앱 > appKey',
     step2: '2. 발급받은 키를 붙여넣으세요',
     keyPlaceholder: 'API 키 붙여넣기',
+    keyPlaceholderSaved: '새 키로 교체할 때만 입력',
+    summarySaved: '✓ {provider} 키 저장됨 ({masked})',
+    summaryEmpty: '저장된 키 없음 · 직선 방향 모드',
+    tagSaved: '저장됨',
+    savedBanner: '✓ 현재 저장된 키: {masked} · 바꿀 때만 새 키를 입력하세요',
     keyNote: '키는 이 기기에만 저장되고 개발자 서버로 가지 않아요.',
     consent: '경로 안내를 누를 때만 현재 위치와 목적지 좌표가 선택한 외부 서비스(HeiGIT / TMAP)로 전송되는 것에 동의해요. 키와 좌표는 개발자 서버로 보내지 않아요.',
     step3: '3. 확인하고 저장',
@@ -116,6 +131,11 @@ const TEXT: Record<Lang, PhoneText> = {
     tmapLink: 'SK open API sign-up / My page > Apps > appKey',
     step2: '2. Paste your API key',
     keyPlaceholder: 'Paste API key',
+    keyPlaceholderSaved: 'Enter new key to replace',
+    summarySaved: '✓ {provider} key saved ({masked})',
+    summaryEmpty: 'No saved key · direct mode',
+    tagSaved: 'saved',
+    savedBanner: '✓ Saved key: {masked} · Enter a new key only to replace it',
     keyNote: 'The key is stored on this device only and never sent to the developer server.',
     consent: 'I agree that the current location and destination coordinates are sent to the chosen external service (HeiGIT / TMAP) only when I tap a walking route. The key and coordinates are never sent to the developer server.',
     step3: '3. Test and save',
@@ -153,6 +173,11 @@ const TEXT: Record<Lang, PhoneText> = {
     tmapLink: 'SK open API 登録 / マイページ > アプリ > appKey',
     step2: '2. APIキーを貼り付けてください',
     keyPlaceholder: 'APIキーを貼り付け',
+    keyPlaceholderSaved: '変更する場合のみ入力',
+    summarySaved: '✓ {provider} キー保存済み ({masked})',
+    summaryEmpty: 'キー未保存 · 直線方向モード',
+    tagSaved: '保存済み',
+    savedBanner: '✓ 保存済みキー: {masked} · 変更するときのみ入力してください',
     keyNote: 'キーはこの端末にのみ保存され、開発者サーバーには送られません。',
     consent: 'ルート案内を押したときだけ、現在地と目的地の座標が選択した外部サービス（HeiGIT / TMAP）に送られることに同意します。キーと座標は開発者サーバーには送られません。',
     step3: '3. 確認して保存',
@@ -201,6 +226,11 @@ export function providerSignupUrl(provider: ProviderId): { href: string; seconda
     : { href: ORS_SIGNUP_URL, secondary: ORS_DASHBOARD_URL }
 }
 
+/** 배지·배너에 쓰는 서비스 표시 이름 */
+export function providerDisplayName(provider: ProviderId): string {
+  return provider === 'tmap' ? 'TMAP' : 'ORS'
+}
+
 export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRoutingDeps): PhoneRoutingView {
   const lang = resolveLanguage(deps.lang) as Lang
   const T = TEXT[lang]
@@ -209,6 +239,8 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
   const root = el('section', 'tn-routing')
   const title = el('h2', 'tn-routing-title', T.title)
   const lead = el('p', 'tn-routing-lead', T.lead)
+  // v0.4.2 — 카드 맨 위 요약 배지: 선택한 provider 의 키 저장 여부를 한눈에
+  const summaryBadge = el('div', 'tn-routing-summary-badge')
 
   // ① 서비스 선택
   const step1 = el('div', 'tn-routing-step')
@@ -220,14 +252,16 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
   radioOrs.value = 'ors'
   radioOrs.className = 'tn-routing-radio tn-routing-radio-ors'
   const lblOrs = el('label', 'tn-routing-provider-option')
-  lblOrs.append(radioOrs, el('span', '', T.ors))
+  const orsTag = el('span', 'tn-routing-tag-saved', T.tagSaved)
+  lblOrs.append(radioOrs, el('span', 'tn-routing-provider-label', T.ors), orsTag)
   const radioTmap = el('input')
   radioTmap.type = 'radio'
   radioTmap.name = providerName
   radioTmap.value = 'tmap'
   radioTmap.className = 'tn-routing-radio tn-routing-radio-tmap'
   const lblTmap = el('label', 'tn-routing-provider-option')
-  lblTmap.append(radioTmap, el('span', '', T.tmap))
+  const tmapTag = el('span', 'tn-routing-tag-saved', T.tagSaved)
+  lblTmap.append(radioTmap, el('span', 'tn-routing-provider-label', T.tmap), tmapTag)
   const link = el('a', 'tn-routing-link', '')
   link.target = '_blank'
   link.rel = 'noopener noreferrer'
@@ -237,6 +271,8 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
   // ② 키 입력 + 1회 동의
   const step2 = el('div', 'tn-routing-step')
   const h2 = el('div', 'tn-routing-step-title', T.step2)
+  // v0.4.2 — 입력란 바로 위 초록 상태 박스(저장된 키가 있을 때만 노출)
+  const keySavedBanner = el('div', 'tn-routing-key-saved-banner')
   const keyInput = el('input', 'tn-routing-key')
   keyInput.type = 'password'
   keyInput.autocomplete = 'off'
@@ -250,7 +286,7 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
   consentBox.type = 'checkbox'
   consentLabel.append(consentBox, el('span', '', ` ${T.consent}`))
   const consentNote = el('p', 'tn-routing-note', T.consentNote)
-  step2.append(h2, keyInput, keyNote, consentLabel, consentNote)
+  step2.append(h2, keySavedBanner, keyInput, keyNote, consentLabel, consentNote)
 
   // ③ 테스트 · 저장 · 삭제 + 상태 + 사용량
   const step3 = el('div', 'tn-routing-step')
@@ -271,7 +307,7 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
   const attributionNote = el('p', 'tn-routing-note', T.attributionNote)
   step3.append(h3, actions, status, savedLine, usageLine, attributionNote)
 
-  root.append(title, lead, step1, step2, step3)
+  root.append(title, lead, summaryBadge, step1, step2, step3)
   container.appendChild(root)
 
   let busy = false
@@ -296,11 +332,28 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
     link.textContent = provider === 'tmap' ? T.tmapLink : T.orsLink
     const snap = deps.settings.snapshot()
     const masked = snap.maskedKey[provider]
+    const hasKey = !!masked
+    // v0.4.2 — 저장 상태를 요약 배지 · 라디오 태그 · 입력란 위 배너 · placeholder 로 명확히
+    if (hasKey) {
+      summaryBadge.textContent = fillTemplate(T.summarySaved, { provider: providerDisplayName(provider), masked })
+      summaryBadge.dataset.kind = 'saved'
+      keySavedBanner.textContent = fillTemplate(T.savedBanner, { masked })
+      keySavedBanner.hidden = false
+      keyInput.placeholder = T.keyPlaceholderSaved
+    } else {
+      summaryBadge.textContent = T.summaryEmpty
+      summaryBadge.dataset.kind = 'empty'
+      keySavedBanner.textContent = ''
+      keySavedBanner.hidden = true
+      keyInput.placeholder = T.keyPlaceholder
+    }
+    orsTag.hidden = !snap.hasKey.ors
+    tmapTag.hidden = !snap.hasKey.tmap
     savedLine.textContent = masked ? fillTemplate(T.savedKey, { masked }) : T.noKey
     usageLine.textContent = fillTemplate(T.usage, { n: snap.dailyCount, cap: snap.dailyCap })
     testBtn.disabled = busy
     saveBtn.disabled = busy
-    delBtn.disabled = busy
+    delBtn.disabled = busy || !hasKey
   }
 
   function onProviderChange(provider: ProviderId): void {

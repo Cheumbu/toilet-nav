@@ -3,8 +3,8 @@
 [한국어 README](README.ko.md) · Source: `https://github.com/Cheumbu/toilet-nav` · Site: `https://cheumbu.github.io/toilet-nav/`
 
 > **Unofficial community project.** Not affiliated with or endorsed by Even Realities, OpenStreetMap, Seoul Metropolitan Government,
-> HeiGIT / openrouteservice, SK open API or any data provider. **Korea-first beta build (v0.4.1, data `2026.12.27.2`) — public repository and Pages, plus private
-> (not public) Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 for testing on the author's own glasses.**
+> HeiGIT / openrouteservice, SK open API or any data provider. **Korea-first beta build (v0.4.2, data `2026.12.27.2`) — public repository and Pages, plus private
+> (not public) Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 for testing on the author's own glasses.**
 
 **Toilet Nav** is a free, open-source companion app for Even Realities G2 smart glasses.
 The phone does the computing (through the Even Hub bridge); the glasses show a short list, distance and direction, and a tiny road sketch.
@@ -12,7 +12,7 @@ No account, no ads, and **in the default mode (no API key) your exact location i
 The optional **walking-directions mode is BYOK** (bring your own key): if you save your own ORS/HeiGIT or TMAP key, start and end coordinates go
 **directly from your phone to that provider only when you start a route** — no developer server, no bundled key, no shared free routing server.
 
-## What it does (v0.4.1 G2 build · B UI/UX + BYOK walking directions · high-contrast dark phone screen)
+## What it does (v0.4.2 G2 build · B UI/UX + BYOK walking directions · high-contrast dark phone screen · key-saved badges)
 
 1. **Nearest public toilets first** — sorted from the phone's location in Korea. Opening status is *hours-based*:
    derived from each facility's published schedule in its own timezone — *Hours-based open* / *Hours-based closed* /

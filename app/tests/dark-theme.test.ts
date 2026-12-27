@@ -180,6 +180,8 @@ describe('v0.4.1 다크 테마 — WCAG AA 대비(글자 4.5:1+ · 경계 3:1+)'
     ['--tn-border-primary', '--tn-bg', '기본 버튼 경계 / 페이지'],
     ['--tn-border-primary', '--tn-btn-bg-primary', '기본 버튼 경계 / 기본 버튼'],
     ['--tn-ok-border', '--tn-bg', '성공 배지 경계 / 페이지'],
+    ['--tn-ok-border', '--tn-ok-bg', '성공 배지 경계 / 성공 바탕'],
+    ['--tn-ok-border', '--tn-card', '성공 배지 경계 / 카드'],
     ['--tn-warn-border', '--tn-bg', '주의 배지 경계 / 페이지'],
     ['--tn-err-border', '--tn-bg', '오류함 경계 / 페이지'],
     ['--tn-err-border', '--tn-err-bg', '오류함 경계 / 오류함'],
@@ -199,6 +201,7 @@ describe('v0.4.1 다크 테마 — 진단·설정 화면의 모든 요소가 테
     'tn-diag-steps', 'tn-diag-step', 'tn-diag-step-icon', 'tn-diag-step-body', 'tn-diag-step-label', 'tn-diag-step-text',
     'tn-diag-actions', 'tn-diag-btn', 'tn-diag-btn-primary', 'tn-diag-errors', 'tn-diag-errors-title', 'tn-diag-errors-pre', 'tn-diag-foot',
     'tn-routing', 'tn-routing-title', 'tn-routing-lead', 'tn-routing-step', 'tn-routing-step-title', 'tn-routing-provider-option',
+    'tn-routing-provider-label', 'tn-routing-tag-saved', 'tn-routing-summary-badge', 'tn-routing-key-saved-banner',
     'tn-routing-radio', 'tn-routing-link', 'tn-routing-key', 'tn-routing-note', 'tn-routing-consent', 'tn-routing-consent-box',
     'tn-routing-actions', 'tn-routing-btn', 'tn-routing-status', 'tn-routing-saved', 'tn-routing-usage',
   ]
@@ -254,5 +257,41 @@ describe('v0.4.1 다크 테마 — 진단·설정 화면의 모든 요소가 테
     expect(ruleBody(webCss, 'body')).toMatch(/background-color\s*:\s*var\(--tn-bg\)/)
     expect(ruleBody(webCss, 'body')).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-fg\)/)
     expect(webCss).not.toMatch(/color-scheme\s*:\s*light\s+dark/)
+  })
+})
+
+describe('v0.4.2 키 저장 상태 시인성 — 저장됨/미저장 배지·태그·배너가 고대비 토큰을 쓴다', () => {
+  it('요약 배지: 저장됨은 초록(--tn-ok/--tn-ok-bg/--tn-ok-border), 없음은 중립(--tn-muted)', () => {
+    const base = ruleBody(indexCss, '.tn-routing-summary-badge')
+    expect(base).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-muted\)/)
+    expect(base).toMatch(/background-color\s*:\s*var\(--tn-card-alt\)/)
+    const saved = ruleBody(indexCss, '.tn-routing-summary-badge[data-kind="saved"]')
+    expect(saved).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-ok\)/)
+    expect(saved).toMatch(/background-color\s*:\s*var\(--tn-ok-bg\)/)
+    expect(saved).toMatch(/border-color\s*:\s*var\(--tn-ok-border\)/)
+  })
+
+  it('라디오 저장됨 태그: 초록 토큰 + hidden 일 때 display none', () => {
+    const tag = ruleBody(indexCss, '.tn-routing-tag-saved')
+    expect(tag).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-ok\)/)
+    expect(tag).toMatch(/background-color\s*:\s*var\(--tn-ok-bg\)/)
+    expect(tag).toMatch(/border\s*:[^;]*var\(--tn-ok-border\)/)
+    expect(ruleBody(indexCss, '.tn-routing-tag-saved[hidden]')).toMatch(/display\s*:\s*none/)
+  })
+
+  it('입력란 위 배너: 초록 토큰 + hidden 일 때 display none', () => {
+    const banner = ruleBody(indexCss, '.tn-routing-key-saved-banner')
+    expect(banner).toMatch(/(^|;|\s)color\s*:\s*var\(--tn-ok\)/)
+    expect(banner).toMatch(/background-color\s*:\s*var\(--tn-ok-bg\)/)
+    expect(banner).toMatch(/border\s*:[^;]*var\(--tn-ok-border\)/)
+    expect(ruleBody(indexCss, '.tn-routing-key-saved-banner[hidden]')).toMatch(/display\s*:\s*none/)
+  })
+
+  it('저장됨/없음 배지·태그·배너 글자 대비 >= 4.5:1, 경계 >= 3:1', () => {
+    expect(contrast(T['--tn-ok'], T['--tn-ok-bg'])).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(T['--tn-muted'], T['--tn-card-alt'])).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(T['--tn-ok-border'], T['--tn-ok-bg'])).toBeGreaterThanOrEqual(3)
+    expect(contrast(T['--tn-ok-border'], T['--tn-card'])).toBeGreaterThanOrEqual(3)
+    expect(contrast(T['--tn-border-strong'], T['--tn-card-alt'])).toBeGreaterThanOrEqual(3)
   })
 })

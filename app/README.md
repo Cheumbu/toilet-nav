@@ -1,5 +1,9 @@
 # toilet-nav app — Even Hub app (G2 glasses UI + source-only web companion)
 
+> **v0.4.2** makes the saved API-key state unmistakable on the phone routing settings: a green summary badge at the top of the card
+> (`✓ ORS 키 저장됨 (ey...****)` / neutral `저장된 키 없음 · 직선 방향 모드`), a small `저장됨` tag on each service radio that has a key,
+> a green banner directly above the key input plus a dynamic placeholder, and the delete button disabled when no key is saved.
+>
 > **v0.4.1** fixes dark-mode legibility on the phone WebView: the diagnostic page and the routing settings now use an explicit
 > high-contrast dark palette (`index.html` CSS variables, `color-scheme: dark`; text pairs >= 4.5:1) instead of relying on the
 > WebView's `prefers-color-scheme`.

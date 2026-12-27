@@ -35,8 +35,8 @@ describe('app.json manifest (Even Hub)', () => {
     expect(appJson.supported_languages).toEqual([...I18N_LANG])
   })
 
-  it('version 0.4.1, min_app_version 2.2.10 (the floor for the APIs used)', () => {
-    expect(appJson.version).toBe('0.4.1')
+  it('version 0.4.2, min_app_version 2.2.10 (the floor for the APIs used)', () => {
+    expect(appJson.version).toBe('0.4.2')
     expect(appJson.min_app_version).toBe('2.2.10')
     const pkg = JSON.parse(readFileSync(`${root}/package.json`, 'utf-8'))
     expect(pkg.version).toBe(appJson.version)

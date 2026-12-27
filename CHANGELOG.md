@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.4.2] — 2026-12-27 (data `2026.12.27.2`, unchanged) — clear API-key saved state on the phone routing settings
+
+Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0 – v0.4.1 stay in the project). No data, routing-policy or glasses-UI changes.
+
+### Phone routing settings — key-saved visibility (`app/src/phone-routing-settings.ts`, `app/index.html`)
+
+- **Summary badge at the top of the settings card** (`tn-routing-summary-badge`, right below `title`/`lead`), reflecting the selected service:
+  - saved key — green high-contrast badge (`--tn-ok` text, `--tn-ok-bg` background, `--tn-ok-border` border):
+    `✓ ORS 키 저장됨 (ey...****)` / `✓ {provider} key saved ({masked})` / `✓ {provider} キー保存済み ({masked})`;
+  - no key — neutral badge (`--tn-muted` text on `--tn-card-alt`): `저장된 키 없음 · 직선 방향 모드` / `No saved key · direct mode` / `キー未保存 · 直線方向モード`.
+- **Step 1 service radios**: a small green `저장됨` / `saved` / `保存済み` tag (`tn-routing-tag-saved`) at the end of the option label for
+  each provider that has a saved key (shown independently of which service is selected); the option text is wrapped in `tn-routing-provider-label`.
+- **Step 2, directly above the key input**:
+  - green status box (`tn-routing-key-saved-banner`) when the selected provider has a saved key:
+    `✓ 현재 저장된 키: {masked} · 바꿀 때만 새 키를 입력하세요` / `✓ Saved key: {masked} · Enter a new key only to replace it` / `✓ 保存済みキー: {masked} · 変更するときのみ入力してください`;
+  - the input placeholder switches dynamically — saved: `새 키로 교체할 때만 입력` / `Enter new key to replace` / `変更する場合のみ入力`;
+    not saved: the existing `API 키 붙여넣기` / `Paste API key` / `APIキーを貼り付け`;
+  - the `키 삭제` button is disabled while the selected provider has no saved key and is active only when there is a key to delete.
+- Security rule unchanged: the raw key is never shown — only the `ey...****` mask (`maskKey`); status and error text stay redacted.
+- Dark-theme palette: `--tn-ok-border` raised `#2f7a4a → #3f9a63` so the new badge/banner border is ≥ 3:1 against the ok background (3.98:1),
+  the page (5.19:1) and the card (4.47:1). Every new element uses only `--tn-*` tokens; `[hidden]` rules take hidden tags/banners out of layout.
+- `web.html` (source-only companion) unchanged — it has no routing settings section.
+
+### Version, docs, tests
+
+- `app/app.json` · `app/package.json` · `APP_VERSION` → `0.4.2`; README / README.ko / app/README version notes; submission checklist.
+- New tests — 5 in `tests/phone-routing-settings.test.ts` (empty-state neutral badge · hidden tags/banner · base placeholder · disabled delete;
+  save → green badge, ORS `저장됨` tag, banner directly above the input, placeholder switch, no raw key on screen; provider switch ORS-saved →
+  TMAP-empty → both tagged → back to ORS; delete → immediate empty-state return; en/ja strings) and 6 in `tests/dark-theme.test.ts`
+  (`--tn-ok-border` border pairs, token rules for the badge/tag/banner + `[hidden]` display none, contrast ≥ 4.5:1 / ≥ 3:1).
+  **32 files / 372 tests** (was 361).
+- Preview PNGs (outside the repository, `reports/preview-v042/`): `phone-routing-saved.png` (saved key state) and `phone-routing-empty.png`
+  (no saved key), 390×844 @2x, rendered from the real `phone-routing-settings.ts` + `index.html` `<style>`.
+
 ## [0.4.1] — 2026-12-27 (data `2026.12.27.2`, unchanged) — dark-mode legibility on the phone WebView + ORS `/geojson` 406 fix
 
 Private build on Even Hub (`com.cheumbu.toiletnav`; v0.2.0 – v0.4.0 stay in the project). No data, routing-policy or glasses-UI changes.

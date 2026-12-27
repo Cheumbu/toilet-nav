@@ -91,6 +91,15 @@ class FakeEl {
   byClass(cls: string): FakeEl | null {
     return this.find((e) => e.className.split(/\s+/).includes(cls))
   }
+  allByClass(cls: string): FakeEl[] {
+    const out: FakeEl[] = []
+    const walk = (e: FakeEl): void => {
+      if (e.className.split(/\s+/).includes(cls)) out.push(e)
+      for (const c of e.children) walk(c)
+    }
+    walk(this)
+    return out
+  }
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -144,7 +153,7 @@ async function setup(lang = 'ko') {
   }
 }
 
-describe('폰 설정 화면 — BYOK 도보 경로 3단계 온보딩 (v0.4.0)', () => {
+describe('폰 설정 화면 — BYOK 도보 경로 3단계 온보딩 (v0.4.0 · v0.4.2 키 저장 상태 시인성)', () => {
   let origDocument: any
   beforeEach(() => {
     origDocument = (globalThis as any).document
@@ -331,5 +340,172 @@ describe('폰 설정 화면 — BYOK 도보 경로 3단계 온보딩 (v0.4.0)', 
     diag.refreshRouting()
     diag.destroy()
     expect(root.children).toHaveLength(0)
+  })
+})
+
+describe('v0.4.2 키 저장 상태 시인성 — 요약 배지 · 라디오 태그 · 입력란 위 배너', () => {
+  let origDocument: any
+  beforeEach(() => {
+    origDocument = (globalThis as any).document
+    ;(globalThis as any).document = {
+      createElement: (tag: string) => new FakeEl(tag),
+      body: new FakeEl('body'),
+    }
+  })
+  afterEach(() => {
+    ;(globalThis as any).document = origDocument
+  })
+
+  it('저장된 키 없음 — 중립 요약 배지(✓ 없음) · 라디오 태그 숨김 · 배너 숨김 · 기본 placeholder · 키 삭제 비활성', async () => {
+    const s = await setup('ko')
+    const badge = s.container.byClass('tn-routing-summary-badge')!
+    expect(badge.textContent).toBe('저장된 키 없음 · 직선 방향 모드')
+    expect(badge.dataset.kind).toBe('empty')
+    // 요약 배지는 title/lead 바로 아래(step1 위)
+    const root = s.container.byClass('tn-routing')!
+    const order = root.children.map((c) => c.className)
+    expect(order.indexOf('tn-routing-summary-badge')).toBe(order.indexOf('tn-routing-lead') + 1)
+    expect(order.indexOf('tn-routing-summary-badge')).toBeLessThan(order.indexOf('tn-routing-step'))
+    // 서비스 라디오 두 항목 모두 '저장됨' 태그를 숨긴다
+    const tags = s.container.allByClass('tn-routing-tag-saved')
+    expect(tags).toHaveLength(2)
+    expect(tags[0].textContent).toBe('저장됨')
+    expect(tags[0].hidden).toBe(true)
+    expect(tags[1].hidden).toBe(true)
+    const banner = s.container.byClass('tn-routing-key-saved-banner')!
+    expect(banner.hidden).toBe(true)
+    expect(s.container.byClass('tn-routing-key')!.placeholder).toBe('API 키 붙여넣기')
+    expect(s.container.byClass('tn-routing-delete')!.disabled).toBe(true)
+  })
+
+  it('키를 저장하면 — 초록 요약 배지 · ORS 라디오 저장됨 태그 · 입력란 바로 위 배너 · placeholder 전환 · 키 삭제 활성', async () => {
+    const s = await setup('ko')
+    const key = 'eySUPERKEY1234567890'
+    s.container.byClass('tn-routing-key')!.value = key
+    s.container.byClass('tn-routing-consent-box')!.checked = true
+    s.container.byClass('tn-routing-save')!.click()
+    await sleep(10)
+
+    const badge = s.container.byClass('tn-routing-summary-badge')!
+    expect(badge.textContent).toBe('✓ ORS 키 저장됨 (ey...****)')
+    expect(badge.dataset.kind).toBe('saved')
+    const tags = s.container.allByClass('tn-routing-tag-saved')
+    expect(tags[0].hidden).toBe(false) // ORS
+    expect(tags[1].hidden).toBe(true) // TMAP
+    const banner = s.container.byClass('tn-routing-key-saved-banner')!
+    expect(banner.hidden).toBe(false)
+    expect(banner.textContent).toBe('✓ 현재 저장된 키: ey...**** · 바꿀 때만 새 키를 입력하세요')
+    // 배너는 입력란 바로 위 형제다
+    const step2 = banner.parent!
+    const bi = step2.children.indexOf(banner)
+    expect(step2.children[bi + 1].className).toBe('tn-routing-key')
+    expect(bi).toBe(step2.children.findIndex((c) => c.className === 'tn-routing-step-title') + 1)
+    expect(s.container.byClass('tn-routing-key')!.placeholder).toBe('새 키로 교체할 때만 입력')
+    expect(s.container.byClass('tn-routing-delete')!.disabled).toBe(false)
+    // 원문 키는 화면 어디에도 없다(항상 ey...**** 마스킹)
+    expect(s.container.textContent).not.toContain(key)
+    expect(s.container.textContent).not.toContain('eySUPERKEY')
+    expect(badge.textContent).toContain('ey...****')
+    expect(banner.textContent).toContain('ey...****')
+  })
+
+  it('provider 를 바꾸면 선택한 서비스 기준으로 배지·배너·placeholder·삭제 버튼이 바뀌고, ORS 저장됨 태그는 유지된다', async () => {
+    const s = await setup('ko')
+    await s.store.setKey('ors', 'eyORSKEY123456')
+    s.view.refresh()
+    const badge = s.container.byClass('tn-routing-summary-badge')!
+    const banner = s.container.byClass('tn-routing-key-saved-banner')!
+    expect(badge.textContent).toBe('✓ ORS 키 저장됨 (ey...****)')
+
+    // TMAP 선택 → TMAP 은 키 없음
+    const tmapRadio = s.container.byClass('tn-routing-radio-tmap')!
+    tmapRadio.checked = true
+    tmapRadio.fire('change')
+    await sleep(10)
+    expect(s.store.provider).toBe('tmap')
+    expect(badge.textContent).toBe('저장된 키 없음 · 직선 방향 모드')
+    expect(badge.dataset.kind).toBe('empty')
+    const tags = s.container.allByClass('tn-routing-tag-saved')
+    expect(tags[0].hidden).toBe(false) // ORS 에는 키가 있다
+    expect(tags[1].hidden).toBe(true)
+    expect(banner.hidden).toBe(true)
+    expect(s.container.byClass('tn-routing-key')!.placeholder).toBe('API 키 붙여넣기')
+    expect(s.container.byClass('tn-routing-delete')!.disabled).toBe(true)
+
+    // TMAP 키 저장 → TMAP 배지·배너, 두 라디오 모두 저장됨 태그
+    s.container.byClass('tn-routing-key')!.value = 'tmap-key-7777'
+    s.container.byClass('tn-routing-consent-box')!.checked = true
+    s.container.byClass('tn-routing-save')!.click()
+    await sleep(10)
+    expect(badge.textContent).toBe('✓ TMAP 키 저장됨 (tm...****)')
+    expect(banner.textContent).toBe('✓ 현재 저장된 키: tm...**** · 바꿀 때만 새 키를 입력하세요')
+    expect(banner.hidden).toBe(false)
+    expect(tags[0].hidden).toBe(false)
+    expect(tags[1].hidden).toBe(false)
+    expect(s.container.byClass('tn-routing-delete')!.disabled).toBe(false)
+
+    // ORS 로 되돌리면 ORS 기준으로
+    const orsRadio = s.container.byClass('tn-routing-radio-ors')!
+    orsRadio.checked = true
+    orsRadio.fire('change')
+    await sleep(10)
+    expect(s.store.provider).toBe('ors')
+    expect(badge.textContent).toBe('✓ ORS 키 저장됨 (ey...****)')
+    expect(banner.textContent).toContain('현재 저장된 키: ey...****')
+  })
+
+  it('키를 삭제하면 즉시 미저장 상태로 복귀 — 배지·태그·배너·placeholder·삭제 버튼', async () => {
+    const s = await setup('ko')
+    await s.store.setKey('ors', 'eyKEYTOOMB1234567')
+    s.view.refresh()
+    expect(s.container.byClass('tn-routing-summary-badge')!.dataset.kind).toBe('saved')
+    expect(s.container.byClass('tn-routing-delete')!.disabled).toBe(false)
+    s.container.byClass('tn-routing-delete')!.click()
+    await sleep(10)
+    expect(s.store.hasKey('ors')).toBe(false)
+    expect(s.container.byClass('tn-routing-summary-badge')!.textContent).toBe('저장된 키 없음 · 직선 방향 모드')
+    expect(s.container.byClass('tn-routing-summary-badge')!.dataset.kind).toBe('empty')
+    expect(s.container.allByClass('tn-routing-tag-saved')[0].hidden).toBe(true)
+    expect(s.container.byClass('tn-routing-key-saved-banner')!.hidden).toBe(true)
+    expect(s.container.byClass('tn-routing-key')!.placeholder).toBe('API 키 붙여넣기')
+    expect(s.container.byClass('tn-routing-delete')!.disabled).toBe(true)
+  })
+
+  it('영어·일본어 — 저장됨/미저장 배지·배너·태그·placeholder 3개 언어', async () => {
+    const cases = [
+      {
+        lang: 'en',
+        empty: 'No saved key · direct mode',
+        saved: '✓ ORS key saved (ey...****)',
+        banner: '✓ Saved key: ey...**** · Enter a new key only to replace it',
+        tag: 'saved',
+        ph: 'Enter new key to replace',
+        phEmpty: 'Paste API key',
+      },
+      {
+        lang: 'ja',
+        empty: 'キー未保存 · 直線方向モード',
+        saved: '✓ ORS キー保存済み (ey...****)',
+        banner: '✓ 保存済みキー: ey...**** · 変更するときのみ入力してください',
+        tag: '保存済み',
+        ph: '変更する場合のみ入力',
+        phEmpty: 'APIキーを貼り付け',
+      },
+    ]
+    for (const c of cases) {
+      const s = await setup(c.lang)
+      expect(s.container.byClass('tn-routing-summary-badge')!.textContent).toBe(c.empty)
+      expect(s.container.byClass('tn-routing-summary-badge')!.dataset.kind).toBe('empty')
+      expect(s.container.byClass('tn-routing-key')!.placeholder).toBe(c.phEmpty)
+      expect(s.container.allByClass('tn-routing-tag-saved')[0].textContent).toBe(c.tag)
+      await s.store.setKey('ors', 'eyLANGKEY1234567')
+      s.view.refresh()
+      expect(s.container.byClass('tn-routing-summary-badge')!.textContent).toBe(c.saved)
+      expect(s.container.byClass('tn-routing-summary-badge')!.dataset.kind).toBe('saved')
+      expect(s.container.byClass('tn-routing-key-saved-banner')!.textContent).toBe(c.banner)
+      expect(s.container.byClass('tn-routing-key-saved-banner')!.hidden).toBe(false)
+      expect(s.container.byClass('tn-routing-key')!.placeholder).toBe(c.ph)
+      expect(s.container.byClass('tn-routing-delete')!.disabled).toBe(false)
+    }
   })
 })
