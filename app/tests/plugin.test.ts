@@ -155,12 +155,11 @@ describe('안경 Plugin — 목록 → 상세 → 이동(약도) → 도착, 더
     const spec = plugin.buildSpec()
     expect(spec.kind).toBe('move')
     const top = spec.texts[0].content.split('\n')
-    expect(top[0]).toBe('→ 100m')
-    expect(top[1]).toContain('동')
-    expect(top[1]).toContain('진행 방향 기준') // heading 이 신선하므로 heading 기준임을 화면에 명시
+    expect(top[0]).toBe('→ 100m · 진행 방향') // heading 이 신선하므로 화살표 기준을 화면에 명시
+    expect(top[1]).toBe('동 · 열림')
     expect(spec.texts[1].content).toContain('약도 · 안내 아님')
     expect(spec.texts[1].content).toContain('탭: 뒤로 · 더블탭: 종료')
-    expect(spec.image).toMatchObject({ x: 144, y: 56, w: 288, h: 144 })
+    expect(spec.image).toMatchObject({ x: 144, y: 48, w: 288, h: 144 })
     expect(fb.calls.image).toHaveLength(1)
     const img = fb.calls.image[0]
     expect(Array.isArray(img.imageData)).toBe(true)
@@ -182,8 +181,8 @@ describe('안경 Plugin — 목록 → 상세 → 이동(약도) → 도착, 더
     await sleep(5)
     await plugin.handleEvent({ sysEvent: { eventType: CLICK } })
     const top = plugin.buildSpec().texts[0].content.split('\n')
-    expect(top[0]).toBe('→ 100m')
-    expect(top[1]).toContain('북쪽 기준')
+    expect(top[0]).toBe('→ 100m · 북쪽 기준')
+    expect(top[1]).toBe('동 · 열림')
   })
 
   it('heading 이 오래됐으면(>30초) 신선도 검사로 북쪽 기준으로 떨어진다', async () => {
@@ -196,8 +195,8 @@ describe('안경 Plugin — 목록 → 상세 → 이동(약도) → 도착, 더
     await sleep(5)
     await plugin.handleEvent({ sysEvent: { eventType: CLICK } })
     const top = plugin.buildSpec().texts[0].content.split('\n')
-    expect(top[0]).toBe('→ 100m') // heading 45 대신 절대 방위(동쪽 →)
-    expect(top[1]).toContain('북쪽 기준')
+    expect(top[0]).toBe('→ 100m · 북쪽 기준') // heading 45 대신 절대 방위(동쪽 →)
+    expect(top[1]).toBe('동 · 열림')
   })
 
   it('이동 화면에서 20~30m 안 → 도착 · 주변 확인', async () => {

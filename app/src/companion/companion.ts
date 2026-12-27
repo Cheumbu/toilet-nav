@@ -12,7 +12,7 @@ import { arrivalState, formatDistance, haversineM, prefersImperial } from '../co
 import { sortByDistance, type NearbyFacility } from '../core/pack.ts'
 import { buildSketchModel } from '../core/roads.ts'
 import { isKorea, type ToiletDataLoader } from '../data/loader.ts'
-import { detailStatusText, evaluationOf, facilityTags, isExcludedAccess, shortStatus } from '../glasses/view.ts'
+import { detailStatusText, evaluationOf, facilityName, facilityTags, isExcludedAccess, shortStatus } from '../glasses/view.ts'
 import { formatClockInZone } from '../core/opening-hours.ts'
 import { SUPPORTED_LANGUAGES, resolveLanguage, t, type Lang } from '../i18n/index.ts'
 import type { GeoFix, LocationProvider } from './location.ts'
@@ -221,7 +221,7 @@ export class CompanionApp {
     const hint = h('p', { class: 'tn-hint' }, '')
     wrap.appendChild(hint)
     wrap.appendChild(h('p', { class: 'tn-hint' }, `${this.tr('attributionOsm')} · ${OPENFREEMAP_ORIGIN.replace('https://', '')}`))
-    if (sel) wrap.appendChild(h('p', {}, `${sel.facility.name ?? this.tr('appTitle')} · ${this.dist(sel.distanceM)}`))
+    if (sel) wrap.appendChild(h('p', {}, `${facilityName(sel.facility, this.lang)} · ${this.dist(sel.distanceM)}`))
     this.root.innerHTML = ''
     this.root.appendChild(wrap)
 
@@ -330,7 +330,7 @@ export class CompanionApp {
         'li',
         { class: 'tn-row', onclick: () => this.openDetail(e) },
         h('div', {}, `${this.dist(e.distanceM, this.fix?.accuracy)} · ${shortStatus(this.lang, ev)}${extra} `, badge),
-        h('div', {}, f.name ?? this.tr('appTitle')),
+        h('div', {}, facilityName(f, this.lang)),
         tags ? h('div', { class: 'tn-sub' }, tags) : null,
       )
       ul.appendChild(li)
@@ -347,7 +347,7 @@ export class CompanionApp {
     const now = this.now()
     const ev = evaluationOf(f, now)
     wrap.appendChild(h('button', { onclick: () => { this.view = 'list'; this.render() } }, this.tr('back')))
-    wrap.appendChild(h('h2', {}, f.name ?? this.tr('appTitle')))
+    wrap.appendChild(h('h2', {}, facilityName(f, this.lang)))
     wrap.appendChild(h('p', {}, `${this.dist(e.distanceM, this.fix?.accuracy)} · ${shortStatus(this.lang, ev)}`))
     wrap.appendChild(h('p', { class: 'tn-sub' }, detailStatusText(this.lang, ev, f.timezone)))
     const tags = facilityTags(f, this.lang)

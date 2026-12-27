@@ -51,6 +51,7 @@ export const en = {
   sourceOsm: 'OSM',
   alsoInOsm: 'Also in OSM',
   noData: 'unknown',
+  unnamedFacility: 'Unnamed toilet',
   creditSeoul: 'Seoul: KOGL Type 1',
 
   moveAction: 'Move',

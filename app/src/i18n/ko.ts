@@ -53,11 +53,12 @@ export const ko: Record<MessageKey, string> = {
   sourceOsm: 'OSM',
   alsoInOsm: 'OSM에도 있음',
   noData: '정보 없음',
+  unnamedFacility: '이름 없는 화장실',
   creditSeoul: '서울: 공공누리 제1유형',
 
   moveAction: '이동',
   basisNorth: '북쪽 기준',
-  basisHeading: '진행 방향 기준',
+  basisHeading: '진행 방향',
   moveBasisNorth: '화살표: 북쪽 기준',
   moveBasisHeading: '화살표: 진행 방향',
   arriveConfirm: '도착 · 주변 확인',

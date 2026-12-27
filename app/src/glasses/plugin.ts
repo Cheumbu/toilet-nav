@@ -593,10 +593,10 @@ export class ToiletGlassesPlugin {
       return {
         kind: 'list',
         texts: [
-          { id: CONTAINER.header, name: 'header', x: 0, y: 0, w: 576, h: 40, content: guardText(t(lang, 'listTitle'), { maxBytes: 120 }) },
-          { id: CONTAINER.hint, name: 'hint', x: 0, y: 248, w: 576, h: 36, content: guardText(t(lang, 'hintList'), { maxBytes: 200 }) },
+          { id: CONTAINER.header, name: 'header', x: 0, y: 0, w: 576, h: 40, content: guardText(t(lang, 'listTitle'), { maxBytes: 120, maxLines: 1 }) },
+          { id: CONTAINER.hint, name: 'hint', x: 0, y: 234, w: 576, h: 54, content: guardText(t(lang, 'hintList'), { maxBytes: 200, maxLines: 2 }) },
         ],
-        list: { id: CONTAINER.list, name: 'list', x: 0, y: 44, w: 576, h: 200, items: rows.map((r) => guardText(r, { maxBytes: 120, wrap: false })) },
+        list: { id: CONTAINER.list, name: 'list', x: 0, y: 44, w: 576, h: 188, items: rows.map((r) => guardText(r, { maxBytes: 120, wrap: false })) },
       }
     }
     const entry = this.selectedEntry()
@@ -613,10 +613,10 @@ export class ToiletGlassesPlugin {
       return {
         kind: 'move',
         texts: [
-          { id: CONTAINER.moveTop, name: 'moveTop', x: 0, y: 0, w: 576, h: 56, content: guardText(`${head.top}\n${head.sub}`, { maxBytes: 300 }), capture: true },
-          { id: CONTAINER.moveBottom, name: 'moveBottom', x: 0, y: 200, w: 576, h: 88, content: guardText(footer.join('\n'), { maxBytes: 500 }) },
+          { id: CONTAINER.moveTop, name: 'moveTop', x: 0, y: 0, w: 576, h: 48, content: guardText(`${head.top}\n${head.sub}`, { maxBytes: 300, maxLines: 2 }), capture: true },
+          { id: CONTAINER.moveBottom, name: 'moveBottom', x: 0, y: 192, w: 576, h: 96, content: guardText(footer.join('\n'), { maxBytes: 500 }) },
         ],
-        image: { id: CONTAINER.image, name: 'sketch', x: (576 - SKETCH_WIDTH) / 2, y: 56, w: SKETCH_WIDTH, h: SKETCH_HEIGHT },
+        image: { id: CONTAINER.image, name: 'sketch', x: (576 - SKETCH_WIDTH) / 2, y: 48, w: SKETCH_WIDTH, h: SKETCH_HEIGHT },
       }
     }
     return {

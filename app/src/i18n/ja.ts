@@ -53,6 +53,7 @@ export const ja: Record<MessageKey, string> = {
   sourceOsm: 'OSM',
   alsoInOsm: 'OSMにもあり',
   noData: '情報なし',
+  unnamedFacility: '名称なしトイレ',
   creditSeoul: 'ソウル: 公共ヌリ第1類型',
 
   moveAction: '移動',

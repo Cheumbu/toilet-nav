@@ -128,8 +128,12 @@ export function basisShort(opts: ViewOpts): string {
   return opts.headingFresh ? t(viewLang(opts), 'basisHeading') : t(viewLang(opts), 'basisNorth')
 }
 
-/**
- * 상세 화면 줄들(가드가 26단위로 줄바꿈 — fitText 로 잘라 내지 않는다; 999B 이내).
+/** 화면 제목용 이름 — 이름 없는 시설은 앱 이름이 아니라 구분되는 표기를 쓴다 */
+export function facilityName(f: DisplayFacility, lang: string): string {
+  return f.name?.trim() ? f.name : t(glassesLanguage(lang), 'unnamedFacility')
+}
+
+/** 상세 화면 줄들(가드가 26단위로 줄바꿈 — fitText 로 잘라 내지 않는다; 999B 이내).
  * 순서: 이름 · 방향/거리/상태 · 운영시간상 상태 · 태그 · 운영시간 원문 · 출처(ODbL + 서울 KOGL) · 조작 안내
  */
 export function buildDetailLines(entry: DisplayEntry, opts: ViewOpts): string[] {
@@ -140,7 +144,7 @@ export function buildDetailLines(entry: DisplayEntry, opts: ViewOpts): string[] 
   const arrow = directionArrow(entry.bearingDeg, opts.headingFresh ? opts.headingDeg ?? null : null)
   const cardinal = t(lang, `direction${cardinalKey(entry.bearingDeg)}`)
   const lines: string[] = []
-  lines.push(fitText(f.name ?? t(lang, 'appTitle'), 26))
+  lines.push(fitText(facilityName(f, lang), 26))
   lines.push(fitText(`${arrow} ${distanceText(entry, opts)} · ${cardinal} · ${shortStatus(lang, ev)}`, 26))
   lines.push(detailStatusText(lang, ev, f.timezone))
   lines.push(facilityTags(f, lang).join(' · '))
@@ -160,7 +164,7 @@ export interface MoveHeader {
   basis: 'heading' | 'north'
 }
 
-/** 이동 화면 헤더: `↗ 120m` + `동 · 열림 · 북쪽 기준` (또는 도착 안내) */
+/** 이동 화면 헤더: `↗ 120m · 진행 방향`(또는 `북쪽 기준`) + `동 · 열림`(또는 도착 안내) */
 export function buildMoveHeader(entry: DisplayEntry, opts: ViewOpts): MoveHeader {
   const lang = viewLang(opts)
   const now = opts.now ?? new Date()
@@ -168,10 +172,10 @@ export function buildMoveHeader(entry: DisplayEntry, opts: ViewOpts): MoveHeader
   const basis: 'heading' | 'north' = opts.headingFresh ? 'heading' : 'north'
   const arrow = directionArrow(entry.bearingDeg, basis === 'heading' ? opts.headingDeg ?? null : null)
   const st = arrivalState(entry.distanceM, opts.accuracyM ?? 0)
-  const top = `${arrow} ${distanceText(entry, opts)}`
+  const top = `${arrow} ${distanceText(entry, opts)} · ${basisShort(opts)}`
   const sub = st === 'approach'
-    ? `${t(lang, `direction${cardinalKey(entry.bearingDeg)}`)} · ${shortStatus(lang, ev)} · ${basisShort(opts)}`
-    : `${arrivalLabel(st, lang)} · ${basisShort(opts)}`
+    ? `${t(lang, `direction${cardinalKey(entry.bearingDeg)}`)} · ${shortStatus(lang, ev)}`
+    : arrivalLabel(st, lang)
   return { arrow, top, sub, arrival: st, arrived: st !== 'approach', basis }
 }
 
@@ -185,9 +189,8 @@ export function arrivalLabel(state: ReturnType<typeof arrivalState>, lang: strin
 /** 이동 화면 하단 문구 묶음(안경 약도 아래 텍스트): 이름 · 약도 고지 · 조작 안내 */
 export function buildMoveFooter(entry: DisplayEntry, opts: ViewOpts): string[] {
   const lang = viewLang(opts)
-  const f = entry.facility
   return [
-    fitText(f.name ?? t(lang, 'appTitle'), 26),
+    fitText(facilityName(entry.facility, lang), 26),
     t(lang, 'sketchDisclaimer'),
     t(lang, 'hintMove'),
   ]
