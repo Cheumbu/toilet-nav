@@ -101,17 +101,16 @@ describe('v0.7.0 위치 추정기 — 정확도 게이트·미제공 처리', ()
     expect(haversineM(r3!.lat, r3!.lon, east(31).latitude, east(31).longitude)).toBeLessThan(2)
   })
 
-  it('accuracy 가 없으면(undefined) 0m 로 가정하지 않는다 — quality unknown, approx 아님, 정확도 0·게이트 통과로 기록하지 않는다', () => {
+  it('v0.7.1 F-02 — accuracy 가 없으면(undefined) 0m 로 가정하지 않고 안전 정책(unknown)을 쓴다: quality unknown, approx=true(~·위치 약함), 정확도 null', () => {
     const est = new LocationEstimator()
     const a = est.ingest({ ...east(0) }, 1000)
     expect(a?.quality).toBe('unknown')
     expect(a?.accuracy).toBeNull()
-    expect(a?.approx).toBe(false)
-    // unknown 은 poor/hold 게이트(approx)가 아니다
+    expect(a?.approx).toBe(true) // v0.7.1 — unknown 도 낮은 신뢰도: `~`·`위치 약함` 이 무력화되지 않는다
     const b = est.ingest({ ...east(6) }, 2000)
     expect(b?.quality).toBe('unknown')
-    expect(b?.approx).toBe(false)
-    expect(b?.accepted).toBe(true)
+    expect(b?.approx).toBe(true)
+    expect(b?.accepted).toBe(true) // 일괄 hold 금지(앱이 멈추지 않게)
   })
 
   it('데드존 — moved < 1.5m && acc > 15m 는 무시한다(15m 이하는 반영)', () => {

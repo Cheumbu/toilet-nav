@@ -247,6 +247,10 @@ export class RoutingManager {
     const ctrl = new AbortController()
     this.activeController = ctrl
     let timedOut = false
+    // v0.7.1 F-05 — 타임아웃은 실제로 경합(Promise.race)으로 확정한다: provider 가 abort 를 무시하고
+    // 늦게 응답해도 화면·캐시를 덮지 않는다. 타임아웃 시 활성 요청 세대를 올려 늦은 결과를 폐기한다.
+    let resolveTimeout!: (v: 'timeout') => void
+    const timeoutPromise = new Promise<'timeout'>((resolve) => { resolveTimeout = resolve })
     const timer = setTimeout(() => {
       timedOut = true
       try {
@@ -254,14 +258,32 @@ export class RoutingManager {
       } catch {
         /* ignore */
       }
+      resolveTimeout('timeout')
     }, this.timeoutMs)
     try {
-      const result = await this.providers[provider].fetchRoute(
-        { origin: input.origin, destination: input.destination },
-        ctrl.signal,
-        key,
-      )
+      const fetchPromise = this.providers[provider]
+        .fetchRoute({ origin: input.origin, destination: input.destination }, ctrl.signal, key)
+        .then(
+          (result) => ({ kind: 'result' as const, result }),
+          (error) => ({ kind: 'error' as const, error }),
+        )
+      const raced = await Promise.race([fetchPromise, timeoutPromise])
+      if (raced === 'timeout' || timedOut) {
+        this.activeRequestId++
+        this.inFlight = false
+        if (this.activeController === ctrl) this.activeController = null
+        return { ok: false, kind: 'timeout', requestId: rid, detail: `timeout ${this.timeoutMs}ms` }
+      }
       if (rid !== this.activeRequestId) return { ok: false, kind: 'cancelled', requestId: rid }
+      if (raced.kind === 'error') {
+        const e = raced.error
+        const detail = redactSecrets(e instanceof Error ? e.message || e.name : String(e), [key])
+        if (e instanceof RoutingError) return { ok: false, kind: e.kind, requestId: rid, status: e.status, detail }
+        const name = (e as { name?: string } | null)?.name
+        if (name === 'AbortError') return { ok: false, kind: 'cancelled', requestId: rid }
+        return { ok: false, kind: 'network_error', requestId: rid, detail }
+      }
+      const result = raced.result
       if (!result || !Array.isArray(result.polyline) || result.polyline.length < 2) {
         return { ok: false, kind: 'bad_response', requestId: rid }
       }
@@ -278,14 +300,6 @@ export class RoutingManager {
         cum: cumulativeDistances(points),
       }
       return { ok: true, result, cached: false, requestId: rid }
-    } catch (e) {
-      if (rid !== this.activeRequestId) return { ok: false, kind: 'cancelled', requestId: rid }
-      if (timedOut) return { ok: false, kind: 'timeout', requestId: rid, detail: `timeout ${this.timeoutMs}ms` }
-      const detail = redactSecrets(e instanceof Error ? e.message || e.name : String(e), [key])
-      if (e instanceof RoutingError) return { ok: false, kind: e.kind, requestId: rid, status: e.status, detail }
-      const name = (e as { name?: string } | null)?.name
-      if (name === 'AbortError') return { ok: false, kind: 'cancelled', requestId: rid }
-      return { ok: false, kind: 'network_error', requestId: rid, detail }
     } finally {
       clearTimeout(timer)
       if (this.activeController === ctrl) this.activeController = null
@@ -311,6 +325,8 @@ export class RoutingManager {
     const ctrl = new AbortController()
     this.activeController = ctrl
     let timedOut = false
+    let resolveTimeout!: (v: 'timeout') => void
+    const timeoutPromise = new Promise<'timeout'>((resolve) => { resolveTimeout = resolve })
     const timer = setTimeout(() => {
       timedOut = true
       try {
@@ -318,23 +334,32 @@ export class RoutingManager {
       } catch {
         /* ignore */
       }
+      resolveTimeout('timeout')
     }, this.timeoutMs)
     try {
-      const result = await this.providers[provider].fetchRoute(
-        { origin: KEY_TEST_REQUEST.origin, destination: KEY_TEST_REQUEST.destination },
-        ctrl.signal,
-        key,
-      )
+      const fetchPromise = this.providers[provider]
+        .fetchRoute({ origin: KEY_TEST_REQUEST.origin, destination: KEY_TEST_REQUEST.destination }, ctrl.signal, key)
+        .then(
+          (result) => ({ kind: 'result' as const, result }),
+          (error) => ({ kind: 'error' as const, error }),
+        )
+      const raced = await Promise.race([fetchPromise, timeoutPromise])
+      if (raced === 'timeout' || timedOut) {
+        this.activeRequestId++
+        this.inFlight = false
+        if (this.activeController === ctrl) this.activeController = null
+        return { ok: false, kind: 'timeout', requestId: rid, detail: `timeout ${this.timeoutMs}ms` }
+      }
       if (rid !== this.activeRequestId) return { ok: false, kind: 'cancelled', requestId: rid }
-      return { ok: true, result, cached: false, requestId: rid }
-    } catch (e) {
-      if (rid !== this.activeRequestId) return { ok: false, kind: 'cancelled', requestId: rid }
-      if (timedOut) return { ok: false, kind: 'timeout', requestId: rid, detail: `timeout ${this.timeoutMs}ms` }
-      const detail = redactSecrets(e instanceof Error ? e.message || e.name : String(e), [key])
-      if (e instanceof RoutingError) return { ok: false, kind: e.kind, requestId: rid, status: e.status, detail }
-      const name = (e as { name?: string } | null)?.name
-      if (name === 'AbortError') return { ok: false, kind: 'cancelled', requestId: rid }
-      return { ok: false, kind: 'network_error', requestId: rid, detail }
+      if (raced.kind === 'error') {
+        const e = raced.error
+        const detail = redactSecrets(e instanceof Error ? e.message || e.name : String(e), [key])
+        if (e instanceof RoutingError) return { ok: false, kind: e.kind, requestId: rid, status: e.status, detail }
+        const name = (e as { name?: string } | null)?.name
+        if (name === 'AbortError') return { ok: false, kind: 'cancelled', requestId: rid }
+        return { ok: false, kind: 'network_error', requestId: rid, detail }
+      }
+      return { ok: true, result: raced.result, cached: false, requestId: rid }
     } finally {
       clearTimeout(timer)
       if (this.activeController === ctrl) this.activeController = null

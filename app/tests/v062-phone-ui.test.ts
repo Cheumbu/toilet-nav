@@ -411,7 +411,7 @@ describe('v0.6.2 폰 UI — 최상단 헤더 · 3×2 언어 선택 바 · 섹션
     await sleep(10)
     const wrap = rootEl.children[0]
     expect(wrap.children.map((c) => c.className)).toEqual([
-      'tn-diag-head', 'tn-status-acc', 'tn-packs-wrap', 'tn-routing-wrap', 'tn-feedback',
+      'tn-diag-head', 'tn-status-acc', 'tn-keyhelp-banner', 'tn-packs-wrap', 'tn-routing-wrap', 'tn-feedback', // v0.7.1 F-14 — 키 설정 배너
     ])
     expect(rootEl.byClass('tn-packs-title')!.textContent).toBe('오프라인 지도')
     expect(rootEl.byClass('tn-routing-title')!.textContent).toBe('도보 경로 (선택 사항)')
@@ -726,7 +726,7 @@ describe('v0.6.2 도보 경로 — 2단 전환 · 초록 배지 상단', () => {
     expect(c.byClass('tn-routing-title')!.textContent).toBe('도보 경로 (선택 사항)')
     const rootR = c.byClass('tn-routing')!
     expect(rootR.children.map((x) => x.className)).toEqual([
-      'tn-routing-title', 'tn-routing-summary-badge', 'tn-routing-lead', 'tn-routing-mode', 'tn-routing-keypanel',
+      'tn-routing-title', 'tn-routing-summary-badge', 'tn-routing-lead', 'tn-routing-note tn-routing-network-note', 'tn-routing-mode', 'tn-routing-keypanel', // v0.7.1 F-08 고지 정합
     ])
     expect(c.byClass('tn-routing-summary-badge')!.dataset.kind).toBe('empty')
     expect(c.byClass('tn-routing-mode-basic')!.checked).toBe(true)

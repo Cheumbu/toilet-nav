@@ -27,7 +27,7 @@ export const DIAL_CENTER_Y = 46
 export const DIAL_RING_RADIUS = 38
 export const ARROW_DIRECTIONS = 16
 export const ARROW_STEP_DEG = 360 / ARROW_DIRECTIONS
-export const DIAL_TEXT_BASELINE_Y = 98
+export const DIAL_TEXT_BASELINE_Y = 92
 
 /** 픽셀 글자 5×5 (glyphs.py 와 같은 글리프 + `~` 추가) */
 export const DIGIT_GLYPHS: Record<string, string[]> = {

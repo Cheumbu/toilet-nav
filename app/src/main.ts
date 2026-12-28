@@ -264,6 +264,30 @@ export async function bootG2(): Promise<void> {
       },
       loadRoadLines: (lat, lon, opts) =>
         loader.loadRoadLinesAround(lat, lon, { ...(opts ?? {}), autoLive: roadSettings.autoLive }),
+      // v0.7.1 F-16 — 로딩 중 `오프라인 도로 팩` 권장 안내는 첫 실행이거나 저장된 오프라인 팩이 없을 때만 보인다
+      showLoadingNotice: async () => {
+        const flagKey = 'tn.loading.notice.seen.v1'
+        try {
+          let seen: string | null = null
+          if (typeof bridge.getLocalStorage === 'function') {
+            try {
+              seen = (await bridge.getLocalStorage(flagKey)) ?? null
+            } catch {
+              seen = null
+            }
+          }
+          if (!seen) {
+            if (typeof bridge.setLocalStorage === 'function') {
+              await bridge.setLocalStorage(flagKey, '1').catch(() => false)
+            }
+            return true
+          }
+          const packs = await offlineRoads.listMeta().catch(() => [])
+          return packs.length === 0
+        } catch {
+          return true
+        }
+      },
     })
     pluginRef.current = plugin
     // 백그라운드에서 돌아오면 위치 스트림이 끊겼을 수 있다 — Even Hub 문서 권고대로 재구독한다.

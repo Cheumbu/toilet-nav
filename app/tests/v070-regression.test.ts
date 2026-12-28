@@ -24,6 +24,8 @@ const BASE = { lat: 35.1152, lon: 129.0422 }
 const CLICK = 0
 const DOUBLE = 3
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const withAcc = (l: any) => (l && l.accuracy === undefined ? { ...l, accuracy: 8 } : l)
+
 
 function offset(lat: number, lon: number, eastM: number, northM: number): Coord {
   return [lon + eastM / (Math.cos((lat * Math.PI) / 180) * 111320), lat + northM / 110540]
@@ -51,12 +53,12 @@ function fakeBridge(opts: { locResponse?: any } = {}) {
       return () => { const i = listeners.indexOf(cb); if (i >= 0) listeners.splice(i, 1) }
     },
     async shutDownPageContainer() { return true },
-    async getAppLocation(o?: unknown) { calls.getAppLocation.push(o); return locResponse },
+    async getAppLocation(o?: unknown) { calls.getAppLocation.push(o); return withAcc(locResponse) },
     async startAppLocationUpdates(o?: unknown) { calls.startUpdates.push(o); return true },
     async stopAppLocationUpdates() { return true },
     onAppLocationChanged(cb: (l: any) => void) { locCb = cb; return () => { locCb = null } },
   }
-  return { bridge, calls, emit: (ev: any) => listeners.forEach((l) => l(ev)), loc: (l: any) => locCb?.(l), setLocResponse: (l: any) => { locResponse = l } }
+  return { bridge, calls, emit: (ev: any) => listeners.forEach((l) => l(ev)), loc: (l: any) => locCb?.(withAcc(l)), setLocResponse: (l: any) => { locResponse = withAcc(l) } }
 }
 
 const F1_COORD = offset(BASE.lat, BASE.lon, 78, 0)
@@ -112,7 +114,7 @@ async function setup(opts: SetupOpts = {}) {
   const roadLoads: Array<{ lat: number; lon: number; spanM?: number }> = []
   const plugin = new ToiletGlassesPlugin({
     bridge: fb.bridge,
-    initialLocation: { latitude: BASE.lat, longitude: BASE.lon, heading: 90, timestamp: NOW0 },
+    initialLocation: withAcc({ latitude: BASE.lat, longitude: BASE.lon, heading: 90, timestamp: NOW0 }),
     loadFacilities: async () => ({ facilities: [F1], region: 'kr', regions: ['kr'] }),
     loadRoadLines: (lat, lon, o) => {
       roadLoads.push({ lat, lon, spanM: o?.spanM })
@@ -322,8 +324,8 @@ describe('v0.7.0 추가 지시(#54945) — 경로 탐색 중 더블탭 뒤로가
     expect(t('zh-Hant', 'hintMoveRequesting')).toBe('正在請求路線 · 雙擊: 返回')
   })
 
-  it('v0.7.0 상태 문구 5개 국어 — 위치 보정 중 · 위치 약함 · 잠시 멈춤 · 경로 찾는 중 · 자동 재탐색', () => {
-    const keys = ['locating', 'weakGps', 'paused', 'findingRoute', 'autoReroute'] as const
+  it('v0.7.0 상태 문구 5개 국어 — 위치 보정 중 · 위치 약함 · 잠시 멈춤 · 자동 재탐색(findingRoute 제거)', () => {
+    const keys = ['locating', 'weakGps', 'paused', 'autoReroute'] as const // v0.7.1 F-06 — 미사용 findingRoute 제거
     for (const lang of ['ko', 'en', 'ja', 'zh-Hans', 'zh-Hant'] as const) {
       const l = glassesLanguage(lang)
       for (const k of keys) {
@@ -396,12 +398,16 @@ describe('v0.7.0 추가 지시(#54945) — 경로 탐색 중 더블탭 뒤로가
     await sleep(30)
     expect(s.plugin.snapshot().routeStatus).toBe('requesting')
     const spec = s.plugin.buildSpec()
-    expect(textOf(spec, 'hintMove')).toBe('경로 요청 중 · 더블탭: 뒤로')
+    // v0.7.1 F-01 — 기존 경로 위 재탐색 중에는 `재탐색 중 · 더블탭: 상세 (경로 유지)`
+    expect(textOf(spec, 'hintMove')).toBe('재탐색 중 · 더블탭: 상세 (경로 유지)')
     expect(textOf(spec, 'dirState')).toBe('경로 탐색\n재탐색 중…')
     expectValidPage(s.plugin)
     expect(await s.plugin.handleEvent({ sysEvent: { eventType: DOUBLE } })).toBe('back')
     await sleep(5)
     expect(s.plugin.snapshot().view).toBe('detail')
+    // v0.7.1 F-01 — 요청만 취소되고 기존 활성 경로는 유지된다
+    expect(s.plugin.snapshot().routeActive).toBe(true)
+    expect(s.plugin.snapshot().routeStatus).toBe('active')
     releaseReroute(eastRoute({ origin: [BASE.lon, BASE.lat], destination: [F1.lon, F1.lat] }))
     expect(await p).toBe('ignored')
     expect(s.plugin.snapshot().view).toBe('detail')

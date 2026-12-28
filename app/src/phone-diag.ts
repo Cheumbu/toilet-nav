@@ -232,8 +232,25 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
   const routingWrap = opts.routing ? el('div', 'tn-routing-wrap') : null
   let routingView: PhoneRoutingView | null = null
 
-  // 섹션 순서: 상태 요약 → 1 오프라인 지도 → 2 도보 경로 → 3 피드백 · 정보
-  wrap.append(header, statusAcc)
+  // v0.7.1 F-14 — 안경에서 키 설정 안내(no_key)가 왔을 때 폰 화면 상단 배너 → 아래 [도보 경로] 설정으로 연결
+  const keyHelp = el('section', 'tn-keyhelp-banner')
+  keyHelp.setAttribute('role', 'status')
+  const keyHelpText = el('p', 'tn-keyhelp-text', T.keyHelpBanner)
+  const keyHelpBtn = el('button', 'tn-diag-btn tn-keyhelp-btn', T.keyHelpOpen)
+  keyHelpBtn.type = 'button'
+  keyHelp.append(keyHelpText, keyHelpBtn)
+  keyHelp.hidden = true
+  keyHelpBtn.addEventListener('click', () => {
+    try {
+      routingWrap?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    } catch {
+      /* ignore */
+    }
+    routingWrap?.classList.add('is-highlight')
+  })
+
+  // 섹션 순서: 상태 요약 → (키 설정 배너) → 1 오프라인 지도 → 2 도보 경로 → 3 피드백 · 정보
+  wrap.append(header, statusAcc, keyHelp)
   if (roadPacksWrap) {
     wrap.appendChild(roadPacksWrap)
     // v0.6.3 LN-01 — 저장·다운로드 진행 상태를 받아 언어 버튼을 잠시 비활성화한다
@@ -335,6 +352,15 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
     } else {
       errorsBox.hidden = true
       errorsPre.textContent = ''
+    }
+
+    // v0.7.1 F-14 — 안경에서 키/동의가 없어 막혔고 지금도 도보 경로를 쓸 수 없으면 배너를 보인다
+    if (opts.routing) {
+      const rs = opts.routing.settings
+      const available = rs.mode === 'key' && rs.hasConsent() && rs.hasKey(rs.provider)
+      keyHelp.hidden = !(snapshot.plugin?.keyHelpAt != null && !available)
+    } else {
+      keyHelp.hidden = true
     }
 
     const elapsed = Math.max(0, snapshot.updatedAt - snapshot.startedAt)

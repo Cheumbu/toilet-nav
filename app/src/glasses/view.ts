@@ -449,13 +449,14 @@ export function buildMessageView(
   lang: string,
   main: MessageKey,
   sub: MessageKey | null,
-  action: 'retry' | 'expand' | null = null,
+  action: 'retry' | 'expand' | 'location' | null = null,
 ): MessageView {
   const l = glassesLanguage(lang)
+  const actionKey: MessageKey = action === 'expand' ? 'cardActionExpand' : action === 'location' ? 'cardActionLocation' : 'cardActionRetry'
   return {
     title: fitLinePx(t(l, main), MESSAGE_CARD_TEXT_PX),
     sub: sub ? fitLinePx(t(l, sub), MESSAGE_CARD_TEXT_PX) : '',
-    action: action ? fitLinePx(t(l, action === 'expand' ? 'cardActionExpand' : 'cardActionRetry'), MESSAGE_CARD_TEXT_PX) : '',
+    action: action ? fitLinePx(t(l, actionKey), MESSAGE_CARD_TEXT_PX) : '',
   }
 }
 
@@ -539,10 +540,11 @@ export interface LoadingView {
 /**
  * v0.5.3 로딩 화면 모델(1안) — 앱 이름 · 로딩 점(프레임) · 안내 2줄 · 힌트를 모두 가운데 정렬로 잰다.
  * `dotFrame` 은 `LOADING_DOTS_FRAMES` 인덱스(범위 밖이면 나머지 연산으로 감싼다).
+ * v0.7.1 F-16 — `showNotice=false` 면 오프라인 도로 팩 안내 2줄을 아낀다(첫 실행·팩 미설치·해외일 때만 표시).
  */
-export function buildLoadingView(lang: string, dotFrame = 0): LoadingView {
+export function buildLoadingView(lang: string, dotFrame = 0, showNotice = true): LoadingView {
   const l = glassesLanguage(lang)
-  const notice = buildLoadingNotice(lang)
+  const notice = showNotice ? buildLoadingNotice(lang) : { lines: [] as LoadingNoticeLine[], fits: true }
   const titleRaw = t(l, 'companionTitle')
   const hintRaw = t(l, 'hintLoading')
   const title = loadingLine(fitLinePx(titleRaw, LOADING_NOTICE_MAX_PX))

@@ -16,6 +16,8 @@ import {
   ARRIVE_EXIT_M,
   ROUTE_DEVIATION_HOLD_MS,
   ROUTE_DEVIATION_M,
+  ROUTE_SUSPECT_ACC_MAX_M,
+  ROUTE_SUSPECT_HOLD_MS,
   TRACK_BACK_CONFIRM_FIXES,
   TRACK_BACK_CONFIRM_M,
   TRACK_BACK_HOLD_M,
@@ -134,6 +136,8 @@ export interface TrackerState {
   crossTrackM: number
   offRoute: boolean
   offRouteForMs: number
+  /** v0.7.1 F-12 — 이탈 확정(30m·10s) 전 최소 방어: 신뢰 fix(≤15m) 로 30m 밖 이탈이 4초 지속되면 true(`경로 확인`) */
+  offRouteSuspect?: boolean
   arrived: boolean
   near: boolean
   segIndex: number
@@ -290,6 +294,14 @@ export class RouteTracker {
     }
     const offRouteForMs = this.offSince == null ? 0 : Math.max(0, nowMs - this.offSince)
     const offRoute = this.offSince != null && offRouteForMs >= this.deviationHoldMs
+    // v0.7.1 F-12 — 이탈 확정 전 의심(최소 방어) · 자동 재탐색·경로 삭제 없음
+    const accTrusted = acc != null && acc <= ROUTE_SUSPECT_ACC_MAX_M
+    const offRouteSuspect =
+      !offRoute &&
+      this.offSince != null &&
+      proj.crossTrackM > this.deviationM &&
+      accTrusted &&
+      offRouteForMs >= ROUTE_SUSPECT_HOLD_MS
 
     // 5) 다음 회전 지점 — 통과 후보 +4m, 경계 구간은 2 fix 확인(+10m 이상이면 즉시 통과)
     let nextStepIndex = -1
@@ -360,6 +372,7 @@ export class RouteTracker {
       crossTrackM: proj.crossTrackM,
       offRoute,
       offRouteForMs,
+      offRouteSuspect,
       arrived,
       near,
       segIndex: proj.segIndex,

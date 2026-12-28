@@ -54,6 +54,8 @@ import {
   LOADING_DOTS_INTERVAL_MS,
   LOCATION_DISTANCE_FILTER_M,
   LOCATION_UPDATE_INTERVAL_MS,
+  LOC_CHECKING_MS,
+  LOC_DELAY_MS,
   LOC_POLL_INTERVAL_MS,
   MOVE_LIVE_BUCKET_FAR_M,
   MOVE_LIVE_BUCKET_NEAR_M,
@@ -88,7 +90,7 @@ import { RouteTracker, type TrackerState } from '../core/routing/tracker.ts'
 import type { ProviderId, RouteResult } from '../core/routing/types.ts'
 import { LocationEstimator, type Estimate } from '../core/location/estimator.ts'
 import { LocationInputManager, type FixReason } from '../core/location/source.ts'
-import { NavigationEngine, type NavigationSnapshot } from '../core/navigation/engine.ts'
+import { NavigationEngine, type LocationHealth, type NavigationSnapshot } from '../core/navigation/engine.ts'
 import { RenderScheduler, type RenderTierIntervals, type RoadCoverage, type SketchAnchor } from './render-scheduler.ts'
 import { glassesLanguage, resolveLanguage, t, type MessageKey } from '../i18n/index.ts'
 import { isKorea } from '../data/loader.ts'
@@ -108,7 +110,7 @@ import {
   type ToiletMenuState,
 } from './gesture-menu.ts'
 import { loadingArtRawBytes, renderLoadingArtGray4 } from './loading-art.ts'
-import { fitLinePx, wrapTextPx } from './metrics.ts'
+import { fitLinePx, textWidthPx, wrapTextPx } from './metrics.ts'
 import {
   attributionKey,
   buildRouteMoveTexts,
@@ -233,6 +235,8 @@ export interface ToiletPluginDeps {
   moveLocationStaleMs?: number
   /** v0.7.0 — 렌더 티어 간격 덮어쓰기(테스트용). 없으면 Fast 600 · Dial 1500 · Sketch 5000ms */
   renderTiers?: Partial<RenderTierIntervals>
+  /** v0.7.1 F-16 — 로딩 화면의 `오프라인 도로 팩` 안내를 보일지(첫 실행·팩 미설치·해외일 때만 true). 없으면 true */
+  showLoadingNotice?: () => boolean | Promise<boolean>
 }
 
 export type PluginView = 'loading' | 'list' | 'detail' | 'move' | 'message'
@@ -314,6 +318,9 @@ export interface PageSpec {
 }
 
 /** 컨테이너 ID — 페이지 안에서만 유일하면 된다 */
+/** v0.7.1 F-09 — 다이얼 큰 숫자 아래 라벨 컨테이너(y=117..144) — 다이얼 이미지(132×144)의 숫자 바로 아래·시설 이름 바로 위 */
+export const MOVE_DIAL_LABEL_Y = 117
+
 export const CID = {
   // 목록
   listHeader: 1, listSep: 2, list: 3, listHint: 4,
@@ -323,8 +330,8 @@ export const CID = {
   msgCard: 1, msgHint: 2,
   // 상세
   detailCard: 1, detailBody: 2, detailSep: 3, detailCredit: 4, detailHint: 5,
-  // 이동 (B안) — zOrderIndex 도 이 순서(0..8). v0.5.4: dirDist(9) 추가 — 방향/거리 2줄 분리
-  dial: 1, dirWord: 2, dirDist: 9, dirState: 3, dirBasis: 4, sketch: 5, bodyName: 6, bodyInfo: 7, hintMove: 8,
+  // 이동 (B안) — zOrderIndex 도 이 순서(0..8). v0.5.4: dirDist(9) 추가 — 방향/거리 2줄 분리 · v0.7.1: dialLabel(10) 다이얼 숫자 라벨
+  dial: 1, dirWord: 2, dirDist: 9, dirState: 3, dirBasis: 4, sketch: 5, bodyName: 6, bodyInfo: 7, hintMove: 8, dialLabel: 10,
   // 이동 (v0.2.1 호환: largeArrow=false)
   moveTop: 1, sketchLegacy: 2, moveBottom: 3,
 } as const
@@ -594,7 +601,7 @@ export class ToiletGlassesPlugin {
   private messageMain: MessageKey = 'loading'
   /** 안내·오류 화면 하단 힌트 줄 문구(키) */
   private messageSub: MessageKey | null = null
-  private messageAction: 'retry' | 'expand' = 'retry'
+  private messageAction: 'retry' | 'expand' | 'location' = 'retry'
   private requestSeq = 0
   /** v0.5.1 — 종료 확인 대화상자 열림 잠금(중복 종료 요청 방지·대화상자 동안 입력 소비) */
   private exitPending = false
@@ -602,6 +609,24 @@ export class ToiletGlassesPlugin {
   private routeStatusBeforeRequest: 'idle' | 'active' | 'fallback' = 'idle'
   /** v0.5.1 — 화면 이동 세대 번호. 화면을 옮기면 이전 화면의 비동기 결과를 버린다 */
   private navEpoch = 0
+  /** v0.7.1 F-01 — 수명 분리: 이동 세션(trip) vs 보기(view) vs 진행 중 경로 요청(pendingRequest) vs 활성 경로(route active) */
+  private tripFacilityId: string | null = null
+  private tripEpoch = 0
+  /** v0.7.1 F-05 — 진행 중 경로 요청의 검증 키(설정·동의 세대 포함). 불일치하는 늦은 응답은 폐기한다 */
+  private pendingRequest: {
+    id: number
+    navEpoch: number
+    tripEpoch: number
+    settingsRevision: number
+    consentRevision: number
+    provider: ProviderId
+  } | null = null
+  /** v0.7.1 F-16 — 로딩 안내(오프라인 도로 팩 권장) 표시 여부 — 첫 실행·팩 미설치·해외에서만 */
+  private loadingNoticeVisible = true
+  /** v0.7.1 F-04 — 최근 1분 BLE(푸시) 위치 수신 시각 링버퍼(진단 카운터) */
+  private pushFixTimes: number[] = []
+  /** v0.7.1 F-14 — 안경에서 키 설정 안내가 필요했던 시각(폰 화면 연결용) */
+  private keyHelpAt: number | null = null
 
   // v0.5.3 — 로딩 점 3개 순환(● ○ ○ → ○ ● ○ → ○ ○ ●): 로딩 화면이 떠 있는 동안만 돈다
   private loadingDotFrame = 0
@@ -695,6 +720,7 @@ export class ToiletGlassesPlugin {
       pollIntervalMs: tickMs,
       onFix: (_fix, meta) => {
         if (meta.poll) this.diag.locationPolls = this.source.stats().polls
+        else this.notePushFix()
         this.queueLocation(_fix as AppLocationLike)
       },
       onTick: (nowMs) => this.onSourceTick(nowMs),
@@ -748,7 +774,33 @@ export class ToiletGlassesPlugin {
       displayedRemainingM: this.navSnapshot?.displayedRemainingM ?? null,
       displayedNextTurnM: this.navSnapshot?.displayedNextTurnM ?? null,
       sketchAnchorKey: this.sketchAnchor ? this.sketchKey : null,
+      // v0.7.1 — 수명 분리 · 위치 상태 · 행동 단계 · 진단 카운터
+      tripEpoch: this.tripEpoch,
+      routeActive: this.routeActive(),
+      pendingRequest: this.pendingRequest != null,
+      routeKeptAfterPending: this.routeActive() && this.routeStatus === 'active',
+      locationHealth: this.navSnapshot?.locationHealth ?? 'live',
+      maneuverPhase: this.navSnapshot?.maneuverPhase ?? null,
+      offRouteSuspect: this.navSnapshot?.offRouteSuspect ?? false,
+      keyHelpAt: this.keyHelpAt,
+      bleFixesLastMin: this.bleFixesLastMin(),
+      streamBackoffSec: Math.round(this.source.stats().backoffMs / 100) / 10,
+      streamResubscribes: this.source.stats().resubscribes,
+      deadRecoveries: this.source.stats().deadRecoveries,
     }
+  }
+
+  /** v0.7.1 F-04 — 최근 1분 BLE(푸시) 위치 수신 횟수 */
+  private bleFixesLastMin(nowMs: number = this.now().getTime()): number {
+    const cutoff = nowMs - 60_000
+    while (this.pushFixTimes.length > 0 && this.pushFixTimes[0] < cutoff) this.pushFixTimes.shift()
+    return this.pushFixTimes.length
+  }
+
+  private notePushFix(): void {
+    const t = this.now().getTime()
+    this.pushFixTimes.push(t)
+    if (this.pushFixTimes.length > 240) this.pushFixTimes.splice(0, this.pushFixTimes.length - 240)
   }
 
   /**
@@ -807,7 +859,16 @@ export class ToiletGlassesPlugin {
 
   private publishDiag(): void {
     // v0.7.0 — 폴링 횟수는 위치 입력 관리자가 센다
-    if (this.source) this.diag.locationPolls = this.source.stats().polls
+    if (this.source) {
+      const st = this.source.stats()
+      this.diag.locationPolls = st.polls
+      // v0.7.1 F-04 — 스트림 상태·백오프·재구독·최근 1분 BLE 수신 수
+      this.diag.locationPhase = st.phase
+      this.diag.locationBackoffSec = Math.round(st.backoffMs / 100) / 10
+      this.diag.locationResubscribes = st.resubscribes
+      this.diag.bleFixesLastMin = this.bleFixesLastMin()
+    }
+    this.diag.keyHelpAt = this.keyHelpAt
     if (!this.deps.onDiag) return
     try {
       this.deps.onDiag({ ...this.diag, errors: [...this.diag.errors] })
@@ -842,26 +903,79 @@ export class ToiletGlassesPlugin {
   }
 
   /**
-   * v0.6.3 LN-02 — 폰에서 도보 경로 모드가 바뀌었을 때 즉시 반영한다.
+   * v0.6.3 LN-02 — 폰에서 도보 경로 설정이 바뀌면 즉시 반영한다.
    *  · 'key' → 'basic' 전환: 진행 중인 ORS/TMAP 요청을 즉시 취소하고(늦은 응답은 requestId·routeRequestSeq 불일치로 버린다)
    *    경로 화면은 기본 직선 안내로 되돌린다. 키는 삭제하지 않는다.
+   * v0.7.1 F-05 — 수명 분리: 설정 세대·동의 세대·provider·키·모드가 바뀌면 진행 중 요청만 취소한다(활성 경로는 유지).
+   *  · 키 삭제·동의 철회·provider 변경 뒤에는 새 요청을 보내지 않고, 늦게 도착한 응답도 폐기된다.
+   * v0.7.1 F-14 — 키 저장/삭제·설정 변경은 이동 화면(힌트·직선 배지)에 즉시 반영된다(반영 시점 계약).
    */
   async applyRoutingMode(): Promise<void> {
-    if (this.routingSettings.mode === 'key') return
-    if (this.routeStatus !== 'requesting' && !this.routeActive()) {
+    const pending = this.pendingRequest
+    const available = this.routingAvailable()
+    const pendingInvalid = pending != null && !this.pendingRequestStillValid(pending)
+    if (pendingInvalid || (pending != null && !available)) this.cancelPendingRequestInternal()
+    const modeBasic = this.routingSettings.mode !== 'key'
+    if (modeBasic) {
+      if (this.routeStatus !== 'requesting' && !this.routeActive()) {
+        this.routingManager.cancelRoute()
+        if (this.view === 'move') await this.renderPage()
+        this.publishDiag()
+        return
+      }
+      this.routeRequestSeq++
       this.routingManager.cancelRoute()
+      this.pendingRequest = null
+      const entry = this.selectedEntry()
+      this.resetRouteState()
+      if (this.view === 'move' && entry) {
+        this.routeRevision++
+        this.engine.resetTrip('straight')
+        await this.updateNavigation(this.now().getTime(), { forceAnchor: true })
+        await this.renderPage()
+      }
+      this.publishDiag()
+      return
+    }
+    // 모드 key — 키 저장/삭제·provider 변경·동의 철회를 안경 화면(힌트·배지)에 즉시 반영
+    // v0.7.1 F-14 — 키/동의 부족(`no_key`)으로 폴백 중이었다면 키가 생긴 순간 폴백을 풀고 `탭: 경로 탐색`으로 되돌린다
+    if (this.routeStatus === 'fallback' && this.routeFallbackKind === 'no_key' && this.routingAvailable()) {
+      this.routeStatus = 'idle'
+      this.routeFallbackKind = null
+      this.routeFallbackAt = 0
+    }
+    if (this.view === 'move') await this.renderPage()
+    this.publishDiag()
+  }
+
+  /** v0.7.1 F-05 — 진행 중 요청이 지금 설정(설정 세대·동의 세대·provider·키·모드)과 여전히 일치하는가 */
+  private pendingRequestStillValid(p: NonNullable<ToiletGlassesPlugin['pendingRequest']>): boolean {
+    return (
+      p.id === this.routeRequestSeq &&
+      p.tripEpoch === this.tripEpoch &&
+      p.navEpoch === this.navEpoch &&
+      p.settingsRevision === this.routingSettings.revision &&
+      p.consentRevision === this.routingSettings.consentRevision &&
+      p.provider === this.routingSettings.provider &&
+      this.routingSettings.mode === 'key' &&
+      this.routingSettings.hasConsent() &&
+      this.routingSettings.hasKey(p.provider)
+    )
+  }
+
+  /**
+   * v0.7.1 F-01 — 진행 중 경로 요청만 취소한다(활성 경로·이동 세션은 그대로).
+   * 늦은 응답은 routeRequestSeq·requestId 가드로 폐기되고, 다음 요청은 정상 동작한다.
+   */
+  private cancelPendingRequestInternal(): void {
+    if (this.routeStatus !== 'requesting') {
+      this.pendingRequest = null
       return
     }
     this.routeRequestSeq++
     this.routingManager.cancelRoute()
-    const entry = this.selectedEntry()
-    this.resetRouteState()
-    if (this.view === 'move' && entry) {
-      this.routeRevision++
-      this.engine.resetTrip('straight')
-      await this.updateNavigation(this.now().getTime(), { forceAnchor: true })
-      await this.renderPage()
-    }
+    this.pendingRequest = null
+    this.routeStatus = this.routeStatusBeforeRequest
   }
 
   /** heading 이 신선할 때만(>30초 아니면 null) 값 — 아니면 절대 방위(북쪽 고정) 기준 */
@@ -941,9 +1055,13 @@ export class ToiletGlassesPlugin {
     return lines
   }
 
-  private showMessage(main: MessageKey, sub: MessageKey | null, action: 'retry' | 'expand' = 'retry'): void {
+  private showMessage(main: MessageKey, sub: MessageKey | null, action: 'retry' | 'expand' | 'location' = 'retry'): void {
     const changed = this.view !== 'message' || this.messageMain !== main || this.messageSub !== sub || this.messageAction !== action
-    if (this.view === 'move') this.source.stopSession()
+    if (this.view === 'move') {
+      this.source.stopSession()
+      // v0.7.1 F-01 — 이동 세션을 떠나는 안내 화면 전환은 trip 도 종료한다
+      this.endTrip()
+    }
     this.messageMain = main
     this.messageSub = sub
     this.messageAction = action
@@ -994,6 +1112,14 @@ export class ToiletGlassesPlugin {
       this.applyFixState(this.location, this.now().getTime())
       this.source.seedFixAt(this.now().getTime())
     }
+    // v0.7.1 F-16 — 로딩 안내(오프라인 도로 팩 권장)는 첫 실행·팩 미설치·해외일 때만 보인다(호출자가 판단)
+    if (this.deps.showLoadingNotice) {
+      try {
+        this.loadingNoticeVisible = (await this.deps.showLoadingNotice()) !== false
+      } catch {
+        this.loadingNoticeVisible = true
+      }
+    }
     this.view = 'loading'
     this.diag.view = 'loading'
     this.publishDiag()
@@ -1027,7 +1153,7 @@ export class ToiletGlassesPlugin {
     } else {
       this.diag.location = 'unavailable'
       this.publishDiag()
-      this.showMessage('locationUnavailable', 'locationUnavailableSub')
+      this.showMessage('locationUnavailable', 'locationUnavailableSub', 'location')
       await this.renderPage()
       return
     }
@@ -1087,6 +1213,10 @@ export class ToiletGlassesPlugin {
     this.renderWaiters = []
     this.cancelRoadFetch()
     this.routingManager.cancelRoute()
+    // v0.7.1 F-01·F-05 — 종료 시 진행 중 요청·이동 세션의 늦은 응답을 모두 무효화한다
+    this.tripEpoch++
+    this.routeRequestSeq++
+    this.pendingRequest = null
     void this.bridge.stopAppLocationUpdates?.().catch(() => false)
   }
 
@@ -1127,7 +1257,7 @@ export class ToiletGlassesPlugin {
       this.diag.data = 'skipped'
       this.diag.dataDetail = diagText(this.lang).dataNoLocation
       this.publishDiag()
-      this.showMessage('locationUnavailable', 'locationUnavailableSub')
+      this.showMessage('locationUnavailable', 'locationUnavailableSub', 'location')
       await this.renderPage()
       return
     }
@@ -1220,19 +1350,29 @@ export class ToiletGlassesPlugin {
     const acc = typeof loc.accuracy === 'number' && Number.isFinite(loc.accuracy) && loc.accuracy > 0 ? loc.accuracy : null
     return {
       lat: loc.latitude, lon: loc.longitude, accuracy: acc, quality: acc == null ? 'unknown' : acc <= 8 ? 'good' : acc <= 15 ? 'fair' : acc <= 25 ? 'low' : acc <= 50 ? 'poor' : 'hold',
-      motion: 'unknown', seq: 0, accepted: true, approx: acc != null && acc > 25, outlierRejected: false, alpha: 0, movedM: 0,
+      motion: 'unknown', seq: 0, accepted: true, approx: acc == null || acc > 25, outlierRejected: false, alpha: 0, movedM: 0,
     }
   }
 
-  /** 위치 입력 관리자(①) 틱 — 오랫동안 유효 fix 가 없으면 `위치 보정 중`(stale) 스냅샷을 발행한다 */
+  /**
+   * v0.7.1 F-03 · F-18 — 위치 수신 상태 중간 안내:
+   *  3~5초 공백 `위치 갱신 지연` → 5~10초 `위치 확인 중` → 10초 이상 `위치 보정 중` · 새 fix 가 오면 잠깐(3초) `위치 복구`.
+   * 정상적인 백업 폴링이 계속 새 fix 를 주고 있으면 공백이 짧아 경고하지 않는다.
+   */
   private onSourceTick(nowMs: number): void {
-    if (this.view !== 'move') return
-    if (this.navSnapshot && this.engine.isStaleAt(nowMs)) {
-      const snap = this.engine.markStale(nowMs)
-      if (snap) {
-        this.navSnapshot = snap
-        void this.renderPage()
-      }
+    if (this.view !== 'move' || !this.navSnapshot) return
+    const gap = this.lastLocationFixAt > 0 ? nowMs - this.lastLocationFixAt : 0
+    let next: LocationHealth
+    if (gap >= EST_STALE_MS) next = 'locating'
+    else if (gap >= LOC_CHECKING_MS) next = 'checking'
+    else if (gap >= LOC_DELAY_MS) next = 'delay'
+    else if (this.engine.locationHealth === 'recovered' && nowMs < this.engine.recoveredUntil) next = 'recovered'
+    else next = 'live'
+    if (next === this.navSnapshot.locationHealth) return
+    const snap = this.engine.setLocationHealth(next, nowMs)
+    if (snap) {
+      this.navSnapshot = snap
+      void this.renderPage()
     }
   }
 
@@ -1427,7 +1567,7 @@ export class ToiletGlassesPlugin {
     this.expanded = true
     this.searchRadiusM = this.expandedRadiusM
     if (!(await this.ensureLocation())) {
-      this.showMessage('locationUnavailable', 'locationUnavailableSub')
+      this.showMessage('locationUnavailable', 'locationUnavailableSub', 'location')
       await this.renderPage()
       return 'ignored'
     }
@@ -1439,7 +1579,7 @@ export class ToiletGlassesPlugin {
   async retryOnly(): Promise<PluginEventResult> {
     if (this.view !== 'message') return 'ignored'
     if (!(await this.ensureLocation())) {
-      this.showMessage('locationUnavailable', 'locationUnavailableSub')
+      this.showMessage('locationUnavailable', 'locationUnavailableSub', 'location')
       await this.renderPage()
       return 'ignored'
     }
@@ -1453,7 +1593,7 @@ export class ToiletGlassesPlugin {
     if (this.view !== 'list' && this.view !== 'loading') return 'ignored'
     if (!(await this.ensureLocation())) {
       if (this.view === 'loading') return 'ignored'
-      this.showMessage('locationUnavailable', 'locationUnavailableSub')
+      this.showMessage('locationUnavailable', 'locationUnavailableSub', 'location')
       await this.renderPage()
       return 'ignored'
     }
@@ -1475,6 +1615,8 @@ export class ToiletGlassesPlugin {
     const e = this.displayedEntries[index]
     if (!e) return
     if (this.view === 'move') this.source.stopSession()
+    // v0.7.1 F-01 — 다른 시설을 고르면 이전 이동 세션(활성 경로 포함)은 끝난다
+    if (this.selectedId !== e.facility.id) this.endTrip()
     this.navEpoch++
     this.pageEpoch++
     this.selectedId = e.facility.id
@@ -1632,29 +1774,72 @@ export class ToiletGlassesPlugin {
     this.routeState = null
     this.routeFallbackKind = null
     this.routeFallbackAt = 0
+    this.pendingRequest = null
     this.clearRouteNotice()
   }
 
+  /**
+   * v0.7.1 F-01 — 이동 세션(trip) 종료: 목록으로 나가거나 다른 시설을 고를 때만 부른다.
+   * 활성 경로·추적기·도보 경로 예산(beginTrip/endTrip)·표시 상태를 모두 비운다.
+   */
+  private endTrip(): void {
+    this.tripEpoch++
+    this.tripFacilityId = null
+    this.routeRequestSeq++
+    this.pendingRequest = null
+    this.routingManager.cancelRoute()
+    this.routingManager.endTrip()
+    this.resetRouteState()
+    this.routeRevision++
+    this.sketchAnchor = null
+    this.navSnapshot = null
+    this.sketch = null
+    this.sketchKey = ''
+    this.roadCoverage = null
+    this.roadLines = null
+    this.engine.resetTrip('straight')
+  }
+
+  /**
+   * v0.7.1 F-01 — 보기(ViewState)와 이동 세션(TripSession)의 수명을 분리한다.
+   *  · 다른 시설 → 새 trip(경로 상태 초기화)
+   *  · 같은 시설로 복귀 + 활성 경로 있음 → 기존 경로를 그대로 이어 쓴다(재요청 0, 회전 지시 유지)
+   */
   private async openMove(): Promise<void> {
     // v0.6.5 — 오래된 좌표로 이동 화면을 열지 않도록 최신 위치를 먼저 시도한다(실패/null 이면 기존 위치 유지)
     await this.refreshLocationFromBridge('move-enter', MOVE_LOCATION_POLL_TIMEOUT_MS)
     const entry = this.selectedEntry()
     if (!entry) return
+    const sameTrip = this.tripFacilityId === entry.facility.id
+    const resumingRoute = sameTrip && this.routeActive()
     this.navEpoch++
     this.pageEpoch++
-    this.resetRouteState()
-    this.routeRevision++
-    this.routingManager.beginTrip(entry.facility.id)
-    this.moveStartDistanceM = entry.distanceM
+    if (!sameTrip) {
+      this.tripEpoch++
+      this.tripFacilityId = entry.facility.id
+      this.resetRouteState()
+      this.routeRevision++
+      this.moveStartDistanceM = entry.distanceM
+      this.routingManager.beginTrip(entry.facility.id)
+    } else if (resumingRoute) {
+      // 기존 활성 경로를 유지한 채 이동 화면으로 돌아온다(요청 취소·뒤로가기 뒤에도 경로 보존)
+      this.routeStatus = 'active'
+      this.routingManager.beginTrip(entry.facility.id)
+    } else {
+      this.resetRouteState()
+      this.routeRevision++
+      this.moveStartDistanceM = entry.distanceM
+      this.routingManager.beginTrip(entry.facility.id)
+    }
     this.prevArrowIndex = null
-    // v0.7.0 — 새 이동 세션: 추정기·엔진·스케줄러·약도 기준점 초기화 후 첫 스냅샷
+    // v0.7.0 — 새 이동 화면 진입: 스케줄러·약도 기준점 초기화 후 첫 스냅샷(활성 경로는 유지)
     this.sketchAnchor = null
     this.sketch = null
     this.sketchKey = ''
     this.roadCoverage = null
     this.roadLines = null
     this.navSnapshot = null
-    this.engine.resetTrip('straight')
+    this.engine.resetTrip(resumingRoute ? 'route' : 'straight')
     this.scheduler.reset()
     this.view = 'move'
     this.source.startSession()
@@ -1664,17 +1849,27 @@ export class ToiletGlassesPlugin {
 
   private async goBack(): Promise<PluginEventResult> {
     if (this.view === 'move') {
-      // 이동 화면을 떠나면 진행 중인 경로 요청·도로선 요청·위치 폴링을 취소하고 도보 경로 상태를 비운다(늦은 응답 무시).
+      // v0.7.1 F-01 — 보기(view)만 상세로 되돌린다. 이동 세션(활성 경로)은 유지하고, 진행 중 경로 요청만 취소한다.
       this.source.stopSession()
       this.navEpoch++
       this.pageEpoch++
-      this.routeRequestSeq++
       this.cancelRoadFetch()
+      this.routeRequestSeq++
       this.routingManager.cancelRoute()
-      this.resetRouteState()
+      this.pendingRequest = null
+      if (this.routeActive()) {
+        // 재탐색 요청 중이었다면 요청만 취소되고 기존 경로가 유지된다 → 다시 이동 화면에 오면 그대로 이어 쓴다
+        this.routeStatus = 'active'
+      } else {
+        // 직선/요청 중(활성 경로 없음): 보던 경로 상태만 비운다(이동 세션 자체는 같은 시설에 붙어 있다)
+        this.resetRouteState()
+      }
       this.sketchAnchor = null
+      this.sketch = null
+      this.sketchKey = ''
+      this.roadCoverage = null
       this.navSnapshot = null
-      this.engine.resetTrip('straight')
+      this.engine.resetTrip(this.routeActive() ? 'route' : 'straight')
       this.view = 'detail'
       await this.renderPage()
       return 'back'
@@ -1682,6 +1877,8 @@ export class ToiletGlassesPlugin {
     if (this.view === 'detail') {
       this.navEpoch++
       this.pageEpoch++
+      // v0.7.1 F-01 — 목록으로 나가면 이동 세션(활성 경로 포함)을 끝낸다
+      this.endTrip()
       this.view = 'list'
       await this.renderPage()
       return 'back'
@@ -1730,12 +1927,14 @@ export class ToiletGlassesPlugin {
   async requestWalkingRoute(reason: 'initial' | 'reroute' = 'initial'): Promise<PluginEventResult> {
     if (this.view !== 'move' || !this.selectedFacility) return 'ignored'
     if (this.routeStatus === 'requesting') return 'ignored'
+    // v0.7.1 F-01 — 재탐색 출발지 갱신 중 이동 세션이 바뀌거나 화면을 떠낮 수 있다
+    const tripEpochBefore = this.tripEpoch
     // v0.6.5 — 재탐색은 최신 위치로 출발지를 계산한다(실패/null 이면 기존 위치 유지)
     if (reason === 'reroute') {
       await this.refreshLocationFromBridge('reroute', MOVE_LOCATION_POLL_TIMEOUT_MS)
       // await 동안 화면을 떠났거나 다른 요청이 시작됐을 수 있다(TS 내로잉을 피해 다시 확인)
       const statusAfter: string = this.routeStatus
-      if (this.view !== 'move' || !this.selectedFacility || statusAfter === 'requesting') return 'ignored'
+      if (this.view !== 'move' || !this.selectedFacility || statusAfter === 'requesting' || tripEpochBefore !== this.tripEpoch) return 'ignored'
     }
     const entry = this.selectedEntry()
     const loc = this.location
@@ -1744,6 +1943,7 @@ export class ToiletGlassesPlugin {
     const wasRoute = this.moveMode === 'route' && this.routeResult != null
     const previousStatus = this.routeStatus
     const navEpoch = this.navEpoch
+    const tripEpoch = this.tripEpoch
     const requestId = ++this.routeRequestSeq
 
     /** 기존 경로가 있으면 유지 + 안내, 없으면 직선 폴백 */
@@ -1772,7 +1972,12 @@ export class ToiletGlassesPlugin {
     }
 
     this.clearRouteNotice()
-    if (!this.routingAvailable()) return rejectOrFail('no_key', 'no_key')
+    if (!this.routingAvailable()) {
+      // v0.7.1 F-14 — 안경→폰 설정 연결: 키/동의가 없어 막힌 사실을 진단에 남긴다(폰 화면이 설정 안내로 연결)
+      this.keyHelpAt = this.now().getTime()
+      this.publishDiag()
+      return rejectOrFail('no_key', 'no_key')
+    }
     // v0.5.0 — TMAP 은 한국 전용: 해외 위치에서는 호출하지 않고 직선 폴백 + 안내
     if (this.routingSettings.provider === 'tmap' && !isKorea(loc.latitude, loc.longitude)) {
       return rejectOrFail('tmap_abroad', 'tmap_abroad')
@@ -1781,6 +1986,11 @@ export class ToiletGlassesPlugin {
     const reqReason: 'initial' | 'reroute' = reason === 'reroute' && wasRoute ? 'reroute' : 'initial'
     // v0.5.1 — 요청 취소(메뉴 `요청 취소`) 때 되돌릴 직전 상태를 기억한다.
     this.routeStatusBeforeRequest = wasRoute ? 'active' : previousStatus === 'fallback' ? 'fallback' : 'idle'
+    // v0.7.1 F-05 — 요청 생명주기와 설정·동의 생명주기 분리: 보낼 때의 검증 키를 기록한다
+    const settingsRevision = this.routingSettings.revision
+    const consentRevision = this.routingSettings.consentRevision
+    const providerAtRequest = this.routingSettings.provider
+    this.pendingRequest = { id: requestId, navEpoch, tripEpoch, settingsRevision, consentRevision, provider: providerAtRequest }
     this.routeStatus = 'requesting'
     await this.renderPage()
     const outcome = await this.routingManager.requestRoute(
@@ -1791,8 +2001,25 @@ export class ToiletGlassesPlugin {
       },
       { reason: reqReason },
     )
-    // 요청 중 화면을 떠났거나(같은 시설로 되돌아와도) 목적지·요청 세대가 바뀌었으면 늦은 결과는 쓰지 않는다.
-    if (navEpoch !== this.navEpoch || requestId !== this.routeRequestSeq) return 'ignored'
+    // v0.7.1 F-05 — 응답 반영 직전에 요청·이동 세션·설정·동의 세대를 모두 검증한다(불일치 → 즉시 폐기)
+    const stillOwned = navEpoch === this.navEpoch && requestId === this.routeRequestSeq && tripEpoch === this.tripEpoch
+    const settingsStillValid =
+      settingsRevision === this.routingSettings.revision &&
+      consentRevision === this.routingSettings.consentRevision &&
+      providerAtRequest === this.routingSettings.provider &&
+      this.routingSettings.hasConsent() &&
+      this.routingSettings.hasKey(providerAtRequest) &&
+      this.routingSettings.mode === 'key'
+    if (!stillOwned || !settingsStillValid) {
+      // 진행 중 화면·상태를 덮지 않는다: 이 요청이 아직 소유자면 직전 상태로 되돌린다
+      if (requestId === this.routeRequestSeq && this.routeStatus === 'requesting') {
+        this.pendingRequest = null
+        this.routeStatus = this.routeStatusBeforeRequest
+        if (this.view === 'move') await this.renderPage()
+      }
+      return 'ignored'
+    }
+    this.pendingRequest = null
     if (this.view !== 'move' || !this.selectedFacility || this.selectedFacility.id !== entry.facility.id) return 'ignored'
 
     if (outcome.ok) {
@@ -1921,7 +2148,11 @@ export class ToiletGlassesPlugin {
       return 'moved'
     }
     if (this.view === 'move') {
-      if (this.routeStatus === 'requesting') return 'ignored' // 요청 중에는 무시
+      if (this.routeStatus === 'requesting') {
+        // v0.7.1 F-14 — 요청 중 탭은 무시하지 않고 요청 상태를 다시 표시한다(멈춘 것으로 보이지 않게)
+        await this.renderPage()
+        return 'ignored'
+      }
       if (this.routeActive()) {
         // 경로 탐색 — 이동·이탈이면 수동 재탐색(여정당 3회 제한 유지), 도착이면 무시
         if (this.routeState?.arrived) return 'ignored'
@@ -2056,8 +2287,12 @@ export class ToiletGlassesPlugin {
   /** 이동 경로 요청 중 → 요청 취소 — 요청만 취소하고 이동 화면은 직전 상태(직선/기존 경로)로 되돌린다. */
   private async cancelPendingRoute(): Promise<PluginEventResult> {
     if (this.view !== 'move' || this.routeStatus !== 'requesting') return 'ignored'
-    this.routingManager.cancelRoute()
-    this.routeStatus = this.routeStatusBeforeRequest
+    // v0.7.1 F-01 — 요청만 취소한다: 활성 경로가 있었으면 그대로 유지된다
+    if (this.pendingRequest != null) this.cancelPendingRequestInternal()
+    else {
+      this.routingManager.cancelRoute()
+      this.routeStatus = this.routeStatusBeforeRequest
+    }
     await this.renderPage()
     return 'cancelled'
   }
@@ -2127,11 +2362,14 @@ export class ToiletGlassesPlugin {
   }
 
   // ------------------------------------------------------------------------- page build
-  /** v0.7.0 — 이동 화면 상태 문구 덮어쓰기: 위치 보정 중 > 위치 약함 > 잠시 멈춤 */
+  /** v0.7.0 — 이동 화면 상태 문구 덮어쓰기: 위치 보정 중 > 위치 갱신 지연 > 위치 확인 중 > 위치 복구 > 위치 약함 > 잠시 멈춤 */
   private moveStatusOverride(snap: NavigationSnapshot | null): string | null {
     if (!snap) return null
     const l = this.langOf()
-    if (snap.locating) return t(l, 'locating')
+    if (snap.locating || snap.locationHealth === 'locating') return t(l, 'locating')
+    if (snap.locationHealth === 'delay') return t(l, 'locDelay')
+    if (snap.locationHealth === 'checking') return t(l, 'locChecking')
+    if (snap.locationHealth === 'recovered') return t(l, 'locRecovered')
     if (snap.weakGps) return t(l, 'weakGps')
     if (snap.paused) return t(l, 'paused')
     return null
@@ -2171,19 +2409,26 @@ export class ToiletGlassesPlugin {
    *  - 각 텍스트 컨테이너 x = floor((576 − 실측 글자폭) / 2) — 실측 폭으로 정중앙에 놓는다.
    */
   private loadingSpec(): PageSpec {
-    const v = buildLoadingView(this.lang, this.loadingDotFrame)
+    const showNotice = this.loadingNoticeVisible
+    const v = buildLoadingView(this.lang, this.loadingDotFrame, showNotice)
     const line = (id: number, name: string, ln: { x: number; w: number; text: string }, y: number, textColor: number, z: number, capture = false): TextSpec => ({
       id, name, x: ln.x, y, w: ln.w, h: LOADING_LINE_H, content: ln.text, textColor, ...(capture ? { capture: true } : {}), zOrderIndex: z,
     })
+    const noticeLines: TextSpec[] = showNotice
+      ? [
+          line(CID.loadingNotice1, 'loadingNotice1', v.notice[0], LOADING_NOTICE1_Y, 3, 3),
+          line(CID.loadingNotice2, 'loadingNotice2', v.notice[1], LOADING_NOTICE2_Y, 3, 4),
+        ]
+      : []
     return {
       kind: 'loading',
       texts: [
         line(CID.loadingTitle, 'loadingTitle', v.title, LOADING_TITLE_Y, 4, 1),
         // v0.5.3 — 로딩 점 3개(● ○ ○ → ○ ● ○ → ○ ○ ●): 이 컨테이너 하나만 이벤트 캡처(탭 무시 · 더블탭 종료)
         line(CID.loadingDots, 'loadingDots', v.dots, LOADING_DOTS_Y, 3, 2, true),
-        line(CID.loadingNotice1, 'loadingNotice1', v.notice[0], LOADING_NOTICE1_Y, 3, 3),
-        line(CID.loadingNotice2, 'loadingNotice2', v.notice[1], LOADING_NOTICE2_Y, 3, 4),
-        line(CID.loadingHint, 'loadingHint', v.hint, LOADING_HINT_Y, 1, 5),
+        ...noticeLines,
+        // v0.7.1 F-17 — 힌트 가독성 tc1 → tc2
+        line(CID.loadingHint, 'loadingHint', v.hint, LOADING_HINT_Y, 2, 5),
       ],
       images: [
         { id: CID.loadingArt, name: 'loadingArt', x: (SCREEN_WIDTH - LOADING_ART_WIDTH) / 2, y: LOADING_ART_Y, w: LOADING_ART_WIDTH, h: LOADING_ART_HEIGHT, zOrderIndex: 0 },
@@ -2231,7 +2476,7 @@ export class ToiletGlassesPlugin {
           content: v.action ? `${v.title}\n${v.action}` : v.title, textColor: 4, capture: true,
           borderWidth: 1, borderColor: 9, borderRadius: 8, paddingLength: 14,
         },
-        { id: CID.msgHint, name: 'msgHint', x: 0, y: 252, w: 576, h: 27, content: hint, textColor: 1 },
+        { id: CID.msgHint, name: 'msgHint', x: 0, y: 252, w: 576, h: 27, content: hint, textColor: 2 },
       ],
     }
   }
@@ -2246,8 +2491,8 @@ export class ToiletGlassesPlugin {
       texts: [
         { id: CID.listHeader, name: 'listHeader', x: 0, y: 0, w: 576, h: 27, content: v.header, textColor: 4 },
         { id: CID.listSep, name: 'listSep', x: 0, y: 27, w: 576, h: 27, content: v.separator, textColor: 2 },
-        // v0.5.1 — 힌트 줄을 최하단 y=252, tc1 로 통일
-        { id: CID.listHint, name: 'listHint', x: 0, y: 252, w: 576, h: 27, content: v.hint, textColor: 1 },
+        // v0.5.1 — 힌트 줄을 최하단 y=252 로 통일 · v0.7.1 F-17 가독성 tc1 → tc2
+        { id: CID.listHint, name: 'listHint', x: 0, y: 252, w: 576, h: 27, content: v.hint, textColor: 2 },
       ],
       list: {
         // v0.5.4 UX-06 — LIST_Y 56 → 48: 5줄 끝 y=248, 힌트 y=252 와 4px 간격
@@ -2270,8 +2515,8 @@ export class ToiletGlassesPlugin {
         { id: CID.detailBody, name: 'detailBody', x: 8, y: 70, w: 560, h: 82, content: v.body.join('\n'), textColor: 3 },
         { id: CID.detailSep, name: 'detailSep', x: 0, y: 153, w: 576, h: 27, content: '─'.repeat(28), textColor: 2 },
         { id: CID.detailCredit, name: 'detailCredit', x: 8, y: 180, w: 560, h: 54, content: v.credit.join('\n'), textColor: 2 },
-        // v0.5.1 — 힌트 줄 y=236 tc3 → y=252 tc1
-        { id: CID.detailHint, name: 'detailHint', x: 8, y: 252, w: 560, h: 27, content: v.hint, textColor: 1 },
+        // v0.5.1 — 힌트 줄 y=236 tc3 → y=252 · v0.7.1 F-17 가독성 tc1 → tc2
+        { id: CID.detailHint, name: 'detailHint', x: 8, y: 252, w: 560, h: 27, content: v.hint, textColor: 2 },
       ],
     }
   }
@@ -2304,6 +2549,8 @@ export class ToiletGlassesPlugin {
     let dirBasis: string
     let infoLines: string[]
     let hint: string
+    /** v0.7.1 F-09 — 다이얼 큰 숫자의 의미를 명시하는 라벨(`회전까지` / `목적지까지`) — 도착이면 빈 문자열 */
+    let dialLabel: string
 
     const routeActive = this.routeActive() && this.routeState != null
     const l = this.langOf()
@@ -2317,12 +2564,14 @@ export class ToiletGlassesPlugin {
         headingFresh: opts.headingFresh === true,
         provider: this.routeResult!.provider,
         status: this.routeStatus === 'requesting' ? 'rerouting' : 'active',
+        imperial: opts.imperial === true,
         display: snap
           ? {
               remainingM: snap.displayedRemainingM ?? undefined,
               nextTurnM: snap.displayedNextTurnM ?? undefined,
               approx: snap.approx,
               statusOverride: this.moveStatusOverride(snap),
+              maneuverPhase: snap.maneuverPhase ?? null,
             }
           : undefined,
       })
@@ -2332,11 +2581,12 @@ export class ToiletGlassesPlugin {
       stateLines = rt.dirState.split('\n').slice(0, 2)
       dirBasis = rt.dirBasis
       infoLines = rt.bodyInfo.split('\n')
+      dialLabel = rt.arrived ? '' : fitLinePx(t(l, 'dialLabelTurn'), DIAL_WIDTH)
       // v0.5.4 UX-08·09 — 재탐색 거절·안내 한 줄을 bodyInfo 3번째 줄에 표시
       const notice = this.currentRouteNoticeLine()
       if (notice) infoLines = [infoLines[0] ?? '', infoLines[1] ?? '', notice]
-      // v0.5.1 — 요청 중이면 `경로 요청 중`, 도착이면 `도착 · 더블탭: 상세`, 그 밖에는 `탭: 재탐색`
-      if (this.routeStatus === 'requesting') hint = fitLinePx(t(l, 'hintMoveRequesting'), 572)
+      // v0.7.1 F-01 — 재탐색 요청 중 더블탭은 요청만 취소하고 상세로 간다(기존 경로 유지)
+      if (this.routeStatus === 'requesting') hint = fitLinePx(t(l, 'hintMoveRerouting'), 572)
       else if (this.routeState?.arrived) hint = fitLinePx(t(l, 'hintMoveArrived'), 572)
       else hint = fitLinePx(t(l, 'hintMoveRoute'), 572)
     } else {
@@ -2350,6 +2600,7 @@ export class ToiletGlassesPlugin {
       dirBasis = fitLinePx(header.basis, 156)
       infoLines = [body.status, ...(body.progress ? [body.progress] : []), body.disclaimer]
       hint = body.hint // 직선 기본 — 키 없음: `탭: 키 안내`
+      dialLabel = header.arrived ? '' : fitLinePx(t(l, 'dialLabelDest'), DIAL_WIDTH)
       if (this.routeStatus === 'requesting') {
         // 첫 호출 — 직선 화면 위에 `경로 서비스로 좌표 전송 중…` 한 줄 안내
         dirDist = ''
@@ -2362,9 +2613,25 @@ export class ToiletGlassesPlugin {
         if (this.routeFallbackKind === 'tmap_abroad') hint = fitLinePx(t(l, 'routeTmapAbroadHint'), 572)
         else if (this.routingAvailable()) hint = fitLinePx(t(l, 'hintMoveRetry'), 572) // 실패 폴백: 탭: 재시도
       } else if (this.routingAvailable()) {
-        stateLines = straightBadgeStateLines(this.lang, header.state)
+        // v0.7.1 F-06 — 도착 상태 문구는 의도적 2줄(156px)이므로 배지 1줄과 함께선 짧은 어휘(nearWord)를 쓴다
+        const badgeStatus =
+          header.arrived || opts.stateOverride
+            ? header.state
+            : header.arrival === 'near'
+              ? t(l, 'nearWord')
+              : header.state
+        stateLines = straightBadgeStateLines(this.lang, badgeStatus)
         hint = fitLinePx(t(l, 'hintMoveRouteStart'), 572) // 직선·키 있음: 탭: 경로 탐색
       }
+    }
+    // v0.7.1 F-09 — 다이얼 라벨(132px 폭)을 다이얼 아래(y=117)에 가운데 정렬로 놓는다
+    const labelW = dialLabel ? Math.min(DIAL_WIDTH, textWidthPx(dialLabel)) : 0
+    const labelSpec: TextSpec = {
+      id: CID.dialLabel, name: 'dialLabel',
+      x: dialLabel ? Math.max(0, Math.floor((DIAL_WIDTH - labelW) / 2)) : 0,
+      y: MOVE_DIAL_LABEL_Y,
+      w: dialLabel ? Math.min(DIAL_WIDTH, labelW + 8) : DIAL_WIDTH,
+      h: 27, content: dialLabel, textColor: 2, zOrderIndex: 9,
     }
     return {
       kind: 'move',
@@ -2374,9 +2641,11 @@ export class ToiletGlassesPlugin {
         { id: CID.dirDist, name: 'dirDist', x: 132, y: 27, w: 156, h: 27, content: dirDist, textColor: 3, zOrderIndex: 2 },
         { id: CID.dirState, name: 'dirState', x: 132, y: 54, w: 156, h: 54, content: stateLines.join('\n'), textColor: 3, capture: true, zOrderIndex: 3 },
         { id: CID.dirBasis, name: 'dirBasis', x: 132, y: 108, w: 156, h: 27, content: dirBasis, textColor: 2, zOrderIndex: 4 },
+        labelSpec,
         { id: CID.bodyName, name: 'bodyName', x: 0, y: 144, w: 576, h: 27, content: body.name, textColor: 3, zOrderIndex: 6 },
         { id: CID.bodyInfo, name: 'bodyInfo', x: 0, y: 171, w: 576, h: 81, content: infoLines.join('\n'), textColor: 2, zOrderIndex: 7 },
-        { id: CID.hintMove, name: 'hintMove', x: 0, y: 252, w: 576, h: 27, content: hint, textColor: 1, zOrderIndex: 8 },
+        // v0.7.1 F-17 — 힌트 가독성 tc1 → tc2
+        { id: CID.hintMove, name: 'hintMove', x: 0, y: 252, w: 576, h: 27, content: hint, textColor: 2, zOrderIndex: 8 },
       ],
       images: [
         { id: CID.dial, name: 'dial', x: 0, y: 0, w: DIAL_WIDTH, h: DIAL_HEIGHT, zOrderIndex: 0 },

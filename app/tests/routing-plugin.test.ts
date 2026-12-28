@@ -99,7 +99,7 @@ function fakeBridge(initialLocation: any = null) {
       return true
     },
     async getAppLocation() {
-      return initialLocation
+      return withAcc(initialLocation)
     },
     async startAppLocationUpdates() {
       return true
@@ -114,10 +114,11 @@ function fakeBridge(initialLocation: any = null) {
       }
     },
   }
-  return { bridge, calls, emit: (ev: any) => listeners.forEach((l) => l(ev)), loc: (l: any) => locCb?.(l) }
+  return { bridge, calls, emit: (ev: any) => listeners.forEach((l) => l(ev)), loc: (l: any) => locCb?.(withAcc(l)) }
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const withAcc = (l: any) => (l && l.accuracy === undefined ? { ...l, accuracy: 8 } : l)
 const textOf = (spec: PageSpec, name: string): string => spec.texts.find((x) => x.name === name)?.content ?? ''
 
 interface SetupOpts {
@@ -164,7 +165,7 @@ async function setup(opts: SetupOpts = {}) {
   const fb = fakeBridge()
   const plugin = new ToiletGlassesPlugin({
     bridge: fb.bridge,
-    initialLocation: opts.initialLocation ?? { latitude: BASE.lat, longitude: BASE.lon, heading: 0, timestamp: NOW0 },
+    initialLocation: withAcc(opts.initialLocation ?? { latitude: BASE.lat, longitude: BASE.lon, heading: 0, timestamp: NOW0 }),
     loadFacilities: async () => ({ facilities: opts.facilities ?? [F1], region: opts.region ?? 'kr', regions: [opts.region ?? 'kr'] }),
     loadRoadLines: async () => (opts.roads === undefined ? ROADS : opts.roads),
     lang: opts.lang ?? 'ko',
@@ -576,18 +577,21 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     expect(s.plugin.snapshot().moveMode).toBe('route')
 
-    // 길 따라 이동 중 더블탭 → 상세로(종료 아님)
+    // 길 따라 이동 중 더블탭 → 상세로(종료 아님) · v0.7.1 F-01 — 보기만 되돌리고 활성 경로는 유지된다
     await sleep(5)
     expect(await s.plugin.handleEvent({ textEvent: { eventType: DOUBLE } })).toBe('back')
     expect(s.plugin.snapshot().view).toBe('detail')
-    expect(s.plugin.snapshot().moveMode).toBe('straight')
-    expect(s.plugin.snapshot().routeStatus).toBe('idle')
+    expect(s.plugin.snapshot().moveMode).toBe('route')
+    expect(s.plugin.snapshot().routeActive).toBe(true)
+    expect(s.plugin.snapshot().routeStatus).toBe('active')
     expect(s.fb.calls.shutdown).toEqual([])
 
-    // 상세 더블탭 → 목록
+    // 상세 더블탭 → 목록(이동 세션 종료 — 경로 상태 비움)
     await sleep(5)
     expect(await s.plugin.handleEvent({ textEvent: { eventType: DOUBLE } })).toBe('back')
     expect(s.plugin.snapshot().view).toBe('list')
+    expect(s.plugin.snapshot().moveMode).toBe('straight')
+    expect(s.plugin.snapshot().routeStatus).toBe('idle')
 
     // 목록(루트) 더블탭 → 종료 확인(exitMode 1)
     await sleep(5)
@@ -651,7 +655,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     const paris = fac({ id: 'osm:w9', lat: 48.8566, lon: 2.3527, name: 'Paris toilet', timezone: 'Europe/Paris', opening_hours: null })
     const s = await setup({
       provider: 'tmap', key: 'tmap-key-55667788',
-      initialLocation: { latitude: 48.8566, longitude: 2.3522, heading: 0, timestamp: NOW0 },
+      initialLocation: withAcc({ latitude: 48.8566, longitude: 2.3522, heading: 0, timestamp: NOW0 }),
       facilities: [paris], region: 'fr', roads: null,
     })
     await toMove(s.plugin)
@@ -678,7 +682,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     const paris = fac({ id: 'osm:w9', lat: 48.8566, lon: 2.3527, name: 'Paris toilet', timezone: 'Europe/Paris', opening_hours: null })
     const s = await setup({
       provider: 'ors', key: 'eyPARISKEY1234567890',
-      initialLocation: { latitude: 48.8566, longitude: 2.3522, heading: 0, timestamp: NOW0 },
+      initialLocation: withAcc({ latitude: 48.8566, longitude: 2.3522, heading: 0, timestamp: NOW0 }),
       facilities: [paris], region: 'fr', roads: null,
     })
     await toMove(s.plugin)

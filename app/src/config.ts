@@ -173,7 +173,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.7.0'
+export const APP_VERSION = '0.7.1'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -299,8 +299,11 @@ export const EST_DEADZONE_ACC_M = 15
 /** 적응형 EMA α — 정확·이동 0.65~0.80 / 보통 0.40~0.60 / 낮음 0.20~0.35 / 정지 0.10~0.20 / 재초기화 1.00 */
 export const EST_EMA_ALPHA_GOOD_MOVING = 0.72
 export const EST_EMA_ALPHA_FAIR_MOVING = 0.5
-/** accuracy 미제공(unknown) — 0m 로 가정하지 않되 반응성은 정확·이동 대역(0.65)으로 유지 */
-export const EST_EMA_ALPHA_UNKNOWN = 0.65
+/**
+ * accuracy 미제공(unknown) — 0m 로 가정하지 않는다. v0.7.1 안전 정책: poor 처럼 낮은 신뢰도로 다룬다
+ * (`~`·`위치 약함`·보수적 α·이상치/데드존 게이트·도착 추가 확인). 일괄 hold 는 하지 않는다(앱이 멈추지 않게).
+ */
+export const EST_EMA_ALPHA_UNKNOWN = 0.4
 export const EST_EMA_ALPHA_LOW = 0.3
 export const EST_EMA_ALPHA_STATIONARY = 0.15
 export const EST_EMA_ALPHA_REINIT = 1.0
@@ -321,6 +324,11 @@ export const EST_REINIT_GAP_MS = 20_000
 export const EST_POOR_REINIT_FIXES = 3
 /** 이 시간(ms) 이상 유효 fix 가 없으면 stale(위치 보정 중 — 이전 거리 유지) */
 export const EST_STALE_MS = 10_000
+/** v0.7.1 F-03 — 위치 수신 지연 중간 안내: 3~5초 `위치 갱신 지연`, 5~10초 `위치 확인 중`, 10초 이상 `위치 보정 중` */
+export const LOC_DELAY_MS = 3000
+export const LOC_CHECKING_MS = 5000
+/** v0.7.1 F-03 — 지연·보정 상태에서 새 fix 가 오면 잠깐 보여 주는 `위치 복구` 표시(ms) */
+export const LOC_RECOVER_SHOW_MS = 3000
 
 // ③ 불변 NavigationSnapshot — 표시 양자화 · 히스테리시스
 /** 거리 표시 단위(m): 정확도 적응 — good 100m 미만 2m / 이상 5m, fair 5m, poor·unknown 10m */
@@ -336,6 +344,16 @@ export const NAV_GROW_CONFIRM_FIXES = 2
 /** 다음 회전까지 거리 표시 단위(m) — 10m, 최소 10m */
 export const NAV_NEXT_TURN_STEP_M = 10
 export const NAV_NEXT_TURN_MIN_M = 10
+/**
+ * v0.7.1 F-10 — 행동 시점(`여기서 ○○`)은 **표시용 반올림 숫자와 분리**: 원시 distanceToNextStepM ≤ 5m 이고
+ * 신뢰도가 양호(good/fair ≤15m)·신선(지연 아님)일 때만 `here` 상태를 켠다. minM=5 로 낮추는 꼼수는 쓰지 않는다.
+ */
+export const MANEUVER_HERE_M = 5
+export const MANEUVER_IMMINENT_M = 15
+export const MANEUVER_HERE_MAX_ACC_M = 15
+/** v0.7.1 F-12 — 경로 이탈 확정(30m · 10s) 전 최소 방어: 신뢰 fix 로 이탈 의심이 이만큼 지속되면 `경로 확인` */
+export const ROUTE_SUSPECT_HOLD_MS = 4000
+export const ROUTE_SUSPECT_ACC_MAX_M = 15
 
 // ④ 단일 렌더 스케줄러 3-tier
 /** Fast 텍스트 최소 간격(ms) — 500~1,000 */
@@ -374,3 +392,7 @@ export const ARRIVE_ENTER_M = 20
 export const ARRIVE_EXIT_M = 32
 export const ARRIVE_CONFIRM_FIXES = 2
 export const ARRIVE_ACC_MAX_M = 25
+/** v0.7.1 F-02 — accuracy 미제공(unknown)은 정확도 양호가 아니다: 도착은 추가 일관성 확인(연속 4 fix)을 요구한다 */
+export const ARRIVE_UNKNOWN_CONFIRM_FIXES = 4
+/** v0.7.1 F-02 — near 의 정확도 감산(d − acc ≤ 20)은 정확도가 양호(≤15m)일 때만 허용한다(역설 제거) */
+export const ARRIVE_NEAR_SUBTRACT_MAX_ACC_M = 15

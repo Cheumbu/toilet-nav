@@ -76,18 +76,18 @@ describe('v0.7.0 DisplayHysteresis — 표시 히스테리시스', () => {
     expect(h.update(80, 'good', 'moving', 8000).shownM).toBe(80)
   })
 
-  it('정확도 구간별 표시 단계 — good 2m(100m 미만)/5m(이상) · fair 5m · low 10m · poor/hold 이전 값 유지', () => {
+  it('정확도 구간별 표시 단계 — good 2m(100m 미만)/5m(이상) · fair 5m · low 10m · poor 10m(고정 해제) · hold 이전 값 유지', () => {
     const h = new DisplayHysteresis()
     expect(h.update(78.2, 'good', 'moving', 1000).stepM).toBe(2)
     expect(h.update(78.2, 'good', 'moving', 1000).shownM).toBe(78)
     expect(new DisplayHysteresis().update(123, 'good', 'moving', 1000).stepM).toBe(5)
     expect(new DisplayHysteresis().update(78.2, 'fair', 'moving', 1000).shownM).toBe(80)
     expect(new DisplayHysteresis().update(78.2, 'low', 'moving', 1000).shownM).toBe(80)
-    // poor(>25m) — 이전 값 유지
+    // v0.7.1 F-03 — poor(>25m) 는 10m 보수 단계로 계속 갱신(고정 해제), hold(>50m) 는 이전 값 유지
     const p = new DisplayHysteresis()
     p.update(78, 'good', 'moving', 1000)
-    expect(p.update(40, 'poor', 'moving', 2000).shownM).toBe(78)
-    expect(p.update(40, 'hold', 'moving', 3000).shownM).toBe(78)
+    expect(p.update(40, 'poor', 'moving', 2000).shownM).toBe(40)
+    expect(p.update(40, 'hold', 'moving', 3000).shownM).toBe(40)
   })
 
   it('표시 최소 간격(다이얼 cadence) 안의 변경은 보류하고 간격이 지나면 반영한다 — 글자·다이얼 같은 값 공유', () => {
@@ -193,13 +193,13 @@ describe('v0.7.0 NavigationEngine — 불변 스냅샷 · 표시값 공유 · st
   it('approx(정확도 게이트) — weakGps 표시, 오래된 fix 는 stale(위치 보정 중)로 바꾼다', () => {
     const eng = new NavigationEngine({ staleMs: 10_000 })
     eng.resetTrip('straight')
-    const weak = eng.updateStraight({ est: est({ quality: 'poor', approx: true, accuracy: 30 }), directDistanceM: 78, headingDeg: 0, nowMs: 1000 })
+    const weak = eng.updateStraight({ est: est({ quality: 'poor', approx: true, accuracy: 30 }), directDistanceM: 80, headingDeg: 0, nowMs: 1000 })
     expect(weak.weakGps).toBe(true)
     expect(weak.approx).toBe(true)
     const stale = eng.markStale(12_000)
     expect(stale?.quality).toBe('stale')
     expect(stale?.locating).toBe(true)
-    expect(stale?.displayedDistanceM).toBe(78) // 이전 거리 유지
+    expect(stale?.displayedDistanceM).toBe(80) // 이전 거리 유지
     expect(eng.isStaleAt(20_000)).toBe(false) // 이미 locating
   })
 

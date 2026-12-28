@@ -3,7 +3,7 @@
 [한국어 README](README.ko.md) · Source: `https://github.com/Cheumbu/toilet-nav` · Site: `https://cheumbu.github.io/toilet-nav/`
 
 > **Unofficial community project.** Not affiliated with or endorsed by Even Realities, OpenStreetMap, Seoul Metropolitan Government,
-> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.7.0, data `2026.12.27.4`) — public repository and Pages, plus Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 / v0.5.1 / v0.5.2 / v0.5.3 / v0.5.4 / v0.6.0 (private), v0.6.1, v0.6.2, v0.6.3, v0.6.4 and **v0.6.5 promoted to Beta** (not submitted for Public review) for testing on the author's own glasses.**
+> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.7.1 Beta, data `2026.12.27.4`) — public repository and Pages, plus Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 / v0.5.1 / v0.5.2 / v0.5.3 / v0.5.4 / v0.6.0 (private), v0.6.1, v0.6.2, v0.6.3, v0.6.4, v0.6.5, v0.7.0 and **v0.7.1 promoted to Beta** (not submitted for Public review) for testing on the author's own glasses.**
 >
 > **Feedback:** [5-language beta feedback form](https://docs.google.com/forms/d/e/1FAIpQLSdlbQx_zLJhudVB3uTfB-gL2teoAdJ1F7zybMHW9gkx9XXLQw/viewform) (no login — 한국어 · English · 日本語 · 简体中文 · 繁體中文) · [GitHub Issues](https://github.com/Cheumbu/toilet-nav/issues/new/choose) (bug report · toilet data issue · feature suggestion). Please do not enter personal information or API keys.
 
@@ -13,7 +13,7 @@ No account, no ads, and **in the default mode (no API key) your exact location i
 The optional **walking-directions mode is BYOK** (bring your own key): if you save your own ORS/HeiGIT or TMAP key, start and end coordinates go
 **directly from your phone to that provider only when you start a route** — no developer server, no bundled key, no shared free routing server.
 
-## What it does (v0.7.0 Beta — navigation engine split into 5 stages · v0.6.5 hotfix — live distance updates while walking · v0.6.4 hotfix — saved walking-route mode survives a plugin restart · v0.6.3 stability patch — 4-person feature audit P0 ×7 + core P1/UX · v0.6.2 G2 build · save roads around your current location worldwide · phone UI overhaul · 5 languages · feedback links · worldwide 212 regions · cache & storage redesign · overseas road sketch (live z13 · offline packs · local pins) · loading screen 1안 · two-line turn guidance · gesture contract v1 + BYOK walking directions)
+## What it does (v0.7.1 Beta — 3rd 4-person usability audit stability patch · v0.7.0 Beta — navigation engine split into 5 stages · v0.6.5 hotfix — live distance updates while walking · v0.6.4 hotfix — saved walking-route mode survives a plugin restart · v0.6.3 stability patch — 4-person feature audit P0 ×7 + core P1/UX · v0.6.2 G2 build · save roads around your current location worldwide · phone UI overhaul · 5 languages · feedback links · worldwide 212 regions · cache & storage redesign · overseas road sketch (live z13 · offline packs · local pins) · loading screen 1안 · two-line turn guidance · gesture contract v1 + BYOK walking directions)
 
 1. **Nearest public toilets first** — sorted from the phone's location in any of the 212 covered regions. Opening status is *hours-based*:
    derived from each facility's published schedule in its own timezone — *Hours-based open* / *Hours-based closed* /
@@ -110,7 +110,7 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
     (`beginReplacement` → `putReplacementBundle` → `commitReplacement` / `abortReplacement`), so a failed, cancelled or over-quota
     re-save keeps the existing pin or city pack intact, with operation-generation checks against late writes/aborts. The language
     buttons pause (with a one-line note) while a save or download is running. The walking-route switch is a saved mode
-    (`tn.routing.v1.mode`): in `기본 직선 안내` (`basic`) mode **0 external ORS/TMAP requests** are made even with a saved key, and
+    (`tn.routing.v1.mode`): in `기본 직선 안내` (`basic`) mode **0 external ORS/TMAP requests** are made even with a saved key (v0.7.1 notice alignment: that is 0 walking-route API calls, not 0 network — nearby toilet data, map tiles and road data are still fetched), and
     switching from key mode cancels an in-flight request. A memory-only storage downgrade (after one limited retry) shows a warning
     banner in 5 languages. Privacy policy/checklist state the manual `내 주변 바로 저장` OpenFreeMap request separately (anywhere,
     including Korea, independent of the auto toggle) and the pin's quantised on-device centre. `MiB` units, `저장` wording, two-step
@@ -127,6 +127,27 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
     road-line refetch and sketch rebuild stay on the 8 m / `centerKey` gate; location updates ask for `distanceFilter: 2`, and
     a 2 s backup poll calls `getAppLocation({ timeoutMs: 2000 })` on the move screen only when no push arrived for 2 s
     (stopped when leaving the move screen). `openMove()` and reroute use a fresh location when the bridge provides one.
+20. **Stability patch — 3rd 4-person usability audit (v0.7.1 Beta)** — P1 + agreed audit items (no Public submission, public
+    contact left blank, automatic reroute v0.8.0 deferred, no blanket dial-frequency raise, OFM live-map default unchanged).
+    ① **Request cancel ↔ trip lifetime split (F-01)**: double-tap back from the move screen only drops the view; an active route
+    stays and re-entering the same facility resumes it with 0 new requests. Selecting another facility or returning to the list
+    ends the trip. While rerouting the hint reads `재탐색 중 · 더블탭: 상세 (경로 유지)` (5 languages). ② **Settings/consent
+    race guard (F-05)**: `settingsRevision`, `consentRevision`, `tripEpoch` and `requestId` are checked again before applying a
+    response; consent withdrawal, key deletion, provider change and timeouts (`Promise.race`) discard late responses and never
+    send a new request automatically. The phone routing view adds a `동의 철회` button. ③ **Missing-accuracy safe policy
+    (F-02)**: unknown accuracy shows `~` · `위치 약함` with dead-zone/outlier gates and needs 4 consecutive fixes to confirm
+    arrival; the `distance − accuracy ≤ 20 m` paradox is removed (subtraction only with good accuracy ≤ 15 m). ④ **Location delay
+    guidance (F-03 · F-18)**: `위치 갱신 지연` (3–5 s) → `위치 확인 중` (5–10 s) → `위치 보정 중` (≥ 10 s) → `위치 복구` (3 s);
+    poor no longer freezes the `~NNm` display (10 m step); first push in `PUSH_DEAD` clears back-off at once. ⑤ **`여기서 ○○`
+    reachability (F-10)**: a `maneuverPhase` separate from the displayed number shows `여기서 우회전` only within 5 m of a turn
+    with a trusted fresh fix. ⑥ **Diagnostics (F-04)**: stream phase, back-off, resubscribes and BLE fixes per minute in the
+    phone diagnostics. ⑦ **Stationary symmetry (F-11)** — displayed distance stays frozen while `잠시 멈춤`. ⑧ **Dial label
+    (F-09)** — `회전까지` / `목적지까지` under the dial number (5 languages, 132 px). ⑨ **Width · units (F-06)** — two-line
+    arrival lines, `1km` at the 1000 m boundary, imperial ft/mi in route mode for en-US, unused `findingRoute` removed.
+    ⑩ **Minimal UX recovery** — location-unavailable card action (`폰 설정에서 위치 권한을 켜 주세요`, F-07), key-setting
+    banner on the phone when the glasses hit a missing key and immediate hint refresh on key save (F-14), off-route suspicion
+    `경로 확인` with no auto reroute (F-12), roaming note and the `basic`-mode note stating 0 walking-route API calls — not 0
+    network (F-19), hint text color 2 (F-17), loading offline-pack recommendation only on first run / no stored pack (F-16).
 
 ## Architecture
 
@@ -241,7 +262,7 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
   errors) — the app then says “No toilets within 1.5 km”. Hong Kong/Macau facilities are stored in the `cn` region packs (no
   separate `hk`/`mo` code). TMAP walking routes are Korea only (ORS works worldwide).
 - **Not yet verified on hardware:** Even Hub WebView location bridge, 4-bit sketch upload, G2 glyph wrapping, lock-screen
-  behaviour and `.ehpk` install. **v0.7.0 on-device check open:** push→poll transition while routing, 2 m feel · stationary hold · `잠시 멈춤`, route-mode sketch re-send frequency (O-1), arrival boundary round trips, 0 leaks after leaving/stopping the move screen. **v0.6.5 on-device check open:** walk with the move screen open without tapping — the remaining distance and dial numbers
+  behaviour and `.ehpk` install. **v0.7.1 on-device check open:** location delay intermediate guidance (`위치 갱신 지연` · `위치 확인 중` · `위치 복구`), `여기서 ○○` transition, dial label (132 px), poor 10 m step · stationary distance freeze, `동의 철회` · key-setting banner · conditional loading notice. **v0.7.0 on-device check open:** push→poll transition while routing, 2 m feel · stationary hold · `잠시 멈춤`, route-mode sketch re-send frequency (O-1), arrival boundary round trips, 0 leaks after leaving/stopping the move screen. **v0.6.5 on-device check open:** walk with the move screen open without tapping — the remaining distance and dial numbers
   shrink every 2–3 m in straight and route mode (also when location pushes pause, via the 2 s backup poll).
   **v0.6.4 on-device check open:** save a key, pick `본인 키로 실제 도보 경로`, close and reopen the plugin — the radio stays on
   `본인 키로 실제 도보 경로` with the key panel open (and stays `기본 직선 안내` when that was the saved choice).

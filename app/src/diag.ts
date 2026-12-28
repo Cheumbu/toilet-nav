@@ -31,6 +31,13 @@ export interface PluginDiag {
   locationPolls: number
   /** v0.6.5 — 마지막 위치 수신 시각(ms epoch) — 새 푸시가 2초 이상 없을 때만 백업 폴링한다 */
   lastLocationFixAt: number | null
+  /** v0.7.1 F-04 — 위치 스트림 상태(push_live/push_degraded/push_dead/idle) · DEAD 백오프(초) · 재구독 횟수 · 최근 1분 BLE 수신 횟수 */
+  locationPhase?: string
+  locationBackoffSec?: number
+  locationResubscribes?: number
+  bleFixesLastMin?: number
+  /** v0.7.1 F-14 — 안경에서 키/동의 부족으로 경로 탐색이 막힌 시각(ms epoch) — 폰 화면 키 설정 배너 연결 */
+  keyHelpAt?: number | null
   data: 'pending' | 'ok' | 'empty' | 'error' | 'skipped'
   dataFacilities: number
   dataDetail: string
@@ -57,6 +64,11 @@ export function createPluginDiag(): PluginDiag {
     locationError: null,
     locationPolls: 0,
     lastLocationFixAt: null,
+    locationPhase: 'idle',
+    locationBackoffSec: 0,
+    locationResubscribes: 0,
+    bleFixesLastMin: 0,
+    keyHelpAt: null,
     data: 'pending',
     dataFacilities: 0,
     dataDetail: '',
@@ -178,11 +190,12 @@ function locationStep(p: PluginDiag, lang?: string | null): DiagStep {
   const T = diagText(lang)
   if (p.location === 'ok') {
     const acc = p.locationAccuracyM == null ? T.locationAccUnknown : T.locationAccKnown(Math.round(p.locationAccuracyM))
+    const stream = p.locationPhase ? ` · ${T.locationStream(p.locationPhase, p.bleFixesLastMin ?? 0, p.locationResubscribes ?? 0, p.locationBackoffSec ?? 0)}` : ''
     return {
       key: 'location',
       label: T.locationLabel,
       status: p.locationUpdatesActive === false ? 'warn' : 'ok',
-      text: T.locationOk(acc, p.locationUpdates, p.locationUpdatesActive === false),
+      text: `${T.locationOk(acc, p.locationUpdates, p.locationUpdatesActive === false)}${stream}`,
     }
   }
   if (p.location === 'unavailable') {

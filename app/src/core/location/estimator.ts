@@ -59,8 +59,10 @@ export interface Estimate {
   readonly seq: number
   /** 이번 fix 가 추정 위치를 실제로 갱신했는가(보류·데드존·격리·중복이면 false) */
   readonly accepted: boolean
-  /** 표시 거리에 `~` 접두를 붙이는가(정확도 게이트: >25m) */
+  /** 표시 거리에 `~` 접두를 붙이고 `위치 약함` 상태를 켜는가(정확도 게이트: >25m, 또는 미제공 unknown) */
   readonly approx: boolean
+  /** v0.7.1 F-03 — >25m poor 3연속 재초기화로 새 평균 위치를 채택한 fix 인가(1회 한정 표시 갱신 플래그) */
+  readonly reinitializedFromPoor?: boolean
   /** 이상치로 격리된 fix 인가 */
   readonly outlierRejected: boolean
   /** 이번 fix 에 적용한 EMA α(0 = 위치 미갱신) */
@@ -191,7 +193,9 @@ export class LocationEstimator {
     const acc = typeof fix.accuracy === 'number' && Number.isFinite(fix.accuracy) && fix.accuracy > 0 ? fix.accuracy : null
     const speed = typeof fix.speed === 'number' && Number.isFinite(fix.speed) ? fix.speed : null
     const quality = qualityForAccuracy(acc)
-    const approx = quality === 'poor' || quality === 'hold'
+    // v0.7.1 F-02 — accuracy 미제공(unknown)은 0m 로 가정하지 않는다. poor 처럼 낮은 신뢰도로 다루어
+    // `~`·`위치 약함` 이 무력화되지 않게 한다(게이트는 이상치·데드존·도착 추가 확인으로 적용).
+    const approx = quality === 'poor' || quality === 'hold' || quality === 'unknown'
 
     // 완전히 같은 fix(같은 좌표·같은 source timestamp 가 있는 경우)는 중복으로 본다.
     // timestamp 가 없는 fix(테스트·브리지 미제공)는 중복 판정하지 않는다 — 정지 중 반복 fix 를 실제 fix 로 센다.
@@ -249,6 +253,7 @@ export class LocationEstimator {
       this.est = {
         lat: cLat, lon: cLon, accuracy: acc, quality: 'poor', motion,
         seq: this.seq, accepted: true, approx: true, outlierRejected: false, alpha: EST_EMA_ALPHA_REINIT, movedM: moved,
+        reinitializedFromPoor: true,
       }
       this.lastAcceptedAt = nowMs
       if (significant) this.lastMoveAt = nowMs
@@ -258,18 +263,18 @@ export class LocationEstimator {
     // 이 지점부터 good / fair / low / unknown — poor 후보 초기화
     this.poorRun = []
 
-    // 3) 중복·데드존 — 위치는 그대로
+    // 3) 중복·데드존 — 위치는 그대로 (unknown 은 acc 를 모르므로 보수적으로 acc>15m 와 같이 취급)
     if (duplicate) return this.holdEstimate(prev, acc, quality, motion, moved)
-    if (acc != null && acc > EST_DEADZONE_ACC_M && moved < EST_DEADZONE_M) {
+    if ((acc == null || acc > EST_DEADZONE_ACC_M) && moved < EST_DEADZONE_M) {
       return this.holdEstimate(prev, acc, quality, motion, moved)
     }
 
-    // 4) 이상치 격리 — v > 12 m/s && acc > 20m
+    // 4) 이상치 격리 — v > 12 m/s && (acc > 20m 또는 accuracy 미제공 unknown)
     const dtSec = Math.max(0.1, (nowMs - this.lastAcceptedAt) / 1000)
     const v = moved / dtSec
-    if (v > EST_OUTLIER_SPEED_MPS && acc != null && acc > EST_OUTLIER_ACC_M) {
+    if (v > EST_OUTLIER_SPEED_MPS && (acc == null || acc > EST_OUTLIER_ACC_M)) {
       const po = this.pendingOutlier
-      if (po && haversineM(po.lat, po.lon, lat, lon) <= Math.max(EST_ACC_POOR_M, acc)) {
+      if (po && haversineM(po.lat, po.lon, lat, lon) <= Math.max(EST_ACC_POOR_M, acc ?? 0)) {
         po.count++
         po.lat = (po.lat * (po.count - 1) + lat) / po.count
         po.lon = (po.lon * (po.count - 1) + lon) / po.count
@@ -321,7 +326,7 @@ export class LocationEstimator {
 
   /** 위치를 유지한 채 품질·정지 상태만 갱신한다 */
   private holdEstimate(prev: Estimate, acc: number | null, quality: FixQuality, motion: MotionState, moved: number): Estimate {
-    return { ...prev, accuracy: acc, quality, motion, accepted: false, approx: quality === 'poor' || quality === 'hold', outlierRejected: false, alpha: 0, movedM: moved }
+    return { ...prev, accuracy: acc, quality, motion, accepted: false, approx: quality === 'poor' || quality === 'hold' || quality === 'unknown', outlierRejected: false, alpha: 0, movedM: moved, reinitializedFromPoor: false }
   }
 
   private updateMotion(cur: MotionState, significant: boolean, nowMs: number, moved: number): MotionState {

@@ -60,7 +60,7 @@ function fakeBridge(initialLocation: any = null) {
       return true
     },
     async getAppLocation() {
-      return initialLocation
+      return withAcc(initialLocation)
     },
     async startAppLocationUpdates() {
       return true
@@ -75,10 +75,11 @@ function fakeBridge(initialLocation: any = null) {
       }
     },
   }
-  return { bridge, calls, emit: (ev: any) => listeners.forEach((l) => l(ev)), loc: (l: any) => locCb?.(l) }
+  return { bridge, calls, emit: (ev: any) => listeners.forEach((l) => l(ev)), loc: (l: any) => locCb?.(withAcc(l)) }
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const withAcc = (l: any) => (l && l.accuracy === undefined ? { ...l, accuracy: 8 } : l)
 const flat = (s: string) => s.replace(/\n/g, '')
 const DOUBLE = 3
 const CLICK = 0
@@ -88,13 +89,14 @@ const textOf = (spec: PageSpec, name: string): string => spec.texts.find((x) => 
 const allText = (spec: PageSpec): string => spec.texts.map((x) => x.content).join('\n')
 
 function makePlugin(fb: ReturnType<typeof fakeBridge>, list: DisplayFacility[], opts: Partial<ConstructorParameters<typeof ToiletGlassesPlugin>[0]> = {}) {
+  const { initialLocation: initLoc, ...rest } = opts
   return new ToiletGlassesPlugin({
     bridge: fb.bridge,
-    initialLocation: { latitude: 35.1152, longitude: 129.0422, heading: 0, timestamp: NOW.getTime() },
+    initialLocation: initLoc === null ? null : withAcc(initLoc ?? { latitude: 35.1152, longitude: 129.0422, heading: 0, timestamp: NOW.getTime() }),
     loadFacilities: loaded(list),
     loadRoadLines: async () => [{ classCode: 3, points: [[35.115, 129.042], [35.116, 129.043]] }] as RoadLine[],
     lang: 'ko', now: () => NOW, unlockDelayMs: 1, imageMinIntervalMs: 0,
-    ...opts,
+    ...rest,
   })
 }
 
@@ -157,8 +159,8 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     // 카드 테두리·밝기 위계
     expect(spec.texts[0]).toMatchObject({ textColor: 4, borderWidth: 1, borderColor: 9, borderRadius: 6, paddingLength: 6 })
     expect(textOf(spec, 'detailHint')).toBe('탭: 이동 · 더블탭: 뒤로')
-    // v0.5.1 — 힌트 줄은 최하단 1줄(y=252, h=27, tc1)
-    expect(spec.texts.find((x) => x.name === 'detailHint')).toMatchObject({ y: 252, h: 27, textColor: 1 })
+    // v0.7.1 F-17 — 힌트 줄은 최하단 1줄(y=252, h=27, tc2)
+    expect(spec.texts.find((x) => x.name === 'detailHint')).toMatchObject({ y: 252, h: 27, textColor: 2 })
     // 서울 레이어 시설 상세에는 서울 KOGL 출처 줄이 추가된다 — 더블탭 = 한 단계 뒤로(목록)
     await sleep(5)
     await plugin.handleEvent({ textEvent: { eventType: DOUBLE } }) // 더블탭: 목록
@@ -184,7 +186,7 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(spec.kind).toBe('move')
     // v0.5.4 — 컨테이너 9개: 이미지 2 + 텍스트 7(방향·거리 2줄 분리 dirDist 추가), 캡처 1개, 모두 zOrderIndex 명시
     expect(spec.images).toHaveLength(2)
-    expect(spec.texts).toHaveLength(7)
+    expect(spec.texts).toHaveLength(8) // v0.7.1 F-09 — dialLabel 추가
     expect(spec.images).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: 'dial', x: 0, y: 0, w: 132, h: 144 }),
       expect.objectContaining({ name: 'sketch', x: 288, y: 0, w: 288, h: 144 }),
@@ -206,10 +208,10 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(spec.texts.find((x) => x.name === 'dirBasis')!.textColor).toBe(2)
     expect(spec.texts.find((x) => x.name === 'bodyName')!.textColor).toBe(3)
     expect(spec.texts.find((x) => x.name === 'bodyInfo')!.textColor).toBe(2)
-    expect(spec.texts.find((x) => x.name === 'hintMove')!.textColor).toBe(1)
+    expect(spec.texts.find((x) => x.name === 'hintMove')!.textColor).toBe(2)
     // zOrderIndex 0..8 유일 (v0.5.4 — dirDist 추가로 9컨테이너)
     const zs = [...spec.texts.map((x) => x.zOrderIndex), ...(spec.images ?? []).map((x) => x.zOrderIndex)].sort((a, b) => (a as number) - (b as number))
-    expect(zs).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8])
+    expect(zs).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
     // 방향/거리 2줄 분리 — dirWord y=0, dirDist y=27, dirState y=54, dirBasis y=108 (모두 156px 열, y≤135)
     expect(spec.texts.find((x) => x.name === 'dirWord')).toMatchObject({ x: 132, y: 0, w: 156, h: 27, textColor: 4 })
     expect(spec.texts.find((x) => x.name === 'dirDist')).toMatchObject({ x: 132, y: 27, w: 156, h: 27, textColor: 3 })
@@ -376,7 +378,7 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(textOf(spec, 'loadingNotice1')).toBe('더 자세한 안내를 위해 휴대폰에서')
     expect(textOf(spec, 'loadingNotice2')).toBe('오프라인 도로 팩을 받아 두시는 걸 권장합니다.') // v0.5.4 UX-01 — 용어 통일
     expect(textOf(spec, 'loadingHint')).toBe('더블탭: 종료')
-    expect(spec.texts.find((x) => x.name === 'loadingHint')).toMatchObject({ y: 252, h: 27, textColor: 1 })
+    expect(spec.texts.find((x) => x.name === 'loadingHint')).toMatchObject({ y: 252, h: 27, textColor: 2 })
     // v0.5.3 1안 — 텍스트 5개(앱 이름·로딩 점·안내 2줄·힌트) + 핀 아트 이미지 1개(96×110 · 가운데 x=240 · y=12)
     expect(spec.texts).toHaveLength(5)
     expect(spec.images).toEqual([
@@ -461,11 +463,11 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     const spec = plugin.buildSpec()
     expect(spec.kind).toBe('message')
     // v0.5.4 — 카드에 다음 행동 한 줄 추가
-    expect(textOf(spec, 'msgCard')).toBe('위치를 찾을 수 없음\n탭하면 다시 시도해요')
+    expect(textOf(spec, 'msgCard')).toBe('위치를 찾을 수 없음\n폰 설정에서 위치 권한을 켜 주세요') // v0.7.1 F-07
     expect(textOf(spec, 'msgHint')).toBe('탭: 다시 시도 · 더블탭: 종료')
     // 테두리 카드(제목 tc4) + 최하단 힌트 1줄(y=252, tc1)
     expect(spec.texts[0]).toMatchObject({ textColor: 4, borderWidth: 1, borderColor: 9, borderRadius: 8, paddingLength: 14, capture: true })
-    expect(spec.texts[1]).toMatchObject({ y: 252, h: 27, textColor: 1 })
+    expect(spec.texts[1]).toMatchObject({ y: 252, h: 27, textColor: 2 })
     expect(await plugin.handleEvent({ sysEvent: { eventType: CLICK } })).not.toBe('exited')
   })
 
@@ -490,21 +492,21 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(textOf(plugin.buildSpec(), 'detailCard')).toContain('Paris toilet')
   })
 
-  it('v0.5.1 목록·상세·이동 화면의 힌트 줄은 모두 최하단 y=252 · h=27 · textColor 1 이다', async () => {
+  it('v0.7.1 목록·상세·이동 화면의 힌트 줄은 모두 최하단 y=252 · h=27 · textColor 2 다(F-17)', async () => {
     const fb = fakeBridge()
     const plugin = makePlugin(fb, [F1, F2])
     await plugin.start()
     await sleep(5)
     const listHint = plugin.buildSpec().texts.find((x) => x.name === 'listHint')!
-    expect(listHint).toMatchObject({ y: 252, h: 27, textColor: 1 })
+    expect(listHint).toMatchObject({ y: 252, h: 27, textColor: 2 })
     expect(listHint.content).toBe('탭: 열기 · 더블탭: 종료')
     await plugin.handleEvent({ listEvent: { currentSelectItemIndex: 0, eventType: CLICK } })
     const detailHint = plugin.buildSpec().texts.find((x) => x.name === 'detailHint')!
-    expect(detailHint).toMatchObject({ y: 252, h: 27, textColor: 1 })
+    expect(detailHint).toMatchObject({ y: 252, h: 27, textColor: 2 })
     await sleep(5)
     await plugin.handleEvent({ sysEvent: { eventType: CLICK } })
     const moveHint = plugin.buildSpec().texts.find((x) => x.name === 'hintMove')!
-    expect(moveHint).toMatchObject({ y: 252, h: 27, textColor: 1 })
+    expect(moveHint).toMatchObject({ y: 252, h: 27, textColor: 2 })
   })
 
   it('해외 위치 + 도로 없음(loadRoadLines null) → 이동 화면 점 약도 + "도로 약도 없음 · 직선 안내"', async () => {
@@ -778,7 +780,7 @@ describe('plugin 보조 함수', () => {
     expect(arrivalState(15, 100)).toBe('near')
     expect(arrivalState(25, 0)).toBe('near')
     expect(arrivalState(120, 10)).toBe('approach')
-    expect(arrivalState(60, 50)).toBe('near')
+    expect(arrivalState(60, 50)).toBe('approach') // v0.7.1 F-02 — 나쁜 정확도로 감산하지 않는다
   })
 })
 

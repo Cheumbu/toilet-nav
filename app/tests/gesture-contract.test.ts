@@ -46,6 +46,7 @@ const LONG_PRESS = 9
 const LONG_PRESS_RELEASE = 10
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const withAcc = (l: any) => (l && l.accuracy === undefined ? { ...l, accuracy: 8 } : l)
 
 function offset(lat: number, lon: number, eastM: number, northM: number): Coord {
   const la = lat + northM / 110540
@@ -109,7 +110,7 @@ function fakeBridge(initialLocation: any = null) {
       return () => { const i = listeners.indexOf(cb); if (i >= 0) listeners.splice(i, 1) }
     },
     async shutDownPageContainer(mode?: number) { calls.shutdown.push(mode ?? 0); return true },
-    async getAppLocation() { return initialLocation },
+    async getAppLocation() { return withAcc(initialLocation) },
     async startAppLocationUpdates() { return true },
     async stopAppLocationUpdates() { return true },
     onAppLocationChanged(cb: (l: any) => void) {
@@ -117,7 +118,7 @@ function fakeBridge(initialLocation: any = null) {
       return () => { locCb = null }
     },
   }
-  return { bridge, calls, emit: (ev: any) => listeners.forEach((l) => l(ev)), loc: (l: any) => locCb?.(l) }
+  return { bridge, calls, emit: (ev: any) => listeners.forEach((l) => l(ev)), loc: (l: any) => locCb?.(withAcc(l)) }
 }
 
 interface SetupOpts {
@@ -154,7 +155,7 @@ async function setup(opts: SetupOpts = {}) {
   let loadCalls = 0
   const plugin = new ToiletGlassesPlugin({
     bridge: fb.bridge,
-    initialLocation: opts.initialLocation === null ? null : (opts.initialLocation ?? { latitude: BASE.lat, longitude: BASE.lon, heading: 0, timestamp: NOW0 }),
+    initialLocation: opts.initialLocation === null ? null : withAcc(opts.initialLocation ?? { latitude: BASE.lat, longitude: BASE.lon, heading: 0, timestamp: NOW0 }),
     loadFacilities: async (lat, lon, r) => {
       loadCalls++
       if (opts.loadFacilities) return opts.loadFacilities(lat, lon, r)
@@ -810,7 +811,7 @@ describe('제스처 계약 v1 — 종료 대화상자·수명 가드·menuObject
     expect(items).toEqual(['1:재시도', '2:직선 유지'])
   })
 
-  it('모든 화면(ko/en/ja)의 힌트 줄 — 최하단 1줄 y=252·h=27·tc1, 한 줄, 572px 이내, × 글리프 없음', async () => {
+  it('모든 화면(ko/en/ja)의 힌트 줄 — 최하단 1줄 y=252·h=27·tc2(F-17), 한 줄, 572px 이내, × 글리프 없음', async () => {
     const expectedKo: Record<string, string> = {
       loading: '더블탭: 종료',
       list: '탭: 열기 · 더블탭: 종료',
@@ -884,7 +885,7 @@ function checkHint(spec: PageSpec, name: string, maxPx = 572): void {
   expect(hint, `${spec.kind} ${name}`).toBeTruthy()
   expect(hint!.y, name).toBe(252)
   expect(hint!.h, name).toBe(27)
-  expect(hint!.textColor, name).toBe(1)
+  expect(hint!.textColor, name).toBe(2)
   expect(hint!.content, name).not.toContain('\n')
   expect(hint!.content.length, name).toBeGreaterThan(0)
   expect(hint!.content, name).not.toContain('×')

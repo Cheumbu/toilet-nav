@@ -1,17 +1,27 @@
 /**
- * 내비게이션 엔진 (NavigationEngine) — v0.7.0 내비게이션 엔진 5단 분리 ③
+ * 내비게이션 엔진 (NavigationEngine) — v0.7.0 내비게이션 엔진 5단 분리 ③ → v0.7.1 안정화 패치
  *
  *  - straight·route 공통 **불변 `NavigationSnapshot`** 을 만든다. `rawFix → acceptedFix(Estimate) → snapshot → desired → applied`.
  *  - 표시 히스테리시스: 줄어드는 방향은 즉시, 늘어나는 방향(후퇴)은 연속 확인 후 반영(강제 단조 감소 금지).
+ *    v0.7.1 F-11 — 정지 확정(stationary) 중에는 감소·증가를 **대칭으로 고정**하고, 이동 복귀 시 최신 거리로 재동기화한다.
  *  - 표시값은 한 곳(이 스냅샷)에서만 만들고, 글자·다이얼·진행 막대가 모두 같은 값을 공유한다.
+ *  - v0.7.1 F-03 — 위치 수신 상태(locationHealth: live · delay(3~5s) · checking(5~10s) · locating(≥10s) · recovered(복귀 직후 3s))를
+ *    스냅샷에 담는다. v0.7.1 F-02 — accuracy 미제공(unknown)은 낮은 신뢰도로 다룬다(approx·추가 도착 확인).
+ *  - v0.7.1 F-03 — poor 3-fix 재초기화 뒤에는 1회 한정 표시 갱신 + poor 구간 표시 단계 10m(고정 해제), 정확도 회복 시 재동기화.
+ *  - v0.7.1 F-10 — 행동 시점(`여기서 ○○`)은 표시용 반올림 숫자와 분리한 `maneuverPhase` 로 계산한다(신뢰도 양호·신선할 때만 `here`).
  *  - 직선 모드 도착은 내장 ArrivalStateMachine, 경로 모드 도착은 RouteTracker 상태 머신 결과를 쓴다.
  */
 import {
   ARRIVE_ACC_MAX_M,
+  LOC_RECOVER_SHOW_MS,
+  MANEUVER_HERE_M,
+  MANEUVER_HERE_MAX_ACC_M,
+  MANEUVER_IMMINENT_M,
   NAV_DISPLAY_FAR_THRESHOLD_M,
   NAV_DISPLAY_HYSTERESIS_FRAC,
   NAV_DISPLAY_STEP_FAR_M,
   NAV_DISPLAY_STEP_NEAR_M,
+  NAV_DISPLAY_STEP_POOR_M,
   NAV_GROW_CONFIRM_FIXES,
   NAV_NEXT_TURN_MIN_M,
   NAV_NEXT_TURN_STEP_M,
@@ -19,7 +29,17 @@ import {
 } from '../../config.ts'
 import type { FixQuality, Estimate, MotionState } from '../location/estimator.ts'
 import type { TrackerState } from '../routing/tracker.ts'
+import type { ManeuverType } from '../routing/types.ts'
 import { ArrivalStateMachine, type ArrivalPhase } from './arrival.ts'
+
+/** v0.7.1 F-03 — 위치 수신 상태(화면 상태 줄 안내) */
+export type LocationHealth = 'live' | 'delay' | 'checking' | 'locating' | 'recovered'
+/** v0.7.1 F-10 — 회전 행동 단계(표시 숫자와 분리) */
+export type ManeuverPhase = 'approach' | 'imminent' | 'here'
+
+const STRAIGHT_LIKE: ReadonlySet<ManeuverType> = new Set<ManeuverType>([
+  'straight', 'depart', 'roundabout', 'stairs', 'crossing', 'arrive', 'unknown',
+])
 
 export interface NavigationSnapshot {
   readonly revision: number
@@ -38,8 +58,12 @@ export interface NavigationSnapshot {
   readonly headingDeg: number | null
   readonly maneuver: string | null
   readonly nextStepIndex: number | null
+  /** v0.7.1 F-10 — 행동 단계(`here`=여기서 ○○, `imminent`=곧, `approach`) — 직선 모드 null */
+  readonly maneuverPhase: ManeuverPhase | null
   readonly arrival: ArrivalPhase
   readonly offRoute: boolean
+  /** v0.7.1 F-12 — 이탈 확정 전 의심 상태(신뢰 fix 로 30m 밖 4초 지속) */
+  readonly offRouteSuspect: boolean
   readonly routeRevision: number
   /** 표시 거리 — 직선: 목적지까지, 경로: 남은 거리 */
   readonly displayedDistanceM: number
@@ -51,6 +75,8 @@ export interface NavigationSnapshot {
   readonly paused: boolean
   readonly weakGps: boolean
   readonly locating: boolean
+  /** v0.7.1 F-03 — 위치 수신 상태(`locating` 이면 locating=true) */
+  readonly locationHealth: LocationHealth
   readonly updatedAtMs: number
   readonly category: SnapshotCategory
 }
@@ -65,6 +91,8 @@ export interface HysteresisOpts {
   forceStepM?: number
   /** 최소 표시값(m) */
   minM?: number
+  /** v0.7.1 — 재동기화 강제(정확도 회복·poor 재초기화 1회·이동 복귀) — 히스테리시스/간격을 건너뛰고 최신 추정값으로 맞춘다 */
+  force?: boolean
 }
 
 export interface HysteresisResult {
@@ -79,11 +107,13 @@ export class DisplayHysteresis {
   private shown: number | null = null
   private lastChangeAt = -Infinity
   private growRun = 0
+  private prevMotion: MotionState | null = null
 
   reset(): void {
     this.shown = null
     this.lastChangeAt = -Infinity
     this.growRun = 0
+    this.prevMotion = null
   }
 
   get value(): number | null {
@@ -102,13 +132,16 @@ export class DisplayHysteresis {
     else if (quality === 'fair') step = 5
     else if (quality === 'low') step = 10
     else if (quality === 'unknown') step = est < NAV_DISPLAY_FAR_THRESHOLD_M ? NAV_DISPLAY_STEP_NEAR_M : NAV_DISPLAY_STEP_FAR_M
-    else step = 0 // poor / hold — 이전 값 유지
+    else if (quality === 'poor') step = NAV_DISPLAY_STEP_POOR_M // v0.7.1 F-03 — poor 고정 해제(10m 보수 단계로 계속 갱신)
+    else step = 0 // hold — 실내 고정(이전 값 유지)
     if (step <= 0) {
       if (this.shown == null) {
         this.shown = Math.max(opts.minM ?? 0, Math.round(est))
         this.lastChangeAt = nowMs
+        this.prevMotion = motion
         return { shownM: this.shown, stepM: 0, changed: true, pending: false }
       }
+      this.prevMotion = motion
       return { shownM: this.shown, stepM: 0, changed: false, pending: false }
     }
     let candidate = Math.round(est / step) * step
@@ -116,9 +149,25 @@ export class DisplayHysteresis {
     if (this.shown == null) {
       this.shown = candidate
       this.lastChangeAt = nowMs
+      this.prevMotion = motion
       return { shownM: candidate, stepM: step, changed: true, pending: false }
     }
     const prev = this.shown
+    const resumedFromStationary = this.prevMotion === 'stationary' && motion !== 'stationary'
+    this.prevMotion = motion
+    // v0.7.1 — 강제 재동기화(정확도 회복 · poor 재초기화 · 정지→이동 복귀): 최신 추정값으로 바로 맞춘다
+    if (opts.force === true || resumedFromStationary) {
+      this.growRun = 0
+      if (candidate === prev) return { shownM: prev, stepM: step, changed: false, pending: false }
+      this.shown = candidate
+      this.lastChangeAt = nowMs
+      return { shownM: candidate, stepM: step, changed: true, pending: false }
+    }
+    // v0.7.1 F-11 — 정지 확정 중에는 줄어듦·늘어남 모두 고정(대칭 제한). 이동 복귀 시 위에서 재동기화한다
+    if (motion === 'stationary') {
+      this.growRun = 0
+      return { shownM: prev, stepM: step, changed: false, pending: candidate !== prev }
+    }
     if (candidate === prev) {
       this.growRun = 0
       return { shownM: prev, stepM: step, changed: false, pending: false }
@@ -134,13 +183,9 @@ export class DisplayHysteresis {
       this.growRun = 0
       return { shownM: candidate, stepM: step, changed: true, pending: false }
     }
-    // 늘어나는 방향(후퇴) — 데드존(step/2 + 0.25·step) 밖이면서 연속 확인 후 반영, 정지 중에는 고정
+    // 늘어나는 방향(후퇴) — 데드존(step/2 + 0.25·step) 밖이면서 연속 확인 후 반영
     const margin = step / 2 + step * NAV_DISPLAY_HYSTERESIS_FRAC
     if (Math.abs(est - prev) < margin) {
-      this.growRun = 0
-      return { shownM: prev, stepM: step, changed: false, pending: false }
-    }
-    if (motion === 'stationary') {
       this.growRun = 0
       return { shownM: prev, stepM: step, changed: false, pending: false }
     }
@@ -181,6 +226,18 @@ export interface NavigationEngineOpts {
   confirmsArrival?: boolean
 }
 
+function computeManeuverPhase(state: TrackerState, quality: FixQuality, health: LocationHealth): ManeuverPhase {
+  if (state.arrived || state.offRoute) return 'approach'
+  const maneuver = state.nextManeuver
+  const turnLike = !STRAIGHT_LIKE.has(maneuver)
+  const fresh = health !== 'locating' && health !== 'delay' && health !== 'checking'
+  const trustedHere = fresh && (quality === 'good' || quality === 'fair')
+  if (turnLike && state.distanceToNextStepM <= MANEUVER_HERE_M && trustedHere) return 'here'
+  const trustedSoon = fresh && quality !== 'poor' && quality !== 'hold'
+  if (turnLike && state.distanceToNextStepM <= MANEUVER_IMMINENT_M && trustedSoon) return 'imminent'
+  return 'approach'
+}
+
 export class NavigationEngine {
   private rev = 0
   private tripEpoch = 0
@@ -191,6 +248,10 @@ export class NavigationEngine {
   private staleMs: number
   private minDisplayIntervalMs: number
   private last: NavigationSnapshot | null = null
+  private lastFixAt = 0
+  private health: LocationHealth = 'live'
+  private recoveredUntilMs = 0
+  private prevQuality: FixQuality | 'stale' | null = null
 
   constructor(opts: NavigationEngineOpts = {}) {
     this.staleMs = opts.staleMs ?? EST_STALE_MS
@@ -206,6 +267,14 @@ export class NavigationEngine {
     return this.last
   }
 
+  get locationHealth(): LocationHealth {
+    return this.health
+  }
+
+  get recoveredUntil(): number {
+    return this.recoveredUntilMs
+  }
+
   resetTrip(mode: 'straight' | 'route'): void {
     this.tripEpoch++
     this.fixSeq = 0
@@ -214,14 +283,40 @@ export class NavigationEngine {
     this.nextTurnDisp.reset()
     this.arrival.reset()
     this.last = null
+    this.lastFixAt = 0
+    this.health = 'live'
+    this.recoveredUntilMs = 0
+    this.prevQuality = null
     void mode
+  }
+
+  /** 새 fix 가 스냅샷에 반영될 때의 위치 상태 전이 — 지연·보정 상태였다면 `recovered`(3초) 로 복귀 표시 */
+  private nextHealthForFix(nowMs: number): LocationHealth {
+    const prevHealth = this.health
+    if (prevHealth === 'delay' || prevHealth === 'checking' || prevHealth === 'locating') {
+      this.recoveredUntilMs = nowMs + LOC_RECOVER_SHOW_MS
+      return 'recovered'
+    }
+    if (prevHealth === 'recovered' && nowMs >= this.recoveredUntilMs) return 'live'
+    return prevHealth
+  }
+
+  private recoveryForce(est: Estimate): boolean {
+    const q = est.quality
+    const trusted = q === 'good' || q === 'fair' || q === 'low' || q === 'unknown'
+    const wasLow = this.prevQuality === 'poor' || this.prevQuality === 'hold' || this.prevQuality === 'stale'
+    return (wasLow && trusted) || est.reinitializedFromPoor === true
   }
 
   updateStraight(args: StraightSnapshotArgs): NavigationSnapshot {
     const { est, nowMs } = args
     this.fixSeq++
+    this.lastFixAt = nowMs
+    this.health = this.nextHealthForFix(nowMs)
+    const force = this.recoveryForce(est)
     const disp = this.remainingDisp.update(args.directDistanceM, est.quality, est.motion, nowMs, {
       minIntervalMs: this.minDisplayIntervalMs,
+      force,
     })
     const phase = this.arrival.update({
       directM: disp.shownM,
@@ -243,8 +338,10 @@ export class NavigationEngine {
       headingDeg: args.headingDeg,
       maneuver: null,
       nextStepIndex: null,
+      maneuverPhase: null,
       arrival: phase,
       offRoute: false,
+      offRouteSuspect: false,
       routeRevision: 0,
       displayedDistanceM: disp.shownM,
       displayedRemainingM: null,
@@ -253,27 +350,35 @@ export class NavigationEngine {
       approx: est.approx,
       paused: est.motion === 'stationary',
       weakGps: est.approx,
-      locating: false,
+      locating: this.health === 'locating',
+      locationHealth: this.health,
       updatedAtMs: nowMs,
       category: 'straight',
     }
     Object.freeze(snap)
     this.last = snap
+    this.prevQuality = est.quality
     return snap
   }
 
   updateRoute(args: RouteSnapshotArgs): NavigationSnapshot {
     const { est, state, nowMs } = args
     this.fixSeq++
+    this.lastFixAt = nowMs
+    this.health = this.nextHealthForFix(nowMs)
+    const force = this.recoveryForce(est)
     const rem = this.remainingDisp.update(state.remainingM, est.quality, est.motion, nowMs, {
       minIntervalMs: this.minDisplayIntervalMs,
+      force,
     })
     const turn = this.nextTurnDisp.update(state.distanceToNextStepM, est.quality, est.motion, nowMs, {
       minIntervalMs: this.minDisplayIntervalMs,
       forceStepM: NAV_NEXT_TURN_STEP_M,
       minM: NAV_NEXT_TURN_MIN_M,
+      force,
     })
     const phase: ArrivalPhase = state.arrivalPhase ?? (state.arrived ? 'arrived' : state.near ? 'near' : 'approach')
+    const maneuverPhase = computeManeuverPhase(state, est.quality, this.health)
     const snap: NavigationSnapshot = {
       revision: ++this.rev,
       tripEpoch: this.tripEpoch,
@@ -288,8 +393,10 @@ export class NavigationEngine {
       headingDeg: args.headingDeg,
       maneuver: state.nextManeuver,
       nextStepIndex: state.nextStepIndex,
+      maneuverPhase,
       arrival: phase,
       offRoute: state.offRoute,
+      offRouteSuspect: state.offRouteSuspect === true,
       routeRevision: args.routeRevision,
       displayedDistanceM: rem.shownM,
       displayedRemainingM: rem.shownM,
@@ -298,9 +405,34 @@ export class NavigationEngine {
       approx: est.approx,
       paused: est.motion === 'stationary',
       weakGps: est.approx,
-      locating: false,
+      locating: this.health === 'locating',
+      locationHealth: this.health,
       updatedAtMs: nowMs,
       category: 'route',
+    }
+    Object.freeze(snap)
+    this.last = snap
+    this.prevQuality = est.quality
+    return snap
+  }
+
+  /**
+   * v0.7.1 F-03 — 위치 수신 상태 전이(delay/checking/locating/live). 표시 거리·도착 상태는 그대로 두고
+   * 상태 줄만 바꾼 새 불변 스냅샷을 발행한다. 바뀐 것이 없으면 null.
+   */
+  setLocationHealth(next: LocationHealth, nowMs: number): NavigationSnapshot | null {
+    const prev = this.last
+    if (!prev) return null
+    if (this.health === next && prev.locationHealth === next) return null
+    this.health = next
+    if (next !== 'locating') this.recoveredUntilMs = 0
+    const snap: NavigationSnapshot = {
+      ...prev,
+      revision: ++this.rev,
+      quality: next === 'locating' ? 'stale' : prev.quality,
+      locating: next === 'locating',
+      locationHealth: next,
+      updatedAtMs: nowMs,
     }
     Object.freeze(snap)
     this.last = snap
@@ -312,22 +444,14 @@ export class NavigationEngine {
     const prev = this.last
     if (!prev) return null
     if (prev.locating) return prev
-    const snap: NavigationSnapshot = {
-      ...prev,
-      revision: ++this.rev,
-      quality: 'stale',
-      locating: true,
-      updatedAtMs: nowMs,
-    }
-    Object.freeze(snap)
-    this.last = snap
-    return snap
+    return this.setLocationHealth('locating', nowMs) ?? prev
   }
 
   isStaleAt(nowMs: number): boolean {
     const prev = this.last
     if (!prev) return false
-    return nowMs - prev.updatedAtMs >= this.staleMs && !prev.locating
+    const base = this.lastFixAt > 0 ? this.lastFixAt : prev.updatedAtMs
+    return nowMs - base >= this.staleMs && !prev.locating
   }
 }
 

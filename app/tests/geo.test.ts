@@ -45,8 +45,10 @@ describe('도착 판정 (20~30m, 입구 도착 단정 금지)', () => {
     expect(arrivalState(NaN)).toBe('approach')
   })
 
-  it('GPS 정확도가 낮으면 near 로 넓힌다', () => {
-    expect(arrivalState(45, 30)).toBe('near') // 45 - 30 = 15 ≤ 20
+  it('v0.7.1 F-02 — 정확도 감산은 양호(≤15m)일 때만: 나쁜 정확도로 먼 거리가 near 가 되지 않는다', () => {
+    expect(arrivalState(45, 30)).toBe('approach') // 45m · acc 30m — 감산 금지(역설 제거)
+    expect(arrivalState(65, 50)).toBe('approach') // 65 − 50 = 15 ≤ 20 이던 역설
+    expect(arrivalState(32, 13)).toBe('near') // 32 − 13 = 19 ≤ 20, acc 양호
     expect(arrivalState(45, 10)).toBe('approach') // 45 - 10 = 35
     expect(arrivalState(400, 20)).toBe('approach')
   })

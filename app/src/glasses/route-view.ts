@@ -13,7 +13,7 @@
  */
 import { ROUTE_FALLBACK_SWITCH_MS } from '../config.ts'
 import { formatDistance } from '../core/geo.ts'
-import { approachParts, arriveText, arriveWord, maneuverArrowDeg } from '../core/routing/maneuver.ts'
+import { approachParts, arriveText, arriveWord, maneuverArrowDeg, type ApproachPhase } from '../core/routing/maneuver.ts'
 import type { TrackerState } from '../core/routing/tracker.ts'
 import type { ProviderId } from '../core/routing/types.ts'
 import { glassesLanguage, t, type MessageKey } from '../i18n/index.ts'
@@ -79,8 +79,10 @@ export interface RouteMoveDisplay {
   nextTurnM?: number
   /** `~` 접두 — 정확도 게이트(양 모드 일관) */
   approx?: boolean
-  /** 상태 한 줄 덮어쓰기: `위치 보정 중` · `위치 약함` · `잠시 멈춤` */
+  /** 상태 한 줄 덮어쓰기: `위치 보정 중` · `위치 갱신 지연` · `위치 확인 중` · `위치 복구` · `위치 약함` · `잠시 멈춤` */
   statusOverride?: string | null
+  /** v0.7.1 F-10 — 행동 단계(`here`=여기서 ○○) — 표시 숫자와 분리 */
+  maneuverPhase?: ApproachPhase | null
 }
 
 export interface RouteMoveTexts {
@@ -140,22 +142,30 @@ export function buildRouteMoveTexts(args: {
   provider: ProviderId
   status: RouteMoveStatus
   display?: RouteMoveDisplay
+  /** v0.7.1 F-06 — en-US 단위 통일: 경로 모드도 imperial(ft/mi) 이면 ft/mi 로 표기 */
+  imperial?: boolean
 }): RouteMoveTexts {
   const l = glassesLanguage(args.lang)
   const st = args.state
   const disp = args.display
+  const imperial = args.imperial === true
   const arrived = st.arrived
   const shownTurn = disp?.nextTurnM != null && Number.isFinite(disp.nextTurnM) ? disp.nextTurnM : st.distanceToNextStepM
   const shownRemain = disp?.remainingM != null && Number.isFinite(disp.remainingM) ? disp.remainingM : st.remainingM
   const approxAcc = disp?.approx ? 50 : 0
-  const parts = arrived ? { dir: arriveWord(l), dist: '' } : approachParts(st.nextManeuver, shownTurn, l)
+  const parts = arrived
+    ? { dir: arriveWord(l), dist: '' }
+    : approachParts(st.nextManeuver, shownTurn, l, disp?.maneuverPhase ?? 'approach', imperial)
   // v0.5.4 — 경로 이탈 상태에서는 오래된 회전 지시를 정상 경로처럼 표시하지 않는다
+  // v0.7.1 F-12 — 이탈 확정 전 의심(신뢰 fix 로 30m 밖 4초 지속)이면 `경로 확인`(자동 재탐색·경로 삭제 없음)
   const offRoute = !arrived && st.offRoute
   const baseLine = st.offRoute
     ? t(l, 'routeOffRoute')
     : disp?.statusOverride
       ? disp.statusOverride
-      : t(l, 'routeTracking')
+      : st.offRouteSuspect
+        ? t(l, 'routeCheck')
+        : t(l, 'routeTracking')
   const statusLine =
     args.status === 'requesting'
       ? t(l, 'routeRequesting')
@@ -164,14 +174,14 @@ export function buildRouteMoveTexts(args: {
         : baseLine
   const remainingLine = arrived
     ? arriveText(l)
-    : t(l, 'routeRemaining', { dist: formatDistance(shownRemain, { accuracyM: approxAcc }), min: etaMinutes(st.etaSec) })
+    : t(l, 'routeRemaining', { dist: formatDistance(shownRemain, { accuracyM: approxAcc, imperial }), min: etaMinutes(st.etaSec) })
   const attribution = t(l, attributionKey(args.provider))
   const dial: DialModel = arrived
     ? { mode: 'target', arrowDeg: 0, distanceText: '' }
     : {
         mode: 'arrow',
         arrowDeg: maneuverArrowDeg(st.nextManeuver),
-        distanceText: offRoute ? '' : formatDistance(Math.max(0, shownTurn), { accuracyM: approxAcc }),
+        distanceText: offRoute ? '' : formatDistance(Math.max(0, shownTurn), { accuracyM: approxAcc, imperial }),
       }
   return {
     dirWord: fitLinePx(offRoute ? t(l, 'routeOffRouteWord') : parts.dir, ROUTE_DIR_WIDTH_PX),

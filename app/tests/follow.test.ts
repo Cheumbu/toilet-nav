@@ -30,6 +30,7 @@ const LON_PER_M = 0.00001 / 0.91
 
 const loaded = (list: DisplayFacility[]) => async () => ({ facilities: list, region: 'kr' })
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const withAcc = (l: any) => (l && l.accuracy === undefined ? { ...l, accuracy: 8 } : l)
 
 interface BridgeOpts {
   initialLocation?: any
@@ -71,7 +72,7 @@ function fakeBridge(opts: BridgeOpts = {}) {
       return () => { const i = listeners.indexOf(cb); if (i >= 0) listeners.splice(i, 1) }
     },
     async shutDownPageContainer(mode?: number) { calls.shutdown.push(mode ?? 0); return true },
-    async getAppLocation() { calls.getAppLocation++; return locResponse },
+    async getAppLocation() { calls.getAppLocation++; return withAcc(locResponse) },
     async startAppLocationUpdates() {
       calls.startUpdates++
       if (opts.startUpdates === 'throw') throw new Error('location updates unavailable')
@@ -86,19 +87,19 @@ function fakeBridge(opts: BridgeOpts = {}) {
   return {
     bridge, calls,
     emit: (ev: any) => listeners.forEach((l) => l(ev)),
-    loc: (l: any) => locCb?.(l),
-    setLocResponse: (l: any) => { locResponse = l },
+    loc: (l: any) => locCb?.(withAcc(l)),
+    setLocResponse: (l: any) => { locResponse = withAcc(l) },
     maxInFlight: () => maxInFlight,
   }
 }
 
-const heading0 = () => ({ ...B, heading: 0, timestamp: NOW.getTime() })
+const heading0 = () => withAcc({ ...B, heading: 0, timestamp: NOW.getTime() })
 
 function makePlugin(fb: ReturnType<typeof fakeBridge>, list: DisplayFacility[], opts: Partial<ConstructorParameters<typeof ToiletGlassesPlugin>[0]> = {}) {
   const diags: PluginDiag[] = []
   const plugin = new ToiletGlassesPlugin({
     bridge: fb.bridge,
-    initialLocation: heading0(),
+    initialLocation: withAcc(opts.initialLocation ?? heading0()),
     loadFacilities: loaded(list),
     loadRoadLines: async () => [{ classCode: 3, points: [[35.115, 129.042], [35.116, 129.043]] }] as RoadLine[],
     lang: 'ko', now: () => NOW, unlockDelayMs: 1,
@@ -138,7 +139,7 @@ describe('이동 화면 따라오기 (v0.2.1 → v0.3.0)', () => {
     const dialCount = () => fb.calls.image.filter((x) => x.containerID === CID.dial).length
     const sketchCount = () => fb.calls.image.filter((x) => x.containerID === CID.sketch).length
 
-    // v0.7.0 — 적응형 EMA(미제공 accuracy → α 0.65, 2m 표시 단계)라 추정 이동이 추세를 따라가고,
+    // v0.7.0 — 적응형 EMA(good accuracy 8m → α 0.72, 2m 표시 단계)라 추정 이동이 추세를 따라가고,
     // 약도는 Slow 정책(10m · 15° · 5s) 통과 시에만 다시 만든다. 거리·다이얼은 같은 스냅샷 표시값을 공유한다.
     // 1) +5m — 표시 거리 100m→96m: 텍스트(진행 막대 19/20)·다이얼(96m)이 바로 갱신된다
     fb.loc({ ...B, longitude: B.longitude + 5 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
@@ -164,7 +165,7 @@ describe('이동 화면 따라오기 (v0.2.1 → v0.3.0)', () => {
     // 3) +15m — 88m: Slow 약도 기준점이 10m 를 넘어 다시 만들어진다(약도 새로 전송)
     fb.loc({ ...B, longitude: B.longitude + 15 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
     await sleep(15)
-    expect((plugin as any).dialModel.distanceText).toBe('88m')
+    expect((plugin as any).dialModel.distanceText).toBe('86m') // v0.7.1 — good α 0.72(구 unknown 0.65)로 2m 이른 수렴
     expect(dialCount()).toBe(startDial + 3)
     expect(sketchCount()).toBe(startSketch + 1)
 

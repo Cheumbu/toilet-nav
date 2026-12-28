@@ -8,6 +8,7 @@
  * - **알 수 없는 코드는 `unknown` — 절대 `straight` 로 뭉개지 않는다** (`경로 확인` / `Check route` / `経路を確認`).
  */
 import type { LocalizedText, ManeuverType } from './types.ts'
+import { MANEUVER_HERE_M, MANEUVER_IMMINENT_M } from '../../config.ts'
 
 export type Lang3 = 'ko' | 'en' | 'ja' | 'zh-Hans' | 'zh-Hant'
 
@@ -46,7 +47,9 @@ export const ARRIVE_SHORT: LocalizedText = {
   'zh-Hant': '已抵達',
 }
 
-export const MANEUVER_IMMINENT_M = 15
+export { MANEUVER_HERE_M, MANEUVER_IMMINENT_M }
+/** v0.7.1 F-10 — 행동 단계(표시 숫자와 분리): `here`=여기서 ○○ · `imminent`=곧 · `approach` */
+export type ApproachPhase = 'approach' | 'imminent' | 'here'
 
 export function maneuverWord(type: ManeuverType, lang: Lang3): string {
   return MANEUVER_WORDS[type]?.[lang] ?? MANEUVER_WORDS.unknown[lang]
@@ -60,34 +63,57 @@ export function arriveWord(lang: Lang3): string {
   return ARRIVE_SHORT[lang]
 }
 
-/** 다음 회전까지 거리 표기 — 10m 단위(10m 미만은 10m), 1km 이상은 소수 첫째 자리 km */
-export function formatStepDistance(distanceM: number): string {
+function kmText(km: number): string {
+  const v = km < 10 ? km.toFixed(1).replace(/\.0$/, '') : String(Math.round(km))
+  return `${v}km`
+}
+
+/**
+ * 다음 회전까지 거리 표기 — 10m 단위(10m 미만은 10m), 1km 이상은 km.
+ * v0.7.1 F-06 — 999m 가 반올림돼 1000m 로 표기되던 경계를 `1km` 로 정리하고(말줄임 제거),
+ * en-US(imperial) 는 ft/mi 로 통일한다(경로 모드 단위 통일).
+ */
+export function formatStepDistance(distanceM: number, imperial = false): string {
   if (!Number.isFinite(distanceM) || distanceM <= 0) return '0m'
-  if (distanceM >= 1000) {
-    const km = distanceM / 1000
-    return `${km < 10 ? km.toFixed(1) : Math.round(km)}km`
+  if (imperial) {
+    const feet = distanceM * 3.28084
+    if (feet < 1000) return `${Math.max(10, Math.round(feet / 10) * 10)} ft`
+    const miles = feet / 5280
+    return `${miles < 10 ? miles.toFixed(1) : Math.round(miles)} mi`
   }
+  if (distanceM >= 1000) return kmText(distanceM / 1000)
   const rounded = Math.round(distanceM / 10) * 10
+  if (rounded >= 1000) return '1km'
   return `${Math.max(10, rounded)}m`
 }
 
-/** 회전 지침 문장 — ko/en/ja/zh-Hans/zh-Hant */
-export function approachInstruction(type: ManeuverType, distanceM: number, lang: Lang3): string {
+/** 회전 지침 문장 — ko/en/ja/zh-Hans/zh-Hant (156px 예산: 긴 어휘·km 경계는 축약형) */
+export function approachInstruction(type: ManeuverType, distanceM: number, lang: Lang3, imperial = false): string {
   if (type === 'arrive') return arriveText(lang)
   if (type === 'unknown') return MANEUVER_WORDS.unknown[lang]
   const word = maneuverWord(type === 'depart' ? 'straight' : type, lang)
-  const d = formatStepDistance(distanceM)
+  // 한 줄 지시는 156px 예산이라 imperial 은 공백을 뺀 축약형(`390ft`)으로 쓴다 — 2줄(approachParts)은 공백형 그대로
+  const dFull = formatStepDistance(distanceM, imperial)
+  const d = imperial ? dFull.replace(' ', '') : dFull
   const isZh = lang === 'zh-Hans' || lang === 'zh-Hant'
   const straightLike = type === 'straight' || type === 'depart' || type === 'roundabout' || type === 'stairs' || type === 'crossing'
+  const longWord = word.length >= 5 && !isZh && lang !== 'ko'
   if (straightLike) {
     if (lang === 'ko') return distanceM <= 5 ? word : `${word} ${d}`
     if (lang === 'en') {
       const w = word === 'Go straight' ? 'Straight' : word
       if (distanceM <= 5) return w
-      if (w === 'Roundabout') return w // 거리는 다이얼 숫자와 함께 본다(156px 예산)
-      const dShort = d.endsWith('km') ? `${Math.max(1, Math.round(distanceM / 1000))}km` : d
+      if (w === 'Roundabout') return w // 거리는 다이얼 숫자와 함께 본다
+      const dShort = d.endsWith('km') ? kmText(Math.round((distanceM / 1000) * 10) / 10) : d
       return `${w} ${dShort}`
     }
+    if (lang === 'ja') {
+      if (distanceM <= 5) return word
+      // 12자 이상 긴 어휘(ロータリー·横断歩道 등) + km·ft/mi 거리는 156px 를 넘겨 거리를 뺀다(다이얼 숫자와 함께 본다)
+      if (longWord && (d.includes('km') || imperial)) return word
+      return `${word} ${d}`
+    }
+    if (isZh && [...word].length >= 5 && (d.includes('km') || imperial)) return word // 行人穿越道 2.5km → 160px
     return distanceM <= 5 ? word : `${word} ${d}`
   }
   if (distanceM <= MANEUVER_IMMINENT_M) {
@@ -103,24 +129,32 @@ export function approachInstruction(type: ManeuverType, distanceM: number, lang:
     return `${d} 후 ${short}`
   }
   if (lang === 'en') {
-    // 안경 방향 열 156px 예산 — "Turn right in 50m" 는 그대로, 3자리 m·km·긴 어휘는 "Turn right 120m" / "Sharp right 2km" 로 줄인다.
+    // 안경 방향 열 156px 예산 — "Turn right in 50m" 는 그대로, 3자리 m·km·긴 어휘는 "Turn right 120m" / "Sharp right 1.2km" 로 줄인다.
     if (word === 'Roundabout') return word // 거리는 다이얼 숫자와 함께 본다
-    const dShort = d.endsWith('km') ? `${Math.max(1, Math.round(distanceM / 1000))}km` : d
     const enWord = type === 'uturn' ? 'U-turn' : word
+    // v0.7.1 F-06 — 긴 어휘(Sharp right 등) + km 는 정수 km 로, en-US 긴 어휘의 ft 는 mi 로 줄여 156px 안에 넣는다
+    const dShort = d.endsWith('km')
+      ? enWord.length > 6 && enWord !== 'Turn right' && enWord !== 'Turn left'
+        ? `${Math.max(1, Math.round(distanceM / 1000))}km`
+        : kmText(Math.round((distanceM / 1000) * 10) / 10)
+      : imperial && enWord.length > 6 && enWord !== 'Turn right' && enWord !== 'Turn left' && distanceM * 3.28084 >= 150
+        ? `${(distanceM / 1609.344).toFixed(1)}mi`
+        : d
     return (enWord === 'Turn right' || enWord === 'Turn left') && dShort.length <= 3 ? `${enWord} in ${dShort}` : `${enWord} ${dShort}`
   }
   if (isZh) return `${d}${lang === 'zh-Hans' ? '后' : '後'}${word}` // 156px 예산: `50m后右转` / `50m後右轉`
   if (lang === 'ja' && type === 'uturn') return `${word} ${d}` // 156px 예산
-  return `${d}先を${word}`
+  if (lang === 'ja' && longWord && d.includes('km')) return `${word} ${d}` // 10자 이하 어휘는 공백형
+  return lang === 'ja' && d.includes('km') ? `${d}先${word}` : `${d}先を${word}`
 }
 
-export function instructionFor(type: ManeuverType, distanceM: number): LocalizedText {
+export function instructionFor(type: ManeuverType, distanceM: number, imperial = false): LocalizedText {
   return {
-    ko: approachInstruction(type, distanceM, 'ko'),
-    en: approachInstruction(type, distanceM, 'en'),
-    ja: approachInstruction(type, distanceM, 'ja'),
-    'zh-Hans': approachInstruction(type, distanceM, 'zh-Hans'),
-    'zh-Hant': approachInstruction(type, distanceM, 'zh-Hant'),
+    ko: approachInstruction(type, distanceM, 'ko', imperial),
+    en: approachInstruction(type, distanceM, 'en', imperial),
+    ja: approachInstruction(type, distanceM, 'ja', imperial),
+    'zh-Hans': approachInstruction(type, distanceM, 'zh-Hans', imperial),
+    'zh-Hant': approachInstruction(type, distanceM, 'zh-Hant', imperial),
   }
 }
 
@@ -137,9 +171,15 @@ export interface ApproachParts {
  *  - 도착: dir=arriveWord, dist=''
  *  - 알 수 없는 코드: dir=`경로 확인`, dist=''
  *  - 직진형(직진·회전교차로·계단·횡단보도): dir=어휘, dist=거리 구문(≤5m 이면 없음)
- *  - 회전류: ≤15m 이면 dist=`곧`/`Soon`/`まもなく`, 그 외 거리 구문
+ *  - 회전류: v0.7.1 F-10 — phase==='here' 이면 `여기서 ○○`(거리 구문 없음). 그 외 ≤15m `곧`, 그 밖 거리 구문.
  */
-export function approachParts(type: ManeuverType, distanceM: number, lang: Lang3): ApproachParts {
+export function approachParts(
+  type: ManeuverType,
+  distanceM: number,
+  lang: Lang3,
+  phase: ApproachPhase = 'approach',
+  imperial = false,
+): ApproachParts {
   if (type === 'arrive') return { dir: arriveWord(lang), dist: '' }
   if (type === 'unknown') return { dir: MANEUVER_WORDS.unknown[lang], dist: '' }
   const word = maneuverWord(type === 'depart' ? 'straight' : type, lang)
@@ -150,17 +190,18 @@ export function approachParts(type: ManeuverType, distanceM: number, lang: Lang3
   if (straightLike) {
     const dir = lang === 'en' && word === 'Go straight' ? 'Straight' : word
     if (!Number.isFinite(distanceM) || distanceM <= 5) return { dir, dist: '' }
-    return { dir, dist: distPhrase(formatStepDistance(distanceM)) }
+    return { dir, dist: distPhrase(formatStepDistance(distanceM, imperial)) }
   }
-  // v0.7.0 — 직전 회전: `곧 우회전`(≤15m) · `여기서 우회전`(≤5m) — 10m 단위 숫자 + 표현
-  if (Number.isFinite(distanceM) && distanceM <= 5) {
+  // v0.7.1 F-10 — 행동 단계(표시 숫자와 분리): 신뢰도 양호·신선할 때만 here
+  if (phase === 'here' && Number.isFinite(distanceM)) {
     return { dir: hereWord(type, lang), dist: '' }
   }
+  // v0.7.0 — 직전 회전: `곧 우회전`(≤15m) — 10m 단위 숫자 + 표현
   if (distanceM <= MANEUVER_IMMINENT_M) {
     const soon = lang === 'ko' ? '곧' : lang === 'en' ? 'Soon' : isZh ? (lang === 'zh-Hans' ? '即将' : '即將') : 'まもなく'
     return { dir: word, dist: soon }
   }
-  return { dir: word, dist: distPhrase(formatStepDistance(distanceM)) }
+  return { dir: word, dist: distPhrase(formatStepDistance(distanceM, imperial)) }
 }
 
 /** v0.7.0 — 바로 앞 회전 어휘(`여기서 우회전` · `Turn right here` · `ここで右折` · `在此右转`). 156px 안으로 줄인다 */

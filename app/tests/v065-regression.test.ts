@@ -127,7 +127,7 @@ function fakeBridge(opts: { locResponse?: any } = {}) {
     },
     async getAppLocation(options?: unknown) {
       calls.getAppLocation.push(options)
-      return locResponse
+      return withAcc(locResponse)
     },
     async startAppLocationUpdates(options?: unknown) {
       calls.startUpdates.push(options)
@@ -147,14 +147,16 @@ function fakeBridge(opts: { locResponse?: any } = {}) {
     bridge,
     calls,
     emit: (ev: any) => listeners.forEach((l) => l(ev)),
-    loc: (l: any) => locCb?.(l),
+    loc: (l: any) => locCb?.(withAcc(l)),
     setLocResponse: (l: any) => {
-      locResponse = l
+      locResponse = withAcc(l)
     },
   }
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const withAcc = (l: any) => (l && l.accuracy === undefined ? { ...l, accuracy: 8 } : l)
+
 const textOf = (spec: PageSpec, name: string): string => spec.texts.find((x) => x.name === name)?.content ?? ''
 
 interface SetupOpts {
@@ -200,7 +202,7 @@ async function setup(opts: SetupOpts = {}) {
   const fb = fakeBridge()
   const plugin = new ToiletGlassesPlugin({
     bridge: fb.bridge,
-    initialLocation: opts.initialLocation ?? { latitude: BASE.lat, longitude: BASE.lon, heading: 90, timestamp: NOW0 },
+    initialLocation: withAcc(opts.initialLocation ?? { latitude: BASE.lat, longitude: BASE.lon, heading: 90, timestamp: NOW0 }),
     loadFacilities: async () => ({ facilities: [F1], region: 'kr', regions: ['kr'] }),
     loadRoadLines: async () => (opts.roads === undefined ? ROADS : opts.roads),
     lang: opts.lang ?? 'ko',
@@ -295,14 +297,14 @@ describe('v0.7.0 route 모드 — 재탐색 없이 3m 전진할 때마다 표시
     expect(s.calls).toHaveLength(1) // 재탐색 없음 — 외부 API 호출 0회 추가
     expect(s.plugin.snapshot().routeStatus).toBe('active')
 
-    // 3m 더 전진 — 남은 74m, 다음 회전 거리 표시가 70m 로 줄어든다
+    // 3m 더 전진 — v0.7.1(good α 0.72) 추정으로 남은 72m, 다음 회전 거리 표시가 70m 로 줄어든다
     s.advance(1000)
     const p6 = east(6)
     s.fb.loc({ latitude: p6.latitude, longitude: p6.longitude, heading: 90, timestamp: s.nowMs() })
     await sleep(20)
     spec = s.plugin.buildSpec()
-    expect(s.plugin.snapshot().routeRemainingM).toBeCloseTo(73.3, 0)
-    expect(textOf(spec, 'bodyInfo').split('\n')[0]).toBe('남은 74m · 약 1분')
+    expect(s.plugin.snapshot().routeRemainingM).toBeCloseTo(73, 0)
+    expect(textOf(spec, 'bodyInfo').split('\n')[0]).toBe('남은 72m · 약 1분')
     expect((s.plugin as any).dialModel.distanceText).toBe('70m')
     expect(textOf(spec, 'dirDist')).toBe('70m 후')
     expect(s.calls).toHaveLength(1)
@@ -336,7 +338,7 @@ describe('v0.7.0 route 모드 — 재탐색 없이 3m 전진할 때마다 표시
     const fb = fakeBridge()
     const plugin = new ToiletGlassesPlugin({
       bridge: fb.bridge,
-      initialLocation: { latitude: BASE.lat, longitude: BASE.lon, heading: 90, timestamp: NOW0 },
+      initialLocation: withAcc({ latitude: BASE.lat, longitude: BASE.lon, heading: 90, timestamp: NOW0 }),
       loadFacilities: async () => ({ facilities: [farFacility], region: 'kr', regions: ['kr'] }),
       loadRoadLines: async () => ROADS,
       lang: 'ko',
@@ -392,14 +394,14 @@ describe('v0.6.5 straight 모드 — 2m 단위로 다이얼 거리·텍스트가
     // 10m 미만이라 약도는 다시 만들지 않는다(대역폭 보호)
     expect(s.fb.calls.image.filter((x) => x.containerID === CID.sketch).length).toBe(sketches0)
 
-    // 3m 더 → 74m (진행 막대 19/20)
+    // 3m 더 → 72m (진행 막대 19/20 — v0.7.1 α 0.72)
     s.advance(1000)
     const p6 = east(6)
     s.fb.loc({ latitude: p6.latitude, longitude: p6.longitude, heading: 90, timestamp: s.nowMs() })
     await sleep(20)
     spec = s.plugin.buildSpec()
-    expect((s.plugin as any).dialModel.distanceText).toBe('74m')
-    expect(textOf(spec, 'bodyInfo')).toMatch(/도착까지 █{19}▁{1}/)
+    expect((s.plugin as any).dialModel.distanceText).toBe('72m')
+    expect(textOf(spec, 'bodyInfo')).toMatch(/도착까지 █{18}▁{2}/)
     expect(s.fb.calls.upgrade.length).toBeGreaterThan(upgrades0)
     expect(s.calls).toHaveLength(0)
     expect(s.fb.calls.image.filter((x) => x.containerID === CID.sketch).length).toBe(sketches0)
@@ -441,7 +443,7 @@ describe('v0.6.5 straight 모드 — 2m 단위로 다이얼 거리·텍스트가
     expect(s.fb.calls.image.filter((x) => x.containerID === CID.dial).length).toBe(dials0)
     expect(s.plugin.snapshot().pendingImages).toBeGreaterThan(0)
     // v0.7.0 — 표시 거리 74m(EMA α 0.65, 2m 단계)가 최신 대기 값
-    expect((s.plugin as any).dialModel.distanceText).toBe('74m')
+    expect((s.plugin as any).dialModel.distanceText).toBe('72m')
 
     // 간격이 지나면 대기하던 최신 다이얼(74m) 1장만 전송
     s.advance(60)
@@ -490,7 +492,7 @@ describe('v0.6.5 이동 화면 백업 위치 폴링(getAppLocation)', () => {
     s.advance(2000)
     await sleep(70)
     expect(s.fb.calls.getAppLocation.length).toBe(3)
-    expect((s.plugin as any).dialModel.distanceText).toBe('74m')
+    expect((s.plugin as any).dialModel.distanceText).toBe('72m')
     expect(s.plugin.getDiagnostics().locationPolls).toBe(2)
 
     // goBack(더블탭) → 상세로 돌아가고 폴링은 완전히 정지

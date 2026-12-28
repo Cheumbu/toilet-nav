@@ -48,6 +48,10 @@ export interface LocationSourceStats {
   pollFailures: number
   resubscribes: number
   sessionEpoch: number
+  /** v0.7.1 F-04 — 현재 DEAD 백오프 간격(ms, DEAD 가 아니면 0) */
+  backoffMs: number
+  /** v0.7.1 F-18 — 푸시로 DEAD 에서 복귀한 획수 */
+  deadRecoveries: number
 }
 
 export interface LocationInputManagerOpts {
@@ -117,6 +121,7 @@ export class LocationInputManager {
   private backoffIndex = 0
   private polls = 0
   private resubscribes = 0
+  private deadRecoveries = 0
 
   private inFlight: { id: number; promise: Promise<LocationFix | null>; poll: boolean } | null = null
   private reqSeq = 0
@@ -153,6 +158,7 @@ export class LocationInputManager {
   }
 
   stats(): LocationSourceStats {
+    const backoff = this.backoffMs[Math.min(this.backoffIndex, this.backoffMs.length - 1)] ?? this.pollIntervalMs
     return {
       phase: this._phase,
       sessionActive: this.sessionActive,
@@ -163,6 +169,8 @@ export class LocationInputManager {
       pollFailures: this.pollFailures,
       resubscribes: this.resubscribes,
       sessionEpoch: this.sessionEpoch,
+      backoffMs: this._phase === 'push_dead' ? backoff : 0,
+      deadRecoveries: this.deadRecoveries,
     }
   }
 
@@ -191,11 +199,17 @@ export class LocationInputManager {
     this.lastPushAt = t
     if (gap < this.pushLiveMs) this.consecutiveFreshPushes++
     else this.consecutiveFreshPushes = 1
-    // 푸시가 2연속 신선하면 폴링 종료(LIVE 복귀)
-    if (this.sessionActive && this.consecutiveFreshPushes >= this.freshPushRecover) {
+    // v0.7.1 F-18 — 첫 신선한 푸시가 오면 DEAD 백오프·대기 중인 폴링을 즉시 정리한다(복귀 지연 제거).
+    //   스트림 LIVE 복귀는 기존처럼 2연속 신선 푸시를 확인한다.
+    if (this.sessionActive && (this._phase === 'push_dead' || this._phase === 'push_degraded')) {
+      if (this._phase === 'push_dead') this.deadRecoveries++
       this.pollFailures = 0
       this.backoffIndex = 0
-      this.setPhase('push_live')
+      this.lastPollAttemptAt = t
+      this.lastResubscribeAt = t
+      if (this.inFlight && this.inFlight.poll) this.invalidateInFlight()
+      if (this.consecutiveFreshPushes >= this.freshPushRecover) this.setPhase('push_live')
+      else this.setPhase('push_degraded')
     }
     this.onFix?.(loc, { reason: 'push', poll: false })
     return true

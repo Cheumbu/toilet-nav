@@ -54,7 +54,8 @@ export type ArrivalState = 'approach' | 'near' | 'arrived'
 /**
  * 도착 판정 — 입구에 정확히 도착했다고 단정하지 않는다.
  *  - d ≤ 20m, 정확도 양호(≤ 60m) → 'arrived' ("도착 · 주변 확인")
- *  - d ≤ 30m 또는 (d - accuracy ≤ 20m) 또는 정확도 나쁜 d ≤ 20m → 'near'
+ *  - d ≤ 30m → 'near'
+ *  - d − accuracy ≤ 20m → 'near' 는 정확도가 양호(≤ 15m)일 때만 인정한다(v0.7.1 F-02 — acc 50m·d 65m 가 near 가 되던 역설 제거)
  *  - 그 밖 → 'approach'
  */
 export function arrivalState(distanceM: number, accuracyM = 0): ArrivalState {
@@ -62,7 +63,7 @@ export function arrivalState(distanceM: number, accuracyM = 0): ArrivalState {
   const acc = Number.isFinite(accuracyM) && accuracyM > 0 ? accuracyM : 0
   if (distanceM <= 20) return acc > 60 ? 'near' : 'arrived'
   if (distanceM <= 30) return 'near'
-  if (acc > 0 && distanceM - acc <= 20) return 'near'
+  if (acc > 0 && acc <= 15 && distanceM - acc <= 20) return 'near'
   return 'approach'
 }
 

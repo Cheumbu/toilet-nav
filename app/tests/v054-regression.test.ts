@@ -21,6 +21,7 @@ const BASE = { lat: 35.1152, lon: 129.0422 } // 부산역
 const CLICK = 0
 const DOUBLE = 3
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const withAcc = (l: any) => (l && l.accuracy === undefined ? { ...l, accuracy: 8 } : l)
 /** 조건이 참이 될 때까지 폴링(느린 CI 대비 — 고정 sleep 뒤 단언 대신) */
 async function waitFor(cond: () => boolean, timeoutMs = 4000, stepMs = 5): Promise<boolean> {
   const end = Date.now() + timeoutMs
@@ -145,7 +146,7 @@ function makeBridge() {
     setDelay(ms: number) { delayMs = ms },
     stats: () => ({ active, maxActive }),
     emit: (ev: any) => listeners.forEach((l) => l(ev)),
-    loc: (l: any) => locCb?.(l),
+    loc: (l: any) => locCb?.(withAcc(l)),
   }
 }
 
@@ -203,7 +204,7 @@ async function setup(opts: SetupOpts = {}) {
   })
   const plugin = new ToiletGlassesPlugin({
     bridge: fb.bridge,
-    initialLocation: { latitude: BASE.lat, longitude: BASE.lon, heading: 0, timestamp: NOW0 },
+    initialLocation: withAcc({ latitude: BASE.lat, longitude: BASE.lon, heading: 0, timestamp: NOW0 }),
     loadFacilities: (lat, lon, r) => loadImpl(lat, lon, r ?? 1500),
     loadRoadLines: (lat, lon, o) => {
       roadCalls.push(o ?? {})

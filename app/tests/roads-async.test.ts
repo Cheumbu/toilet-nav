@@ -45,6 +45,8 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject }
 }
 
+const withAcc = (l: any) => (l && l.accuracy === undefined ? { ...l, accuracy: 8 } : l)
+
 function fakeBridge() {
   const calls = { create: [] as any[], rebuild: [] as any[], upgrade: [] as any[], image: [] as any[] }
   const listeners: Array<(e: any) => void> = []
@@ -67,7 +69,7 @@ function fakeBridge() {
       return () => { locCb = null }
     },
   }
-  return { bridge, calls, loc: (l: any) => locCb?.(l) }
+  return { bridge, calls, loc: (l: any) => locCb?.(withAcc(l)) }
 }
 
 function makePlugin(fb: ReturnType<typeof fakeBridge>, opts: {
@@ -80,7 +82,7 @@ function makePlugin(fb: ReturnType<typeof fakeBridge>, opts: {
     now: () => NOW,
     unlockDelayMs: 1,
     imageMinIntervalMs: 0,
-    initialLocation: opts.initialLocation ?? { ...B, heading: 0, timestamp: NOW.getTime() },
+    initialLocation: withAcc(opts.initialLocation ?? { ...B, heading: 0, timestamp: NOW.getTime() }),
     loadFacilities: async () => ({ facilities: [F1], region: 'jp' }),
     ...(opts.loadRoadLines ? { loadRoadLines: opts.loadRoadLines } : {}),
   })

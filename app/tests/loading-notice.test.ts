@@ -107,12 +107,12 @@ describe('v0.5.2 로딩 화면 안내 2줄 — ko/en/ja/zh-Hans/zh-Hant 확정 �
         expect(t.x + t.w).toBeLessThanOrEqual(576)
         expect(t.y + t.h).toBeLessThanOrEqual(288)
       }
-      // 위계 — 앱 이름 tc4 · 로딩 점/안내 tc3 · 하단 힌트 tc1
+      // 위계 — 앱 이름 tc4 · 로딩 점/안내 tc3 · 하단 힌트 tc2(F-17)
       expect(title.textColor).toBe(4)
       expect(dots.textColor).toBe(3)
       expect(n1.textColor).toBe(3)
       expect(n2.textColor).toBe(3)
-      expect(hint.textColor).toBe(1)
+      expect(hint.textColor).toBe(2) // v0.7.1 F-17 — 힌트 가독성 tc1 → tc2
       // 이벤트 캡처는 딱 하나(로딩 점 컨테이너) · 안내·힌트는 캡처 아님
       expect(spec.texts.filter((x) => x.capture)).toHaveLength(1)
       expect(dots.capture).toBe(true)

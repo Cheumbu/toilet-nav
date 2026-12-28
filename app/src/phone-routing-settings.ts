@@ -79,6 +79,12 @@ interface PhoneText {
   testFailBad: string
   consentNote: string
   attributionNote: string
+  /** v0.7.1 F-05 — 동의 철회 버튼과 피드백 */
+  withdraw: string
+  withdrawOk: string
+  withdrawFail: string
+  /** v0.7.1 F-08 고지 정합 — 기본 직선 안내가 `경로 API 0회`일 뿐 `네트워크 0회`가 아님을 명확히 */
+  networkNote: string
 }
 
 const TEXT: Record<Lang, PhoneText> = {
@@ -126,6 +132,10 @@ const TEXT: Record<Lang, PhoneText> = {
     testFailBad: '응답을 이해할 수 없어요. 잠시 후 다시 시도해 주세요.',
     consentNote: '키 테스트는 고정된 공개 좌표로만 요청해요(현재 위치를 보내지 않아요).',
     attributionNote: '도보 경로·지도 데이터: © OpenStreetMap contributors (ODbL) · HeiGIT/ORS · TMAP SK open API. 응답은 저장하지 않고 이 세션에서만 표시합니다.',
+    withdraw: '동의 철회',
+    withdrawOk: '좌표 전송 동의를 철회했어요. 이제 경로 서비스로 좌표를 보내지 않아요.',
+    withdrawFail: '철회하지 못했어요. 다시 시도해 주세요.',
+    networkNote: '기본 직선 안내는 도보 경로 API(ORS/TMAP)를 부르지 않지만, 주변 화장실·지도 타일·도로 데이터는 네트워크로 받아요.',
   },
   en: {
     title: 'Walking directions (optional)',
@@ -171,6 +181,10 @@ const TEXT: Record<Lang, PhoneText> = {
     testFailBad: 'Could not read the response. Try again shortly.',
     consentNote: 'The key test uses fixed public coordinates only (your location is not sent).',
     attributionNote: 'Route and map data: © OpenStreetMap contributors (ODbL) · HeiGIT/ORS · TMAP SK open API. Responses are not stored, only shown in this session.',
+    withdraw: 'Withdraw consent',
+    withdrawOk: 'Coordinate transfer consent withdrawn. The routing service will no longer receive your coordinates.',
+    withdrawFail: 'Could not withdraw. Please try again.',
+    networkNote: 'The basic straight-line guide makes no walking-route API (ORS/TMAP) calls, but nearby toilets, map tiles and road data are still fetched over the network.',
   },
   ja: {
     title: '徒歩ルート（任意）',
@@ -216,6 +230,10 @@ const TEXT: Record<Lang, PhoneText> = {
     testFailBad: '応答を読み取れませんでした。少し待ってからお試しください。',
     consentNote: 'キーテストは固定の公開座標だけでリクエストします（現在地は送りません）。',
     attributionNote: 'ルート・地図データ: © OpenStreetMap contributors (ODbL) · HeiGIT/ORS · TMAP SK open API。応答は保存せず、このセッションでのみ表示します。',
+    withdraw: '同意を取り消す',
+    withdrawOk: '座標送信の同意を取り消しました。ルートサービスに座標を送信しません。',
+    withdrawFail: '取り消せませんでした。もう一度お試しください。',
+    networkNote: '基本の直線案内は徒歩ルートAPI（ORS/TMAP）を使いませんが、周辺トイレ・地図タイル・道路データはネットワークから取得します。',
   },
   // v0.6.1 — 简体中文
   'zh-Hans': {
@@ -262,6 +280,10 @@ const TEXT: Record<Lang, PhoneText> = {
     testFailBad: '无法读取响应。请稍后再试。',
     consentNote: '密钥测试仅使用固定的公开坐标（不会发送当前位置）。',
     attributionNote: '路线与地图数据: © OpenStreetMap contributors (ODbL) · HeiGIT/ORS · TMAP SK open API。响应不会保存，仅在此会话中显示。',
+    withdraw: '撤回同意',
+    withdrawOk: '已撤回坐标发送同意。不会再向路线服务发送坐标。',
+    withdrawFail: '撤回失败。请重试。',
+    networkNote: '默认直线指引不会调用步行路线 API (ORS/TMAP)，但附近厕所、地图瓦片和道路数据仍会通过网络获取。',
   },
   // v0.6.1 — 繁體中文
   'zh-Hant': {
@@ -308,6 +330,10 @@ const TEXT: Record<Lang, PhoneText> = {
     testFailBad: '無法讀取回應。請稍後再試。',
     consentNote: '金鑰測試僅使用固定的公開座標（不會傳送目前位置）。',
     attributionNote: '路線與地圖資料: © OpenStreetMap contributors (ODbL) · HeiGIT/ORS · TMAP SK open API。回應不會儲存，僅在此工作階段中顯示。',
+    withdraw: '撤回同意',
+    withdrawOk: '已撤回座標傳送同意。不會再向路線服務傳送座標。',
+    withdrawFail: '撤回失敗。請再試一次。',
+    networkNote: '預設直線指引不會呼叫步行路線 API（ORS/TMAP），但附近廁所、地圖圖磚與道路資料仍會透過網路取得。',
   },
 }
 
@@ -345,6 +371,8 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
   // v0.4.2 — 카드 맨 위 요약 배지: 선택한 provider 의 키 저장 여부를 한눈에 (v0.6.2 — 제목 바로 아래 상단 배치)
   const summaryBadge = el('div', 'tn-routing-summary-badge')
   const lead = el('p', 'tn-routing-lead', T.lead)
+  // v0.7.1 F-08 고지 정합 — 기본 직선 안내 = 경로 API 0회이지 네트워크 0회가 아님을 분명히
+  const networkNote = el('p', 'tn-routing-note tn-routing-network-note', T.networkNote)
 
   // v0.6.2 — 기본 직선 안내 ↔ 본인 키 도보 경로 전환(간단한 2단 선택)
   const modeSwitch = el('div', 'tn-routing-mode')
@@ -422,7 +450,10 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
   saveBtn.type = 'button'
   const delBtn = el('button', 'tn-routing-btn tn-routing-delete', T.del)
   delBtn.type = 'button'
-  actions.append(testBtn, saveBtn, delBtn)
+  // v0.7.1 F-05 — 동의 철회: 키는 남기고 좌표 전송 동의만 거둔다(이후 신규 전송 0)
+  const withdrawBtn = el('button', 'tn-routing-btn tn-routing-withdraw', T.withdraw)
+  withdrawBtn.type = 'button'
+  actions.append(testBtn, saveBtn, delBtn, withdrawBtn)
   const status = el('div', 'tn-routing-status')
   status.setAttribute('role', 'status')
   status.setAttribute('aria-live', 'polite')
@@ -432,7 +463,7 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
   step3.append(h3, actions, status, savedLine, usageLine, attributionNote)
 
   keyPanel.append(step1, step2, step3)
-  root.append(title, summaryBadge, lead, modeSwitch, keyPanel)
+  root.append(title, summaryBadge, lead, networkNote, modeSwitch, keyPanel)
   container.appendChild(root)
 
   let busy = false
@@ -487,6 +518,7 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
     testBtn.disabled = busy
     saveBtn.disabled = busy
     delBtn.disabled = busy || !hasKey
+    withdrawBtn.disabled = busy || !deps.settings.hasConsent()
   }
 
   function onProviderChange(provider: ProviderId): void {
@@ -597,6 +629,18 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
       busy = false
       keyInput.value = ''
       setStatus(ok ? T.deleteOk : T.deleteFail, ok ? 'ok' : 'error')
+      refresh()
+      deps.onChanged?.()
+    })
+  })
+
+  withdrawBtn.addEventListener('click', () => {
+    if (busy) return
+    busy = true
+    refresh()
+    void deps.settings.withdrawConsent().then((ok) => {
+      busy = false
+      setStatus(ok ? T.withdrawOk : T.withdrawFail, ok ? 'ok' : 'error')
       refresh()
       deps.onChanged?.()
     })

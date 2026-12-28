@@ -100,6 +100,10 @@ export class RoutingSettingsStore {
   }
   private keys: Partial<Record<ProviderId, string>> = {}
   private hostWriteFailed = false
+  /** v0.7.1 F-05 — 설정 변경 세대(키 저장/삭제·provider·모드·동의·load). 진행 중 요청의 늦은 응답 검증 키 */
+  private _revision = 0
+  /** v0.7.1 F-05 — 동의 세대(동의 저장/철회). 동의 철회 이후 도착한 응답을 즉시 폐기하는 검증 키 */
+  private _consentRevision = 0
 
   constructor(storage?: RoutingStorageLike | null, opts: RoutingSettingsOpts = {}) {
     this.storage = storage ?? null
@@ -148,9 +152,20 @@ export class RoutingSettingsStore {
     return true
   }
 
+  /** v0.7.1 F-05 — 설정 변경 세대(변경할 때마다 증가) */
+  get revision(): number {
+    return this._revision
+  }
+
+  /** v0.7.1 F-05 — 동의 세대(동의 저장/철회 때마다 증가) */
+  get consentRevision(): number {
+    return this._consentRevision
+  }
+
   /** host 저장소에서 설정을 읽어 메모리 상태로 올린다. */
   async load(): Promise<void> {
     this.hostWriteFailed = false
+    const prevConsent = this.state.consent
     const providerRaw = (await this.read(ROUTING_STORAGE_KEYS.provider)).trim()
     const provider: ProviderId = providerRaw === 'tmap' ? 'tmap' : 'ors'
     const orsKey = (await this.read(ROUTING_STORAGE_KEYS.key('ors'))).trim()
@@ -190,6 +205,8 @@ export class RoutingSettingsStore {
       dailyCap: ROUTE_DAILY_CAP,
       storage: this.hasHost() ? 'host' : 'memory',
     }
+    this._revision++
+    if (this.state.consent !== prevConsent) this._consentRevision++
   }
 
   get provider(): ProviderId {
@@ -205,6 +222,7 @@ export class RoutingSettingsStore {
   async setMode(mode: RoutingMode): Promise<boolean> {
     const next: RoutingMode = mode === 'key' ? 'key' : 'basic'
     this.state.mode = next
+    this._revision++
     try {
       const ok = await this.write(ROUTING_STORAGE_KEYS.mode, next)
       return ok
@@ -232,14 +250,35 @@ export class RoutingSettingsStore {
 
   async setProvider(provider: ProviderId): Promise<boolean> {
     const ok = await this.write(ROUTING_STORAGE_KEYS.provider, provider)
-    if (ok) this.state.provider = provider
+    if (ok) {
+      this.state.provider = provider
+      this._revision++
+    }
     return ok
   }
 
   /** 1회 좌표 전송 동의 기록. */
   async setConsent(): Promise<boolean> {
     const ok = await this.write(ROUTING_STORAGE_KEYS.consent, '1')
-    if (ok) this.state.consent = true
+    if (ok) {
+      this.state.consent = true
+      this._revision++
+      this._consentRevision++
+    }
+    return ok
+  }
+
+  /**
+   * v0.7.1 F-05 — 동의 철회. 키는 지우지 않고 좌표 전송 동의만 거둔다.
+   * 이후 신규 경로 요청은 전송하지 않고(no consent), 진행 중 요청은 consentRevision 불일치로 폐기된다.
+   */
+  async withdrawConsent(): Promise<boolean> {
+    const ok = await this.write(ROUTING_STORAGE_KEYS.consent, '')
+    if (ok) {
+      this.state.consent = false
+      this._revision++
+      this._consentRevision++
+    }
     return ok
   }
 
@@ -251,6 +290,7 @@ export class RoutingSettingsStore {
     this.keys[provider] = key
     this.state.hasKey[provider] = true
     this.state.maskedKey[provider] = maskKey(key)
+    this._revision++
     // v0.6.3 — 키를 저장하면 실제 도보 경로 모드로 전환한다(모드도 저장).
     this.state.mode = 'key'
     await this.write(ROUTING_STORAGE_KEYS.mode, 'key')
@@ -264,6 +304,7 @@ export class RoutingSettingsStore {
     delete this.keys[provider]
     this.state.hasKey[provider] = false
     this.state.maskedKey[provider] = ''
+    this._revision++
     // v0.6.3 — 남은 키가 없으면 기본 직선 모드로 되돌린다
     if (!this.keys.ors && !this.keys.tmap) {
       this.state.mode = 'basic'

@@ -221,7 +221,9 @@ describe('v0.6.1 중국어 실측 폭 검증 — 잘림 0건', () => {
         expect(textWidthPx(m.title), `${lang}.${k}`).toBeLessThanOrEqual(MESSAGE_CARD_TEXT_PX)
         expect(fitLinePx(m.title, MESSAGE_CARD_TEXT_PX)).toBe(m.title)
         // 500px 안에 들어가는 문구는 잘리지 않고 원문 그대로다
-        if (textWidthPx(dict[k]) <= MESSAGE_CARD_TEXT_PX) expect(m.title, `${lang}.${k}`).toBe(dict[k])
+        // v0.7.1 F-06 — 의도적 2줄(\n 포함) 문구는 카드 제목에서 공백으로 평탄화된다
+        if (dict[k].includes('\n')) expect(m.title, `${lang}.${k}`).toBe(dict[k].replace(/\n/g, ' '))
+        else if (textWidthPx(dict[k]) <= MESSAGE_CARD_TEXT_PX) expect(m.title, `${lang}.${k}`).toBe(dict[k])
       }
       for (const k of ['noNearby', 'noNearbyAll', 'locationUnavailable', 'loadError'] as MessageKey[]) {
         const m = buildMessageView(lang, k, k === 'noNearby' ? 'noNearbySub' : 'locationUnavailableSub', k === 'noNearby' ? 'expand' : 'retry')

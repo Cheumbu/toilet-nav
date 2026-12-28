@@ -34,6 +34,8 @@ export interface DiagText {
   locationUpdatesOffNote: string
   locationUnavailable(err: string | null): string
   locationPending: string
+  /** v0.7.1 F-04 — 스트림 상태·최근 1분 BLE 수신 횟수·재구독 횟수 진단 문구 */
+  locationStream(phase: string, bleFixesLastMin: number, resubscribes: number, backoffSec: number): string
   // ── 데이터
   dataOk(detail: string, err: string | null): string
   dataEmpty(detail: string): string
@@ -98,6 +100,9 @@ export interface DiagText {
   statusDetails: string
   privacyLink: string
   attributionLink: string
+  /** v0.7.1 F-14 — 안경에서 키 설정 안내가 필요할 때 폰 화면 상단 배너 */
+  keyHelpBanner: string
+  keyHelpOpen: string
 }
 
 function secsText(ms: number, unit: string): string {
@@ -127,8 +132,12 @@ const KO: DiagText = {
   locationUnavailable: (err) =>
     err
       ? `응답 없음 — ${err}`
-      : '응답 없음 (위치 권한이 거부됐거나 시간 초과) · 안경에 "위치를 찾을 수 없음"이 뜨고, 안경을 탭하면 다시 시도합니다',
+      : '응답 없음 (위치 권한이 거부됐거나 시간 초과) · 폰 설정에서 위치 권한을 켜 주세요 · 안경에 "위치를 찾을 수 없음"이 뜨고, 안경을 탭하면 다시 시도합니다',
   locationPending: '위치를 요청하는 중…',
+  locationStream: (phase, ble, resub, backoffSec) => {
+    const p = phase === 'push_live' ? 'LIVE' : phase === 'push_degraded' ? 'POLL' : phase === 'push_dead' ? 'DEAD' : '대기'
+    return `스트림 ${p}${phase === 'push_dead' && backoffSec > 0 ? ` (백오프 ${backoffSec}초)` : ''} · 최근 1분 BLE ${ble}회 · 재구독 ${resub}회`
+  },
   dataOk: (detail, err) => `받음 · ${detail}${err ? ` · 일부 오류: ${err}` : ''}`,
   dataEmpty: (detail) => `받았지만 표시할 시설 없음 · ${detail}`,
   dataError: (err) => `실패 — ${err ?? '원인 문자열 없음'}`,
@@ -199,6 +208,8 @@ const KO: DiagText = {
   statusDetails: '상세 보기',
   privacyLink: '개인정보처리방침',
   attributionLink: '출처 · 라이선스',
+  keyHelpBanner: '안경에서 도보 경로를 쓰려면 아래 [도보 경로]에서 키를 설정해 주세요.',
+  keyHelpOpen: '도보 경로 설정으로 이동',
 }
 
 const EN: DiagText = {
@@ -224,8 +235,12 @@ const EN: DiagText = {
   locationUnavailable: (err) =>
     err
       ? `No response — ${err}`
-      : 'No response (location permission denied or timed out) · the glasses show "Location unavailable"; tap the glasses to retry',
+      : 'No response (location permission denied or timed out) · Turn on location permission in phone settings · the glasses show "Location unavailable"; tap the glasses to retry',
   locationPending: 'Requesting location…',
+  locationStream: (phase, ble, resub, backoffSec) => {
+    const p = phase === 'push_live' ? 'LIVE' : phase === 'push_degraded' ? 'POLL' : phase === 'push_dead' ? 'DEAD' : 'idle'
+    return `Stream ${p}${phase === 'push_dead' && backoffSec > 0 ? ` (backoff ${backoffSec}s)` : ''} · BLE last 1 min ${ble} · resubscribes ${resub}`
+  },
   dataOk: (detail, err) => `Received · ${detail}${err ? ` · partial error: ${err}` : ''}`,
   dataEmpty: (detail) => `Received but no facilities to show · ${detail}`,
   dataError: (err) => `Failed — ${err ?? 'no error text'}`,
@@ -296,6 +311,8 @@ const EN: DiagText = {
   statusDetails: 'Details',
   privacyLink: 'Privacy policy',
   attributionLink: 'Attribution & licenses',
+  keyHelpBanner: 'To use walking routes on the glasses, set a key in [Walking directions] below.',
+  keyHelpOpen: 'Go to walking directions',
 }
 
 const JA: DiagText = {
@@ -321,8 +338,12 @@ const JA: DiagText = {
   locationUnavailable: (err) =>
     err
       ? `応答なし — ${err}`
-      : '応答なし（位置権限が拒否されたかタイムアウト） · グラスに「位置を取得できません」と表示され、タップすると再試行します',
+      : '応答なし（位置権限が拒否されたかタイムアウト） · スマホの設定で位置情報を許可してください · グラスに「位置を取得できません」と表示され、タップすると再試行します',
   locationPending: '位置を要求中…',
+  locationStream: (phase, ble, resub, backoffSec) => {
+    const p = phase === 'push_live' ? 'LIVE' : phase === 'push_degraded' ? 'POLL' : phase === 'push_dead' ? 'DEAD' : '待機'
+    return `ストリーム ${p}${phase === 'push_dead' && backoffSec > 0 ? ` (バックオフ ${backoffSec}秒)` : ''} · 直近1分 BLE ${ble}回 · 再購読 ${resub}回`
+  },
   dataOk: (detail, err) => `受信 · ${detail}${err ? ` · 一部エラー: ${err}` : ''}`,
   dataEmpty: (detail) => `受信したが表示できる施設なし · ${detail}`,
   dataError: (err) => `失敗 — ${err ?? '原因文字列なし'}`,
@@ -393,6 +414,8 @@ const JA: DiagText = {
   statusDetails: '詳細を見る',
   privacyLink: 'プライバシーポリシー',
   attributionLink: '出典・ライセンス',
+  keyHelpBanner: 'グラスで徒歩ルートを使うには、下の[徒歩ルート]でキーを設定してください。',
+  keyHelpOpen: '徒歩ルート設定へ',
 }
 
 
@@ -419,8 +442,12 @@ const ZH_HANS: DiagText = {
   locationUnavailable: (err) =>
     err
       ? `无响应 — ${err}`
-      : '无响应 (位置权限被拒绝或超时) · 眼镜显示"无法获取位置"，点按眼镜可重试',
+      : '无响应 (位置权限被拒绝或超时) · 请在手机设置中开启位置权限 · 眼镜显示"无法获取位置"，点按眼镜可重试',
   locationPending: '正在请求位置…',
+  locationStream: (phase, ble, resub, backoffSec) => {
+    const p = phase === 'push_live' ? 'LIVE' : phase === 'push_degraded' ? 'POLL' : phase === 'push_dead' ? 'DEAD' : '空闲'
+    return `数据流 ${p}${phase === 'push_dead' && backoffSec > 0 ? ` (退避 ${backoffSec}秒)` : ''} · 最近1分钟 BLE ${ble}次 · 重新订阅 ${resub}次`
+  },
   dataOk: (detail, err) => `已接收 · ${detail}${err ? ` · 部分错误: ${err}` : ''}`,
   dataEmpty: (detail) => `已接收但没有可显示的设施 · ${detail}`,
   dataError: (err) => `失败 — ${err ?? '无错误文本'}`,
@@ -491,6 +518,8 @@ const ZH_HANS: DiagText = {
   statusDetails: '查看详情',
   privacyLink: '隐私政策',
   attributionLink: '来源与许可',
+  keyHelpBanner: '要在眼镜上使用步行路线，请在下方[步行路线]中设置密钥。',
+  keyHelpOpen: '前往步行路线设置',
 }
 
 const ZH_HANT: DiagText = {
@@ -516,8 +545,12 @@ const ZH_HANT: DiagText = {
   locationUnavailable: (err) =>
     err
       ? `無回應 — ${err}`
-      : '無回應 (位置權限被拒絕或逾時) · 眼鏡顯示"無法取得位置"，點按眼鏡可重試',
+      : '無回應 (位置權限被拒絕或逾時) · 請在手機設定中開啟位置權限 · 眼鏡顯示"無法取得位置"，點按眼鏡可重試',
   locationPending: '正在請求位置…',
+  locationStream: (phase, ble, resub, backoffSec) => {
+    const p = phase === 'push_live' ? 'LIVE' : phase === 'push_degraded' ? 'POLL' : phase === 'push_dead' ? 'DEAD' : '閒置'
+    return `資料流 ${p}${phase === 'push_dead' && backoffSec > 0 ? ` (退避 ${backoffSec}秒)` : ''} · 最近1分鐘 BLE ${ble}次 · 重新訂閱 ${resub}次`
+  },
   dataOk: (detail, err) => `已接收 · ${detail}${err ? ` · 部分錯誤: ${err}` : ''}`,
   dataEmpty: (detail) => `已接收但沒有可顯示的設施 · ${detail}`,
   dataError: (err) => `失敗 — ${err ?? '無錯誤文字'}`,
@@ -588,6 +621,8 @@ const ZH_HANT: DiagText = {
   statusDetails: '查看詳情',
   privacyLink: '隱私權政策',
   attributionLink: '來源與授權',
+  keyHelpBanner: '要在眼鏡上使用步行路線，請在下方[步行路線]中設定金鑰。',
+  keyHelpOpen: '前往步行路線設定',
 }
 
 export const DIAG_TEXT: Record<Lang, DiagText> = { ko: KO, en: EN, ja: JA, 'zh-Hans': ZH_HANS, 'zh-Hant': ZH_HANT }
