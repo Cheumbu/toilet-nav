@@ -173,7 +173,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.6.4'
+export const APP_VERSION = '0.6.5'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -189,9 +189,27 @@ export const RENDER_RETRY_DELAY_MS = 300
  * Move-screen follow (v0.2.1): redraw after about this much walking (~8 m), or when the
  * heading turns by at least HEADING_REDRAW_DEG even with little distance change.
  * Thresholds are compared with the last rendered location, so 5–7 m GPS steps accumulate.
+ * v0.6.5 — this 8 m threshold now only governs heavy work (sketch rebuild / road-line refetch).
+ * The move screen's distance text and dial update on every live-distance bucket change below.
  */
 export const MOVE_REDRAW_DISTANCE_M = 8
 export const HEADING_REDRAW_DEG = 15
+
+// --------------------------------------------------------------------------- v0.6.5 이동 중 실시간 거리 갱신
+/**
+ * v0.6.5 — 이동 화면 실시간 거리 갱신: 화면의 거리 표기(formatDistance, 1 m 단위)가 걷는 대로 바로 줄어들도록
+ * 렌더 기준을 낮춘다. 100 m 미만은 2 m, 100 m 이상은 5 m 버킷이 바뀌면 텍스트·다이얼을 갱신한다(로컬 계산만, API 0회).
+ */
+export const MOVE_LIVE_NEAR_THRESHOLD_M = 100
+export const MOVE_LIVE_BUCKET_NEAR_M = 2
+export const MOVE_LIVE_BUCKET_FAR_M = 5
+/** v0.6.5 — 위치 스트림 구독 옵션: 1초 간격 · 2 m 이동마다(기존 5 m → 2 m) */
+export const LOCATION_UPDATE_INTERVAL_MS = 1000
+export const LOCATION_DISTANCE_FILTER_M = 2
+/** v0.6.5 — 이동 화면 백업 위치 폴링: 2초 주기, 마지막 위치 수신 후 2초 이상 새 푸시가 없을 때만 getAppLocation 1회 */
+export const MOVE_LOCATION_POLL_MS = 2000
+export const MOVE_LOCATION_STALE_MS = 2000
+export const MOVE_LOCATION_POLL_TIMEOUT_MS = 2000
 
 /** A route older than this is treated as stale and the arrow falls back to north-up (absolute). */
 export const HEADING_MAX_AGE_MS = 30_000

@@ -1,5 +1,55 @@
 # Changelog
 
+## [0.6.5] — 2026-12-28 (data `2026.12.27.4`, unchanged) — hotfix: live distance while moving — the move screen ticks down as you walk, without re-tapping (Beta)
+
+Beta build (uploaded to Even Hub and promoted to Beta in place of 0.6.4; no Public submission, no forum post, the
+`Privacy and terms` public phone number stays blank by the owner's decision — SEC-03). Data tag `data-2026.12.27.4`,
+site data (`odbl/`, `public-seoul/`, `roads/`) and gesture contract v1 are unchanged. Privacy policy content unchanged
+(`PRIVACY.md` / `site/privacy.html` stay at v0.6.3 — location is still used in memory only, no new recipients).
+
+### Fix — moving distance now updates in real time (owner report, 2026-12-28 17:18)
+"공공화장실 내비 내가 재탐색 안누르면 이동할 때 거리표기가 실시간으로 안바껴서 네비의 의미가 없는데? 78미터 남았으면 앞으로 이동하면 거리가 줄어야지"
+
+Three causes in `app/src/glasses/plugin.ts` / `config.ts` and how each is fixed (local calculation only — no extra API calls):
+- **Coarse render key** — `routeRenderKey()` bucketed `distanceToNextStepM` and `remainingM` in 10 m steps while the screen
+  prints metres (`formatDistance`, 1 m), so 5–9 m of walking never changed the key and the render was skipped. New
+  `liveDistanceBucket()` (`MOVE_LIVE_NEAR_THRESHOLD_M = 100`, `MOVE_LIVE_BUCKET_NEAR_M = 2`, `MOVE_LIVE_BUCKET_FAR_M = 5`):
+  below 100 m the key changes every 2 m, from 100 m every 5 m (both `turnBucket` and `remainBucket`).
+- **Straight mode waited for 8 m** — `MOVE_REDRAW_DISTANCE_M = 8` gated every straight-mode render. `onLocation` now compares
+  the displayed straight distance (2 m / 5 m bucket + arrival state) with the last rendered location (`straightLiveChanged`)
+  and re-renders texts and the dial as soon as the bucket changes. The heavy work — road-line refetch and sketch rebuild — is
+  still gated on the 8 m / heading threshold plus the existing `centerKey` (~11 m grid) check (`lastHeavyLoc`,
+  `prepareMoveDerived`), so G2 bandwidth is protected. The dial image still respects `IMAGE_MIN_INTERVAL_MS = 1000` through
+  the serial SDK queue.
+- **Location stream too sparse / could stall** — `startAppLocationUpdates` now asks `{ intervalMs: 1000, distanceFilter: 2 }`
+  (was 5) in `start()`, `handleResume()` and `companion/location.ts`. While `view === 'move'` a backup poll
+  (`startMoveLocationPoll` / `pollMoveLocation`, 2 s, `moveLocationPollMs` injectable, `movePollInFlight` guard) calls
+  `bridge.getAppLocation({ timeoutMs: 2000 })` once only when no new fix has arrived for 2 s (`lastLocationFixAt`), then feeds
+  the fix through `queueLocation`. The timer is stopped in `goBack()`, `stop()`, `showMessage`, `openDetail`, list switch and
+  whenever the poll sees a non-move view. `openMove()` and `requestWalkingRoute('reroute')` first try a fresh
+  `getAppLocation({ timeoutMs: 2000 })` and keep the existing location if it fails/is null. Diagnostics gained
+  `locationPolls` and `lastLocationFixAt` (`PluginDiag`).
+
+### Tests (`app/tests/v065-regression.test.ts`, 13 tests)
+- `liveDistanceBucket` boundaries · `startAppLocationUpdates` options (1000 ms / 2 m)
+- route mode 78 m → 75 m → 72 m: `bodyInfo` remaining distance and dial number shrink on every 3 m step, 0 additional routing
+  API calls, no reroute; far bucket (120 m → 115 m at 5 m)
+- straight mode 78 m → 75 m → 72 m: dial number and progress bar shrink, 0 API calls, sketch not re-sent under 8 m;
+  sub-bucket jitter (< 2 m) does not re-render; dial throttled by the image minimum interval (latest number only)
+- backup polling: no call before 2 s, one `getAppLocation({ timeoutMs: 2000 })` after 2 s with no push → distance shrinks,
+  `locationPolls` counted; no duplicate calls while 1 s pushes keep arriving; completely stopped after `goBack()` and `stop()`
+- `openMove()` fresh location (48 m from a 30 m fix) · reroute origin from a fresh fix · reroute still proceeds on bridge error
+- `follow.test.ts` first case updated to the v0.6.5 rule (2 m text/dial updates, sketch still on the 8 m/centerKey gate).
+
+### Version alignment `0.6.5`
+- `app/app.json` · `app/package.json` · `app/package-lock.json` · `app/src/config.ts` `APP_VERSION` · `.github/workflows/ci.yml`
+  label (**53 files / 691 tests**) · `README.md` · `README.ko.md` · `app/README.md` · `docs/ARCHITECTURE.md` (9j) ·
+  `docs/DEPLOYMENT.md` · `docs/EVEN_HUB_SUBMISSION_CHECKLIST.md` · `site/index.html` · `CHANGELOG.md` (this section).
+- Even Hub Store listing description refreshed for v0.6.5 Beta (save only — not submitted for Public review).
+- Verification: `tsc --noEmit` 0 errors · **vitest 53 files / 691 tests** (was 52 / 678; new `v065-regression` 13) · `vite build` OK ·
+  `build:web` OK · Python `unittest` 62/62 OK · `verify_layer_separation.py` 0 problems · `audit_public_repo.py` 0 hits ·
+  `.ehpk` `build/toilet-nav-v0.6.5.ehpk`.
+
 ## [0.6.4] — 2026-12-28 (data `2026.12.27.4`, unchanged) — hotfix: walking-route mode survives a plugin restart (Beta)
 
 Beta build (uploaded to Even Hub and promoted to Beta in place of 0.6.3; no Public submission, no forum post, the

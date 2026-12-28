@@ -189,6 +189,19 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
     variable. `provider`, `consent`, key masking and `dailyCount` were already read live from the store; `phone-road-packs.ts`
     reads `deps.settings.autoLive` live. Regression tests: `app/tests/v064-regression.test.ts`.
 
+9j. **v0.6.5 hotfix (live distance while moving)** — `glasses/plugin.ts`: `liveDistanceBucket()` (100 m below: 2 m, from 100 m:
+    5 m) replaces the 10 m buckets in `routeRenderKey()` (`turnBucket`, `remainBucket`). Straight mode compares the displayed
+    distance bucket + arrival state against `lastRenderedLoc` (`straightLiveChanged`) and re-renders texts and the dial on every
+    bucket change; `lastHeavyLoc` + the existing 8 m / heading threshold keep road-line refetch and sketch rebuild
+    (`prepareMoveDerived` → `prepareSketchIfNeeded`, `centerKey` grid) unchanged. `startAppLocationUpdates` uses
+    `{ intervalMs: 1000, distanceFilter: 2 }` (`LOCATION_UPDATE_INTERVAL_MS`, `LOCATION_DISTANCE_FILTER_M`) in `start()`,
+    `handleResume()` and `companion/location.ts`. `startMoveLocationPoll` / `pollMoveLocation` run a 2 s interval while
+    `view === 'move'`; when no fix arrived for 2 s (`lastLocationFixAt`, set in `noteLocationFix`) and no poll is in flight
+    (`movePollInFlight`), it calls `getAppLocation({ timeoutMs: 2000 })` once and passes the fix to `queueLocation`; it stops in
+    `goBack()`, `stop()`, `showMessage`, `openDetail`, list switch and when a tick sees a non-move view. `openMove()` and
+    `requestWalkingRoute('reroute')` call `refreshLocationFromBridge()` (2 s timeout, falls back to the current location).
+    `PluginDiag` adds `locationPolls` and `lastLocationFixAt`. Regression tests: `app/tests/v065-regression.test.ts`.
+
 9c. **Loading screen 1안 (v0.5.3)** — 1 image container `loadingArt` (96×110 4-bit pin + restroom pictogram + ripples, x=240, y=12;
     `loading-art.ts`, 5,280 B) + 5 centred text containers: app name (y=122 tc4) · loading dots (y=154 tc3, capture — `● ○ ○` →
     `○ ● ○` → `○ ○ ●` every 600 ms via `textContainerUpgrade`) · v0.5.2 notice 2 lines (y=186/213 tc3) · hint (y=252 tc1). Every text

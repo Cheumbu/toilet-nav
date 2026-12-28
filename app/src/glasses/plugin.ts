@@ -51,6 +51,14 @@ import {
   LOADING_ART_WIDTH,
   LOADING_ART_Y,
   LOADING_DOTS_INTERVAL_MS,
+  LOCATION_DISTANCE_FILTER_M,
+  LOCATION_UPDATE_INTERVAL_MS,
+  MOVE_LIVE_BUCKET_FAR_M,
+  MOVE_LIVE_BUCKET_NEAR_M,
+  MOVE_LIVE_NEAR_THRESHOLD_M,
+  MOVE_LOCATION_POLL_MS,
+  MOVE_LOCATION_POLL_TIMEOUT_MS,
+  MOVE_LOCATION_STALE_MS,
   MOVE_REDRAW_DISTANCE_M,
   NEARBY_SEARCH_RADIUS_M,
   NO_NEARBY_RESEARCH_INTERVAL_MS,
@@ -65,7 +73,7 @@ import {
 import { createPluginDiag, errorText, osEventLabel, type PluginDiag } from '../diag.ts'
 import { diagText } from '../diag-i18n.ts'
 import type { DisplayFacility } from '../core/dedupe.ts'
-import { bearingDeg, haversineM, headingIsFresh, smoothHeading } from '../core/geo.ts'
+import { arrivalState, bearingDeg, haversineM, headingIsFresh, smoothHeading } from '../core/geo.ts'
 import { sortByDistance, type NearbyFacility } from '../core/pack.ts'
 import { buildRouteSketchModel, buildSketchModel, routeSketchSpanForDistance, sketchSpanForDistance, type RoadLine, type SketchModel } from '../core/roads.ts'
 import { RoutingManager } from '../core/routing/manager.ts'
@@ -210,6 +218,10 @@ export interface ToiletPluginDeps {
   renderRetryDelayMs?: number
   /** v0.5.4 — 재탐색 거절·안내 표시 시간(ms) 기본 5,000 */
   routeNoticeMs?: number
+  /** v0.6.5 — 이동 화면 백업 위치 폴링 주기(ms) 기본 2,000 · 0 이하면 폴링하지 않는다 */
+  moveLocationPollMs?: number
+  /** v0.6.5 — 이 시간(ms) 이상 새 위치 푸시가 없을 때만 백업 폴링이 getAppLocation 을 호출한다. 기본 2,000 */
+  moveLocationStaleMs?: number
 }
 
 export type PluginView = 'loading' | 'list' | 'detail' | 'move' | 'message'
@@ -326,6 +338,18 @@ export function headingDisplayChanged(
   if (p == null && n == null) return false
   if (p == null || n == null) return true
   return headingDeltaDeg(p, n) >= thresholdDeg
+}
+
+/**
+ * v0.6.5 — 이동 화면 실시간 거리 버킷: 100m 미만은 2m, 100m 이상은 5m 단위로 묶는다.
+ * 화면의 거리 표기(formatDistance, 1m 반올림)가 걷는 대로 줄어들도록 렌더 기준만 낮추는 값이다(API 호출 0회).
+ */
+export function liveDistanceBucket(meters: number): number {
+  if (!Number.isFinite(meters)) return 0
+  const m = Math.max(0, meters)
+  return m < MOVE_LIVE_NEAR_THRESHOLD_M
+    ? Math.round(m / MOVE_LIVE_BUCKET_NEAR_M)
+    : Math.round(m / MOVE_LIVE_BUCKET_FAR_M)
 }
 
 /** 시작 화면 생성 결과 코드 설명(진단 화면용) */
@@ -483,11 +507,20 @@ export class ToiletGlassesPlugin {
   private noNearbyResearchMs: number
   private renderRetryDelayMs: number
   private routeNoticeMs: number
+  private moveLocationPollMs: number
+  private moveLocationStaleMs: number
   private flags: FeatureFlags
 
   private diag: PluginDiag = createPluginDiag()
   /** 마지막으로 화면에 그린 위치 — 이동 거리는 이 값 기준으로 누적한다 */
   private lastRenderedLoc: { lat: number; lon: number; heading: number | null } | null = null
+  /** v0.6.5 — 약도(sketch) 재생성 기준 위치 — 텍스트·다이얼을 2m 단위로 갱신해도 약도는 기존 8m/heading 기준으로만 다시 만든다 */
+  private lastHeavyLoc: { lat: number; lon: number } | null = null
+  /** v0.6.5 — 마지막 위치 수신 시각(ms epoch, this.now 기준) — 백업 폴링 신선도 판정 */
+  private lastLocationFixAt = 0
+  /** v0.6.5 — 이동 화면 백업 위치 폴링 타이머·겹침 방지 */
+  private moveLocationTimer: ReturnType<typeof setInterval> | null = null
+  private movePollInFlight = false
   private pendingLocation: AppLocationLike | null = null
   private locationProcessing = false
 
@@ -609,6 +642,8 @@ export class ToiletGlassesPlugin {
     this.noNearbyResearchMs = deps.noNearbyResearchMs ?? NO_NEARBY_RESEARCH_INTERVAL_MS
     this.renderRetryDelayMs = deps.renderRetryDelayMs ?? RENDER_RETRY_DELAY_MS
     this.routeNoticeMs = deps.routeNoticeMs ?? ROUTE_NOTICE_MS
+    this.moveLocationPollMs = Math.max(0, deps.moveLocationPollMs ?? MOVE_LOCATION_POLL_MS)
+    this.moveLocationStaleMs = Math.max(0, deps.moveLocationStaleMs ?? MOVE_LOCATION_STALE_MS)
     this.flags = { ...DEFAULT_FEATURE_FLAGS, ...(deps.flags ?? {}) }
     this.searchRadiusM = this.radiusM
     this.routingSettings = deps.routingSettings ?? new RoutingSettingsStore(null, { now: () => this.now() })
@@ -645,6 +680,9 @@ export class ToiletGlassesPlugin {
       routeArrived: this.routeState ? this.routeState.arrived : false,
       routingAvailable: this.routingAvailable(),
       routingMode: this.routingSettings.mode,
+      locationPolls: this.diag.locationPolls,
+      lastLocationFixAt: this.diag.lastLocationFixAt,
+      moveLocationPolling: this.moveLocationTimer != null,
       lastRenderOk: this.lastRenderOk,
     }
   }
@@ -754,6 +792,7 @@ export class ToiletGlassesPlugin {
     this.resetRouteState()
     if (this.view === 'move' && entry) {
       await this.prepareSketch(entry, this.currentHeading())
+      this.markHeavyLoc()
       await this.renderPage()
     }
   }
@@ -820,6 +859,9 @@ export class ToiletGlassesPlugin {
     this.diag.locationAccuracyM =
       typeof loc.accuracy === 'number' && Number.isFinite(loc.accuracy) ? loc.accuracy : this.diag.locationAccuracyM
     this.diag.locationUpdates++
+    // v0.6.5 — 마지막 위치 수신 시각(백업 폴링은 이 시각으로부터 2초 이상 새 푸시가 없을 때만 호출한다)
+    this.lastLocationFixAt = this.now().getTime()
+    this.diag.lastLocationFixAt = this.lastLocationFixAt
   }
 
   private langOf() {
@@ -834,6 +876,7 @@ export class ToiletGlassesPlugin {
 
   private showMessage(main: MessageKey, sub: MessageKey | null, action: 'retry' | 'expand' = 'retry'): void {
     const changed = this.view !== 'message' || this.messageMain !== main || this.messageSub !== sub || this.messageAction !== action
+    if (this.view === 'move') this.stopMoveLocationPoll()
     this.messageMain = main
     this.messageSub = sub
     this.messageAction = action
@@ -902,7 +945,7 @@ export class ToiletGlassesPlugin {
         }
       }
       if (this.bridge.startAppLocationUpdates) {
-        const started = await this.bridge.startAppLocationUpdates({ intervalMs: 1000, distanceFilter: 5 }).catch((e) => {
+        const started = await this.bridge.startAppLocationUpdates({ intervalMs: LOCATION_UPDATE_INTERVAL_MS, distanceFilter: LOCATION_DISTANCE_FILTER_M }).catch((e) => {
           this.diag.locationError = errorText(e)
           return false
         })
@@ -933,13 +976,15 @@ export class ToiletGlassesPlugin {
     if (!this.created) return
     try {
       if (this.bridge.startAppLocationUpdates) {
-        const started = await this.bridge.startAppLocationUpdates({ intervalMs: 1000, distanceFilter: 5 }).catch((e) => {
+        const started = await this.bridge.startAppLocationUpdates({ intervalMs: LOCATION_UPDATE_INTERVAL_MS, distanceFilter: LOCATION_DISTANCE_FILTER_M }).catch((e) => {
           this.diag.locationUpdatesActive = false
           this.recordError('startAppLocationUpdates(resume)', e)
           return false
         })
         this.diag.locationUpdatesActive = started !== false
       }
+      // v0.6.5 — 이동 화면이면 백업 폴링도 확실히 살아 있게 한다(이미 돌고 있으면 무시)
+      if (this.view === 'move') this.startMoveLocationPoll()
       if (this.bridge.getAppLocation) {
         const loc = await this.bridge.getAppLocation({ timeoutMs: 4000 }).catch(() => null)
         if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) await this.onLocation(loc)
@@ -968,6 +1013,7 @@ export class ToiletGlassesPlugin {
     if (this.routeNoticeTimer) clearTimeout(this.routeNoticeTimer)
     this.routeNoticeTimer = null
     this.stopLoadingDots()
+    this.stopMoveLocationPoll()
     this.exitPending = false
     this.pendingImages.clear()
     this.renderDirty = false
@@ -1042,6 +1088,7 @@ export class ToiletGlassesPlugin {
         return
       }
       if (this.view !== 'list') this.pageEpoch++
+      if (this.view === 'move') this.stopMoveLocationPoll()
       this.view = 'list'
       this.noNearbyAnchor = null
     } catch (e) {
@@ -1089,6 +1136,100 @@ export class ToiletGlassesPlugin {
     })()
   }
 
+  /** v0.6.5 — 약도 재생성 기준 위치를 지금 위치로 옮긴다(8m/heading 기준의 시작점) */
+  private markHeavyLoc(): void {
+    const loc = this.location
+    this.lastHeavyLoc = loc ? { lat: loc.latitude, lon: loc.longitude } : null
+  }
+
+  /** v0.6.5 — 직선 이동 화면: 표시 거리(2m/5m 버킷)나 도착 상태가 바뀌었는가(로컬 계산만, API 0회) */
+  private straightLiveChanged(loc: AppLocationLike, facility: DisplayFacility): boolean {
+    const base = this.lastRenderedLoc
+    if (!base) return true
+    const nowD = haversineM(loc.latitude, loc.longitude, facility.lat, facility.lon)
+    const prevD = haversineM(base.lat, base.lon, facility.lat, facility.lon)
+    const acc = typeof loc.accuracy === 'number' && Number.isFinite(loc.accuracy) ? loc.accuracy : 0
+    if (arrivalState(prevD, acc) !== arrivalState(nowD, acc)) return true
+    return liveDistanceBucket(prevD) !== liveDistanceBucket(nowD)
+  }
+
+  /**
+   * v0.6.5 — 이동 화면 백업 위치 폴링을 시작한다. view === 'move' 일 때만 돌고,
+   * 화면을 떠나면 stopMoveLocationPoll() 로 반드시 해제한다.
+   */
+  private startMoveLocationPoll(): void {
+    if (this.moveLocationTimer) return
+    if (!(this.moveLocationPollMs > 0)) return
+    this.moveLocationTimer = setInterval(() => {
+      void this.pollMoveLocation()
+    }, this.moveLocationPollMs)
+    ;(this.moveLocationTimer as unknown as { unref?: () => void }).unref?.()
+  }
+
+  /** v0.6.5 — 백업 위치 폴링 정지(이동 화면을 떠날 때·앱 정지할 때) */
+  private stopMoveLocationPoll(): void {
+    if (this.moveLocationTimer) clearInterval(this.moveLocationTimer)
+    this.moveLocationTimer = null
+    this.movePollInFlight = false
+  }
+
+  /**
+   * v0.6.5 — 이동 화면 백업 폴링 1회: 마지막 위치 수신 후 2초 이상 새 onAppLocationChanged 가 없을 때만
+   * bridge.getAppLocation({ timeoutMs: 2000 }) 을 1회 호출한다(겹침 방지 movePollInFlight).
+   * Even Hub/Android WebView 에서 위치 푸시가 끊기거나 뜸해져도 이동 화면의 거리가 계속 줄어들게 한다.
+   */
+  private async pollMoveLocation(): Promise<void> {
+    if (this.view !== 'move') {
+      this.stopMoveLocationPoll()
+      return
+    }
+    if (this.movePollInFlight) return
+    const fn = this.bridge.getAppLocation
+    if (typeof fn !== 'function') return
+    const nowMs = this.now().getTime()
+    if (this.lastLocationFixAt > 0 && nowMs - this.lastLocationFixAt < this.moveLocationStaleMs) return
+    this.movePollInFlight = true
+    this.diag.locationPolls++
+    try {
+      const loc = await fn.call(this.bridge, { timeoutMs: MOVE_LOCATION_POLL_TIMEOUT_MS })
+      if (this.view !== 'move') return
+      if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) this.queueLocation(loc)
+    } catch {
+      /* 백업 폴링 실패는 조용히 무시 — 다음 주기에 다시 시도 */
+    } finally {
+      this.movePollInFlight = false
+      this.publishDiag()
+    }
+  }
+
+  /**
+   * v0.6.5 — 최신 좌표를 브리지에서 1회 받아 온다(openMove · 재탐색). 실패/null/시간 초과면
+   * 기존 this.location 을 그대로 둔다(속도를 해치지 않는다).
+   */
+  private async refreshLocationFromBridge(timeoutMs: number = MOVE_LOCATION_POLL_TIMEOUT_MS): Promise<boolean> {
+    const fn = this.bridge.getAppLocation
+    if (typeof fn !== 'function') return false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    try {
+      const timeout = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs + 200)
+        ;(timer as unknown as { unref?: () => void }).unref?.()
+      })
+      const loc = await Promise.race([
+        Promise.resolve(fn.call(this.bridge, { timeoutMs })).catch(() => null),
+        timeout,
+      ])
+      if (!loc || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)) return false
+      this.location = loc
+      this.noteLocationFix(loc)
+      this.updateHeading(loc)
+      this.publishDiag()
+      return true
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+
   private async onLocation(loc: AppLocationLike): Promise<void> {
     if (!loc || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)) return
     this.location = loc
@@ -1104,11 +1245,16 @@ export class ToiletGlassesPlugin {
     const headingChanged = base && headingMatters ? headingDisplayChanged(base.heading, this.currentHeading(), this.headingRedrawDeg) : false
     // 도보 경로 모드 — 1초 위치 갱신은 로컬 추적에만 쓴다(API 호출 0회). 다음 회전·남은 거리 변화는 즉시 다시 그린다.
     let routeChanged = false
+    let liveDistanceChanged = false
     if (this.view === 'move' && this.moveMode === 'route' && this.routeTracker && this.selectedFacility) {
       const prevKey = this.routeRenderKey()
       await this.refreshRoute(this.selectedFacility)
       routeChanged = this.routeRenderKey() !== prevKey
-    }    if (moved < this.redrawDistanceM && !headingChanged && !routeChanged) return
+    } else if (this.view === 'move' && this.selectedFacility) {
+      // v0.6.5 — 직선 모드: 표시 거리가 2m(100m 이상은 5m) 단위로 바뀌면 텍스트·다이얼을 바로 갱신한다
+      liveDistanceChanged = this.straightLiveChanged(loc, this.selectedFacility)
+    }
+    if (moved < this.redrawDistanceM && !headingChanged && !routeChanged && !liveDistanceChanged) return
 
     // 위치가 없다가 처음 위치가 들어오면(권한 허용 직후 등) 자동으로 다시 불러온다
     if (this.view === 'message') {
@@ -1126,7 +1272,10 @@ export class ToiletGlassesPlugin {
       if (this.view === 'detail' || this.view === 'move') {
         // 이동 화면이면 대상을 유지한 채 새 위치로 거리만 갱신하고, 목록 데이터는 백그라운드로 다시 받는다
         const entry = this.selectedEntry()
-        if (entry && this.view === 'move') await this.prepareMoveDerived(entry)
+        if (entry && this.view === 'move') {
+          await this.prepareMoveDerived(entry)
+          this.markHeavyLoc()
+        }
         await this.renderPage()
         void this.reloadAroundNewLocation()
         return
@@ -1147,7 +1296,16 @@ export class ToiletGlassesPlugin {
       if (!this.selectedFacility) return
       const entry = this.selectedEntry()
       if (!entry) return
-      if (this.view === 'move') await this.prepareMoveDerived(entry)
+      if (this.view === 'move') {
+        const heavyBase = this.lastHeavyLoc
+        const heavyMoved = heavyBase ? haversineM(heavyBase.lat, heavyBase.lon, loc.latitude, loc.longitude) : Infinity
+        // v0.6.5 — 텍스트·다이얼은 2m 단위로 바로 갱신하되, 약도(도로선 재조회·sketch 재생성)는
+        // 기존 8m/heading 기준을 유지해 G2 대역폭·성능을 보호한다.
+        if (heavyMoved >= this.redrawDistanceM || headingChanged || routeChanged) {
+          await this.prepareMoveDerived(entry)
+          this.markHeavyLoc()
+        }
+      }
       await this.renderPage()
     }
   }
@@ -1251,6 +1409,7 @@ export class ToiletGlassesPlugin {
   private async openDetail(index: number): Promise<void> {
     const e = this.displayedEntries[index]
     if (!e) return
+    if (this.view === 'move') this.stopMoveLocationPoll()
     this.navEpoch++
     this.pageEpoch++
     this.selectedId = e.facility.id
@@ -1408,6 +1567,8 @@ export class ToiletGlassesPlugin {
   }
 
   private async openMove(): Promise<void> {
+    // v0.6.5 — 오래된 좌표로 이동 화면을 열지 않도록 최신 위치를 먼저 시도한다(실패/null 이면 기존 위치 유지)
+    await this.refreshLocationFromBridge(MOVE_LOCATION_POLL_TIMEOUT_MS)
     const entry = this.selectedEntry()
     if (!entry) return
     this.navEpoch++
@@ -1418,12 +1579,15 @@ export class ToiletGlassesPlugin {
     this.prevArrowIndex = null
     await this.prepareSketch(entry, this.currentHeading())
     this.view = 'move'
+    this.markHeavyLoc()
+    this.startMoveLocationPoll()
     await this.renderPage()
   }
 
   private async goBack(): Promise<PluginEventResult> {
     if (this.view === 'move') {
       // 이동 화면을 떠나면 진행 중인 경로 요청·도로선 요청을 취소하고 도보 경로 상태를 비운다(늦은 응답 무시).
+      this.stopMoveLocationPoll()
       this.navEpoch++
       this.pageEpoch++
       this.routeRequestSeq++
@@ -1484,10 +1648,17 @@ export class ToiletGlassesPlugin {
    */
   async requestWalkingRoute(reason: 'initial' | 'reroute' = 'initial'): Promise<PluginEventResult> {
     if (this.view !== 'move' || !this.selectedFacility) return 'ignored'
+    if (this.routeStatus === 'requesting') return 'ignored'
+    // v0.6.5 — 재탐색은 최신 위치로 출발지를 계산한다(실패/null 이면 기존 위치 유지)
+    if (reason === 'reroute') {
+      await this.refreshLocationFromBridge(MOVE_LOCATION_POLL_TIMEOUT_MS)
+      // await 동안 화면을 떠났거나 다른 요청이 시작됐을 수 있다(TS 내로잉을 피해 다시 확인)
+      const statusAfter: string = this.routeStatus
+      if (this.view !== 'move' || !this.selectedFacility || statusAfter === 'requesting') return 'ignored'
+    }
     const entry = this.selectedEntry()
     const loc = this.location
     if (!entry || !loc) return 'ignored'
-    if (this.routeStatus === 'requesting') return 'ignored'
 
     const wasRoute = this.moveMode === 'route' && this.routeResult != null
     const previousStatus = this.routeStatus
@@ -1513,6 +1684,7 @@ export class ToiletGlassesPlugin {
       this.routeTracker = null
       this.routeState = null
       await this.prepareSketch(entry, this.currentHeading())
+      this.markHeavyLoc()
       await this.renderPage()
       return 'route_failed'
     }
@@ -1609,8 +1781,9 @@ export class ToiletGlassesPlugin {
     const rt = this.routeResult
     if (!st || !rt) return ''
     const heading = this.currentHeading()
-    const turnBucket = Math.round(st.distanceToNextStepM / 10)
-    const remainBucket = Math.round(st.remainingM / 10)
+    // v0.6.5 — 화면은 1m 단위로 그리는데 키가 10m 단위라 걷는 동안 숫자가 멈춰 보였다 → 2m/5m 버킷으로 낮춤
+    const turnBucket = liveDistanceBucket(st.distanceToNextStepM)
+    const remainBucket = liveDistanceBucket(st.remainingM)
     return [
       st.nextStepIndex,
       st.nextManeuver,
@@ -1827,6 +2000,7 @@ export class ToiletGlassesPlugin {
     const entry = this.selectedEntry()
     if (!entry) return 'ignored'
     await this.prepareSketch(entry, this.currentHeading())
+    this.markHeavyLoc()
     await this.renderPage()
     return 'updated'
   }
@@ -1838,6 +2012,7 @@ export class ToiletGlassesPlugin {
     this.resetRouteState()
     const entry = this.selectedEntry()
     if (entry) await this.prepareSketch(entry, this.currentHeading())
+    this.markHeavyLoc()
     await this.renderPage()
     return 'switched'
   }
@@ -1848,6 +2023,7 @@ export class ToiletGlassesPlugin {
     this.resetRouteState()
     const entry = this.selectedEntry()
     if (entry) await this.prepareSketch(entry, this.currentHeading())
+    this.markHeavyLoc()
     await this.renderPage()
     return 'updated'
   }

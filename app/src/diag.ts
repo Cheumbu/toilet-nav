@@ -27,6 +27,10 @@ export interface PluginDiag {
   locationUpdates: number
   locationUpdatesActive: boolean | null
   locationError: string | null
+  /** v0.6.5 — 이동 화면 백업 위치 폴링(getAppLocation) 호출 횟수 */
+  locationPolls: number
+  /** v0.6.5 — 마지막 위치 수신 시각(ms epoch) — 새 푸시가 2초 이상 없을 때만 백업 폴링한다 */
+  lastLocationFixAt: number | null
   data: 'pending' | 'ok' | 'empty' | 'error' | 'skipped'
   dataFacilities: number
   dataDetail: string
@@ -51,6 +55,8 @@ export function createPluginDiag(): PluginDiag {
     locationUpdates: 0,
     locationUpdatesActive: null,
     locationError: null,
+    locationPolls: 0,
+    lastLocationFixAt: null,
     data: 'pending',
     dataFacilities: 0,
     dataDetail: '',

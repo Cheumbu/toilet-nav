@@ -4,6 +4,7 @@
  * 위치는 **메모리에서만** 사용한다(서버·로컬 저장 0).
  */
 import type { AppLocationLike } from '../glasses/plugin.ts'
+import { LOCATION_DISTANCE_FILTER_M, LOCATION_UPDATE_INTERVAL_MS } from '../config.ts'
 
 export interface GeoFix {
   latitude: number
@@ -76,7 +77,7 @@ export function createLocationProvider(opts: { bridge?: GeoBridgeLike | null; ge
           }))
         }
         try {
-          await bridge.startAppLocationUpdates?.({ intervalMs: 1000, distanceFilter: 5 })
+          await bridge.startAppLocationUpdates?.({ intervalMs: LOCATION_UPDATE_INTERVAL_MS, distanceFilter: LOCATION_DISTANCE_FILTER_M })
         } catch {
           /* ignore */
         }

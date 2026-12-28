@@ -126,7 +126,7 @@ const dialTextOf = (plugin: ToiletGlassesPlugin): string => {
 }
 
 describe('이동 화면 따라오기 (v0.2.1 → v0.3.0)', () => {
-  it('5m 씩 여러 번 오는 GPS 갱신이 누적되어 8m 넘을 때마다 다시 그린다 — 화면은 이동 유지, 텍스트만/이미지 분리 갱신', async () => {
+  it('v0.6.5 — 2m 단위로 거리·다이얼을 바로 갱신하고, 약도·도로선 재생성은 8m/centerKey 기준을 유지한다 — 화면은 이동 유지, 텍스트만/이미지 분리 갱신', async () => {
     const fb = fakeBridge()
     const { plugin } = makePlugin(fb, [F1])
     await plugin.start()
@@ -135,36 +135,44 @@ describe('이동 화면 따라오기 (v0.2.1 → v0.3.0)', () => {
     const startDial = fb.calls.image.filter((x) => x.containerID === CID.dial).length
     const startSketch = fb.calls.image.filter((x) => x.containerID === CID.sketch).length
     const rebuildsAfterMove = fb.calls.rebuild.length
+    const dialCount = () => fb.calls.image.filter((x) => x.containerID === CID.dial).length
+    const sketchCount = () => fb.calls.image.filter((x) => x.containerID === CID.sketch).length
 
-    // 1) +5m — 아직 8m 미만이라 다시 그리지 않는다
+    // 1) +5m — 표시 거리 100m→95m: 2m 버킷이 바뀌어 텍스트(진행 막대 19/20)·다이얼(95m)이 바로 갱신된다
     fb.loc({ ...B, longitude: B.longitude + 5 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
     await sleep(10)
-    expect(fb.calls.upgrade.length).toBe(startUpgrades)
+    expect(fb.calls.upgrade.length).toBeGreaterThan(startUpgrades)
     expect(plugin.snapshot().view).toBe('move')
+    expect(textOf(plugin, 'bodyInfo')).toMatch(/도착까지 █{19}▁{1}/)
+    expect((plugin as any).dialModel.distanceText).toBe('95m')
+    expect(dialCount()).toBe(startDial + 1)
+    // 약도는 아직 8m 미만이라 다시 만들지 않는다(대역폭 보호)
+    expect(sketchCount()).toBe(startSketch)
 
-    // 2) 누적 +10m — 마지막으로 그린 위치 기준이라 8m 를 넘어 다시 그린다
+    // 2) 누적 +10m — 8m 를 넘어 다시 그린다: 진행 막대 18/20, 다이얼 90m, 센터 키가 바뀌어 약도도 새로 전송
     fb.loc({ ...B, longitude: B.longitude + 10 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
     await sleep(15)
-    expect(fb.calls.upgrade.length).toBeGreaterThan(startUpgrades)
-    // 진행 막대(도착까지)는 100m→90m 에서 18/20칸으로 줄어든다
     expect(textOf(plugin, 'bodyInfo')).toMatch(/도착까지 █{18}▁{2}/)
-    // 도로/거리 갱신: 다이얼(거리 숫자 90m)과 약도(위치 10m 이동) 이미지가 새로 전송됐다
-    expect(fb.calls.image.filter((x) => x.containerID === CID.dial).length).toBeGreaterThan(startDial)
-    expect(fb.calls.image.filter((x) => x.containerID === CID.sketch).length).toBeGreaterThan(startSketch)
+    expect((plugin as any).dialModel.distanceText).toBe('90m')
+    expect(dialCount()).toBe(startDial + 2)
+    expect(sketchCount()).toBe(startSketch + 1)
     // 이동 중에는 전체 rebuild 가 일어나지 않는다
     expect(fb.calls.rebuild.length).toBe(rebuildsAfterMove)
 
-    // 3) +15m — 다시 그린 지 5m 뒤라 또 기다린다(누적 기준)
-    const afterRedraw = fb.calls.upgrade.length
+    // 3) +15m — 거리·다이얼은 또 줄어들지만(85m), 마지막 약도 갱신(+10m)에서 5m 라 약도는 그대로
     fb.loc({ ...B, longitude: B.longitude + 15 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
     await sleep(15)
-    expect(fb.calls.upgrade.length).toBe(afterRedraw)
+    expect((plugin as any).dialModel.distanceText).toBe('85m')
+    expect(dialCount()).toBe(startDial + 3)
+    expect(sketchCount()).toBe(startSketch + 1)
 
-    // 4) +20m — 이제 다시 그린다 (남은 80m → 16/20칸)
+    // 4) +20m — 다시 8m 를 넘어 약도까지 갱신 (남은 80m → 16/20칸)
     fb.loc({ ...B, longitude: B.longitude + 20 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
     await sleep(15)
-    expect(fb.calls.upgrade.length).toBeGreaterThan(afterRedraw)
     expect(textOf(plugin, 'bodyInfo')).toMatch(/도착까지 █{16}▁{4}/)
+    expect((plugin as any).dialModel.distanceText).toBe('80m')
+    expect(dialCount()).toBe(startDial + 4)
+    expect(sketchCount()).toBe(startSketch + 2)
 
     // 이동 중 목록 화면(rebuild with listObject)으로 튀지 않았다
     const laterRebuilds = (fb.calls.rebuild.slice(rebuildsAfterMove) as any[]).filter((r) => r.listObject?.length > 0)
