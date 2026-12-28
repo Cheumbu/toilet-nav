@@ -142,6 +142,7 @@ import {
   buildMoveHeader,
   buildMoveHeaderLegacy,
   isExcludedAccess,
+  mapLegendText,
   type ViewOpts,
 } from './view.ts'
 
@@ -2582,6 +2583,10 @@ export class ToiletGlassesPlugin {
       dirBasis = rt.dirBasis
       infoLines = rt.bodyInfo.split('\n')
       dialLabel = rt.arrived ? '' : fitLinePx(t(l, 'dialLabelTurn'), DIAL_WIDTH)
+      // v0.7.1 #55093 — 약도 하단 1줄 범례(실제 그려진 기호: heading-up 이면 ▲, north-up 이면 ◎)
+      const legend = fitLinePx(mapLegendText(this.lang, { arrow: this.sketch?.headingDeg != null, route: true }), 572)
+      if (infoLines.length >= 2) infoLines[1] = fitLinePx(`${infoLines[1]} · ${legend}`, 572)
+      else infoLines.push(legend)
       // v0.5.4 UX-08·09 — 재탐색 거절·안내 한 줄을 bodyInfo 3번째 줄에 표시
       const notice = this.currentRouteNoticeLine()
       if (notice) infoLines = [infoLines[0] ?? '', infoLines[1] ?? '', notice]
@@ -2599,13 +2604,16 @@ export class ToiletGlassesPlugin {
       stateLines = wrapTextPx(header.state, 156).slice(0, 2)
       dirBasis = fitLinePx(header.basis, 156)
       infoLines = [body.status, ...(body.progress ? [body.progress] : []), body.disclaimer]
+      // v0.7.1 #55093 — 약도 하단 안내 줄에 1줄 범례(직선 모드: ▲/◎ 나 · [WC] 화장실)
+      const legend = mapLegendText(this.lang, { arrow: this.sketch?.headingDeg != null, route: false })
+      infoLines[infoLines.length - 1] = fitLinePx(`${body.disclaimer} · ${legend}`, 572)
       hint = body.hint // 직선 기본 — 키 없음: `탭: 키 안내`
       dialLabel = header.arrived ? '' : fitLinePx(t(l, 'dialLabelDest'), DIAL_WIDTH)
       if (this.routeStatus === 'requesting') {
         // 첫 호출 — 직선 화면 위에 `경로 서비스로 좌표 전송 중…` 한 줄 안내
         dirDist = ''
         stateLines = straightRequestingStateLines(this.lang)
-        infoLines = [fitLinePx(t(l, 'routeSendingCoords'), 572), fitLinePx(t(l, attributionKey(this.routingSettings.provider)), 572)]
+        infoLines = [fitLinePx(t(l, 'routeSendingCoords'), 572), fitLinePx(t(l, attributionKey(this.routingSettings.provider)), 572), fitLinePx(legend, 572)]
         hint = fitLinePx(t(l, 'hintMoveRequesting'), 572)
       } else if (this.routeStatus === 'fallback' && this.routeFallbackKind) {
         dirDist = ''

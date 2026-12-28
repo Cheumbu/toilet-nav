@@ -165,6 +165,10 @@ export const en = {
   dialLabelDest: 'To destination',
   routeCheck: 'Check route',
   nearWord: 'Almost there',
+  // v0.7.1 #55093 — 약도 1줄 범례(기호는 실제 렌더 기호와 일치: ▲ heading-up 진행 방향 · ◎ north-up)
+  legendYou: 'You',
+  legendToilet: 'Toilet',
+  legendBoldRoute: 'Bold=Route',
 
   // v0.5.1 OS 컨텍스트 메뉴(menuObject) 라벨 — 32 UTF-8바이트 이하
   menuRefresh: 'Refresh',

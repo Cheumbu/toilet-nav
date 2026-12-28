@@ -304,19 +304,19 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     expect(textOf(spec, 'bodyName')).toBe('부산역 화장실')
     const info = textOf(spec, 'bodyInfo').split('\n')
     expect(info[0]).toBe('남은 120m · 약 2분')
-    expect(info[1]).toBe('ORS · OSM 도보경로')
+    expect(info[1]).toBe('ORS · OSM 도보경로 · ▲ 나 · [WC] 화장실 · 굵은 선=경로')
     expect(textOf(spec, 'hintMove')).toBe('탭: 재탐색')
     // 다이얼: 다음 회전(우회전 90°) + 50m
     const dialModel = (s2.plugin as any).dialModel
     expect(dialModel).toMatchObject({ mode: 'arrow', arrowDeg: 90, distanceText: '50m' })
     expectValidPage(s2.plugin)
 
-    // 실제 픽셀 — 도보 경로 약도: 앞으로 갈 경로(밝기 14) 픽셀이 있고, 크기는 288×144 그대로
+    // 실제 픽셀 — 도보 경로 약도: 앞으로 갈 경로(v0.7.1 #55154 — 밝기 15 · 두께 3px + 검정 헤일로) 픽셀이 있고, 크기는 288×144 그대로
     const imgs = s2.plugin.previewImages()
     const sketch = imgs.find((i) => i.name === 'sketch')!
     expect(sketch.w).toBe(288)
     expect(sketch.h).toBe(144)
-    expect(sketch.pixels.filter((v) => v === 14).length).toBeGreaterThan(20)
+    expect(sketch.pixels.filter((v) => v === 15).length).toBeGreaterThan(20)
     expect(sketch.pixels.filter((v) => v === 15).length).toBeGreaterThan(0) // ◎/◆ 표식
     expect(imgs.find((i) => i.name === 'dial')!.pixels.some((v) => v === 15)).toBe(true)
     expect(s2.calls).toHaveLength(1) // s(별도 인스턴스) 호출 없음
@@ -375,7 +375,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     expect(textOf(spec, 'dirWord')).toBe('도착 · 주변 확인')
     expect(textOf(spec, 'dirState')).toBe('경로 탐색\n경로 추적')
     expect(textOf(spec, 'bodyInfo').split('\n')[0]).toBe('도착 · 주변 확인')
-    expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM 도보경로')
+    expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM 도보경로 · ▲ 나 · [WC] 화장실 · 굵은 선=경로')
     expect(s.calls).toHaveLength(1)
     expectValidPage(s.plugin)
   })
@@ -524,7 +524,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     expect(textOf(spec, 'dirState')).toBe('연결 실패·직선\n직선 방향으로 전환')
     const info = textOf(spec, 'bodyInfo').split('\n')
     expect(info[0]).toBe('운영시간상 열림') // 직선 모드 하단 정보 그대로
-    expect(info.at(-1)).toBe('약도 · 안내 아님')
+    expect(info.at(-1)).toBe('약도 · 안내 아님 · ▲ 나 · [WC] 화장실')
     expect(textOf(spec, 'hintMove')).toBe('탭: 재시도')
     expect(s.plugin.snapshot().dialMode).toBe('arrow')
     expectValidPage(s.plugin)
@@ -623,7 +623,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     expect(textOf(spec, 'dirWord')).toBe('Turn right')
     expect(textOf(spec, 'dirDist')).toBe('In 50m')
     expect(textOf(spec, 'dirState')).toBe('Find route\nTracking route')
-    expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM walk route')
+    expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM walk route · ▲ You · [WC] Toilet · Bold=Route')
     expect(textOf(spec, 'hintMove')).toBe('Tap: reroute')
     expectValidPage(en.plugin)
 
@@ -634,7 +634,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     expect(textOf(spec, 'dirWord')).toBe('右折')
     expect(textOf(spec, 'dirDist')).toBe('50m先')
     expect(textOf(spec, 'dirState')).toBe('ルート検索\nルート追跡')
-    expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM 徒歩ルート')
+    expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM 徒歩ルート · ▲ 現在地 · [WC] トイレ · 太線=経路')
     expect(textOf(spec, 'hintMove')).toBe('タップ: 再検索')
     expectValidPage(ja.plugin)
   })
@@ -648,7 +648,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     expect(s.calls[0].provider).toBe('tmap')
     expect(s.calls[0].key).toBe('tmap-key-55667788')
     const info = textOf(s.plugin.buildSpec(), 'bodyInfo').split('\n')
-    expect(info[1]).toBe('TMAP 보행자')
+    expect(info[1]).toBe('TMAP 보행자 · ▲ 나 · [WC] 화장실 · 굵은 선=경로')
   })
 
   it('해외 위치 + TMAP 선택 → 호출 0회, `TMAP 한국 전용`·`직선 방향` + `ORS 선택 또는 직선 방향` 안내', async () => {
@@ -694,7 +694,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     expect(s.calls[0].req.origin[0]).toBeCloseTo(2.3522, 3)
     const spec = s.plugin.buildSpec()
     expect(textOf(spec, 'dirState')).toBe('경로 탐색\n경로 추적')
-    expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM 도보경로')
+    expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM 도보경로 · ▲ 나 · [WC] 화장실 · 굵은 선=경로')
   })
 
   it('첫 요청이 실패해 폴백된 뒤에도 다시 탭해 재시도할 수 있다(쿨다운 뒤)', async () => {

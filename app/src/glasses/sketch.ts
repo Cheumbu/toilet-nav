@@ -1,10 +1,17 @@
 /**
- * G2 약도 렌더러(288×144, 4-bit 그레이스케일) — 픽셀 값 0..15. v0.3.0 B안.
- *  - 간선 도로선(등급별 밝기) — **화면 경계 선분 클리핑**(heading-up 회전 뒤에도 화면을 가로지르는 도로가 그려진다)
- *  - 표식 분리: 내 위치 ◎ 13×13px(밝기 12/14), 시설 ◆ 13×13px(밝기 15), 둘을 2px 점선 직선으로 연결(실선 금지)
- *  - 화면 밖 시설은 경계 방향에 ◆ 표식
- *  - 북쪽 표식: 중심 반지름 50→62 고리에 상대 방향(northDeg)으로 회전한 화살표
- *  - 도로 데이터 없음 → 점 약도 fallback
+ * G2 약도 렌더러(288×144, 4-bit 그레이스케일) — 픽셀 값 0..15. v0.3.0 B안 → v0.7.1 #55093·#55154·#55347(2안).
+ *  - **실제 도로폭(m→px) 비례 렌더링**: `pxW = clamp(도로폭m / (spanM/width), 2, 22)` — `ROAD_WIDTH_M`(classCode별 현실 폭)을
+ *    `mPerPx = spanM / width` 로 나눈다(추가 데이터 0). 선분은 중심 기준 두께 선분으로 그려 기울어진 도로·교차로 이음새가 깔끔하다.
+ *  - **2-pass 연석(케이싱) + 중앙선**: Pass 1 바깥 경계(큰길 8 · 일반 6 · 골목 5), Pass 2 안쪽 노면 파내기(`innerW = pxW - 2.2 ≥ 1.2`,
+ *    큰길 2 · 일반 1, force 덮어쓰기 — 교차로 안쪽의 지저분한 교차선 제거). 넓은 도로가 위로 오도록 좁은→넓은 순서로 두 pass 모두 그린다.
+ *    실제 폭이 넓은 큰길(`pxW ≥ 10`)에는 중앙 점선(밝기 5 · 4px선/8px 공백). 직선·경로 모드 공통.
+ *  - **도보 경로선**: 앞으로 갈 경로(`ahead`) = 검정 외곽선 5px → 밝기 15 · 두께 3px, 진행 방향 따라 27px 간격으로 검정 쉐브론(`>`/`^`)
+ *    절단(빛번짐 방지 + 진행 방향 인지) · 지나온 경로(`passed`) = 밝기 7 · 2px · `nextTurn` = 검정 원 + 밝기 15 링.
+ *  - **우상단 원형 `N` 나침반 뱃지**: (266,22) 반지름 13px — 검정 원형 배경 + 밝기 9 테두리 링 + 북쪽 밝은 침(15) + 남쪽 어두운 꼬리(6)
+ *    + 북쪽 테두리 위 검정 백킹 5×5 픽셀 `N` — `northDeg` 로 실제 북쪽을 향한다(기존 얇은 화살표 폐기).
+ *  - **표식(v0.7.1 #55093)**: 내 위치 = 신선한 heading(heading-up)이면 **채워진 화살촉 ▲**, north-up 이면 **이중 링+중심점 ◎**,
+ *    둘 다 1px 검정 헤일로 · 화장실(목표) = **검정 배경 + 밝은 테두리의 `[WC]` 뱃지(19×13px)** — 직선·경로 공통, 둘을 2px 점선으로 연결(경로 모드 생략).
+ *  - 화면 밖 시설은 경계 방향에 [WC] 뱃지 · 도로 데이터 없음 → 점 약도 fallback
  *  - 결과는 4-bit 팩: 픽셀 2개를 한 바이트(상위 니블=앞 픽셀, 하위 니블=뒤 픽셀) → 288×144/2 = 20,736B
  */
 import { SKETCH_HEIGHT, SKETCH_WIDTH } from '../config.ts'
@@ -15,8 +22,46 @@ export const SKETCH_LEVELS: Record<number, number> = {
   11: 5, 12: 5, 13: 4, 14: 4, 15: 4,
 }
 
-/** 표식 크기(13×13px) — 반지름 6px */
+/**
+ * v0.7.1 #55347(2안) — classCode별 현실 도로폭(m). `core/roads.ts` 정의와 일치:
+ *  1 motorway · 2 trunk · 3 primary · 4 secondary · 5 tertiary · 11~15 motorway~tertiary_link(램프)
+ *  (11~15 는 `_link` 램프라 6~4m 로 좁게 둔다.)
+ */
+export const ROAD_WIDTH_M: Record<number, number> = {
+  1: 22, 2: 18, 3: 14, 4: 10, 5: 7,
+  11: 6, 12: 5.5, 13: 5, 14: 4.5, 15: 4,
+}
+/** 실제 도로폭 → 픽셀 폭 클램프 범위 */
+export const ROAD_PX_MIN = 2
+export const ROAD_PX_MAX = 22
+/** 2-pass 케이싱: 안쪽 노면 파내기 최소 폭과 테두리 여유(px) */
+export const ROAD_CASING_INSET_PX = 2.2
+export const ROAD_INNER_MIN_PX = 1.2
+/** 중앙 점선을 그리는 넓은 큰길 기준(px) · 점선 패턴(선/공백 px) */
+export const ROAD_CENTERLINE_MIN_PX = 10
+export const ROAD_CENTERLINE_DASH_PX = 4
+export const ROAD_CENTERLINE_GAP_PX = 8
+export const ROAD_CENTERLINE_V = 5
+
+/** 실제 도로폭(m) ÷ mPerPx → 픽셀 폭 (2~22px 로 클램프) */
+export function roadWidthPx(classCode: number, mPerPx: number): number {
+  const meters = ROAD_WIDTH_M[classCode] ?? 4
+  const raw = meters / Math.max(0.001, mPerPx)
+  return Math.max(ROAD_PX_MIN, Math.min(ROAD_PX_MAX, raw))
+}
+
+/** 표식 기준 반지름(px) — 이중 링 ◎ 과 화살촉 ▲ 의 반폭 */
 export const MARKER_RADIUS_PX = 6
+/** 화장실 [WC] 뱃지 크기(px) — 검정 배경 + 밝은 테두리 + 5×7 픽셀 글자 W·C */
+export const WC_BADGE_W = 19
+export const WC_BADGE_H = 13
+/** 화면 밖 시설을 경계로 당길 때의 안쪽 여백 — [WC] 뱃지(반폭 9.5 + 헤일로 1)가 잘리지 않게 */
+export const SKETCH_TARGET_MARGIN = 12
+/** 5×7 픽셀 글리프 ('1' = 밝음) */
+const WC_FONT: Record<'W' | 'C', string[]> = {
+  W: ['10001', '10001', '10001', '10101', '10101', '11011', '10001'],
+  C: ['01110', '10001', '10000', '10000', '10000', '10001', '01110'],
+}
 
 function setPx(px: Uint8Array, w: number, h: number, x: number, y: number, v: number): void {
   const xi = Math.round(x)
@@ -73,7 +118,7 @@ export function clipSegment(
   return { x0: x0 + t0 * dx, y0: y0 + t0 * dy, x1: x0 + t1 * dx, y1: y0 + t1 * dy }
 }
 
-function drawLine(px: Uint8Array, w: number, h: number, x0: number, y0: number, x1: number, y1: number, v: number, thick = 1): void {
+function drawLine(px: Uint8Array, w: number, h: number, x0: number, y0: number, x1: number, y1: number, v: number, thick = 1, overwrite = false): void {
   let ax = Math.round(x0)
   let ay = Math.round(y0)
   const bx = Math.round(x1)
@@ -84,8 +129,18 @@ function drawLine(px: Uint8Array, w: number, h: number, x0: number, y0: number, 
   const sy = ay < by ? 1 : -1
   let err = dx + dy
   let guard = 0
+  // v0.7.1 #55347 — 두께 선분을 중심 기준으로 그린다(케이싱·중앙선·쉐브론 정렬이 쉬워진다)
+  const a0 = -Math.floor((thick - 1) / 2)
   for (;;) {
-    for (let tx = 0; tx < thick; tx++) for (let ty = 0; ty < thick; ty++) setPx(px, w, h, ax + tx, ay + ty, v)
+    for (let tx = a0; tx < a0 + thick; tx++) {
+      for (let ty = a0; ty < a0 + thick; ty++) {
+        const xi = ax + tx
+        const yi = ay + ty
+        if (overwrite) {
+          if (xi >= 0 && yi >= 0 && xi < w && yi < h) px[yi * w + xi] = v
+        } else setPx(px, w, h, xi, yi, v)
+      }
+    }
     if ((ax === bx && ay === by) || guard++ > 4000) break
     const e2 = 2 * err
     if (e2 >= dy) {
@@ -99,10 +154,10 @@ function drawLine(px: Uint8Array, w: number, h: number, x0: number, y0: number, 
   }
 }
 
-function drawClippedLine(px: Uint8Array, w: number, h: number, x0: number, y0: number, x1: number, y1: number, v: number, thick = 1): boolean {
+function drawClippedLine(px: Uint8Array, w: number, h: number, x0: number, y0: number, x1: number, y1: number, v: number, thick = 1, overwrite = false): boolean {
   const seg = clipSegment(x0, y0, x1, y1, -thick, -thick, w - 1 + thick, h - 1 + thick)
   if (!seg) return false
-  drawLine(px, w, h, seg.x0, seg.y0, seg.x1, seg.y1, v, thick)
+  drawLine(px, w, h, seg.x0, seg.y0, seg.x1, seg.y1, v, thick, overwrite)
   return true
 }
 
@@ -114,35 +169,92 @@ function drawRing(px: Uint8Array, w: number, h: number, cx: number, cy: number, 
   }
 }
 
-/** 내 위치 표식 ◎ — 13×13px (고리 + 중심점) */
-function drawSelfMarker(px: Uint8Array, w: number, h: number, cx: number, cy: number, forceLevel = 0): void {
-  const r = MARKER_RADIUS_PX
-  for (let dy = -r; dy <= r; dy++) {
-    for (let dx = -r; dx <= r; dx++) {
+/**
+ * v0.7.1 #55093 — 내 위치 표식 픽셀 목록.
+ *  ㆍheading-up (신선한 heading): 채워진 화살촉 ▲ (꼭지 (0,−7) · 밑변 ±6 @ y=+5) — 진행 방향이 화면 위
+ *  ㆍnorth-up (heading 없음/만료): 이중 링 + 중심점 ◎ — 가짜 방향을 보여 주지 않는다
+ */
+export function selfMarkerPixels(cx: number, cy: number, arrow: boolean, v = 15): Array<[number, number, number]> {
+  const out: Array<[number, number, number]> = []
+  const x0 = Math.round(cx)
+  const y0 = Math.round(cy)
+  if (arrow) {
+    for (let dy = -7; dy <= 5; dy++) {
+      const halfW = ((dy + 7) / 12) * 6
+      for (let dx = -6; dx <= 6; dx++) {
+        if (Math.abs(dx) <= halfW + 1e-9) out.push([x0 + dx, y0 + dy, v])
+      }
+    }
+    return out
+  }
+  for (let dy = -8; dy <= 8; dy++) {
+    for (let dx = -8; dx <= 8; dx++) {
       const d = Math.hypot(dx, dy)
-      const xi = Math.round(cx + dx)
-      const yi = Math.round(cy + dy)
-      if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue
-      const i = yi * w + xi
-      if (d >= r - 1.2 && d <= r + 0.2) {
-        if (forceLevel > 0) px[i] = forceLevel
-        else setPx(px, w, h, xi, yi, 12)
-      } else if (d <= 2.2) {
-        if (forceLevel > 0) px[i] = forceLevel
-        else setPx(px, w, h, xi, yi, 14)
+      const outer = d <= 6.9 && d >= 5.7
+      const inner = d <= 3.5 && d >= 2.7
+      const dot = d <= 1.3
+      if (outer || inner || dot) out.push([x0 + dx, y0 + dy, v])
+    }
+  }
+  return out
+}
+
+/** 픽셀 목록을 1px 검정 헤일로(8이웃)와 함께 덮어 그린다 — 도로·경로 위에서도 표식이 뚜렷하다 */
+function drawPixelsWithHalo(px: Uint8Array, w: number, h: number, pixels: Array<[number, number, number]>, halo = 1): void {
+  const set = new Set<number>()
+  for (const [x, y] of pixels) {
+    const xi = Math.round(x)
+    const yi = Math.round(y)
+    if (xi >= 0 && yi >= 0 && xi < w && yi < h) set.add(yi * w + xi)
+  }
+  for (const k of set) {
+    const x = k % w
+    const y = (k - x) / w
+    for (let dy = -halo; dy <= halo; dy++) {
+      for (let dx = -halo; dx <= halo; dx++) {
+        const nx = x + dx
+        const ny = y + dy
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
+        const nk = ny * w + nx
+        if (!set.has(nk)) px[nk] = 0
       }
     }
   }
+  for (const [x, y, v] of pixels) {
+    const xi = Math.round(x)
+    const yi = Math.round(y)
+    if (xi >= 0 && yi >= 0 && xi < w && yi < h) px[yi * w + xi] = v
+  }
 }
 
-/** 시설 표식 ◆ — 13×13px 마름모 */
-function drawDiamond(px: Uint8Array, w: number, h: number, cx: number, cy: number, v = 15): void {
-  const r = MARKER_RADIUS_PX
-  const x0 = Math.round(cx)
-  const y0 = Math.round(cy)
-  for (let dy = -r; dy <= r; dy++) {
-    for (let dx = -r; dx <= r; dx++) {
-      if (Math.abs(dx) + Math.abs(dy) <= r) setPx(px, w, h, x0 + dx, y0 + dy, v)
+/** 화장실 [WC] 뱃지 — 검정 배경(1px 검정 헤일로 포함) + 밝은 1px 테두리 + 5×7 픽셀 글자 */
+export function drawWcBadge(px: Uint8Array, w: number, h: number, cx: number, cy: number): void {
+  const x0 = Math.round(cx) - Math.floor(WC_BADGE_W / 2)
+  const y0 = Math.round(cy) - Math.floor(WC_BADGE_H / 2)
+  const put = (x: number, y: number, v: number): void => {
+    if (x >= 0 && y >= 0 && x < w && y < h) px[y * w + x] = v
+  }
+  // 검정 헤일로(1px) + 검정 배경
+  for (let dy = -1; dy <= WC_BADGE_H; dy++) for (let dx = -1; dx <= WC_BADGE_W; dx++) put(x0 + dx, y0 + dy, 0)
+  // 밝은 1px 테두리
+  for (let dx = 0; dx < WC_BADGE_W; dx++) {
+    put(x0 + dx, y0, 15)
+    put(x0 + dx, y0 + WC_BADGE_H - 1, 15)
+  }
+  for (let dy = 0; dy < WC_BADGE_H; dy++) {
+    put(x0, y0 + dy, 15)
+    put(x0 + WC_BADGE_W - 1, y0 + dy, 15)
+  }
+  // 글자 W·C — 안쪽 17×11 에 5×7 두 글자 + 1px 간격을 가운데 정렬
+  const glyphs: Array<{ rows: string[]; ox: number }> = [
+    { rows: WC_FONT.W, ox: 4 },
+    { rows: WC_FONT.C, ox: 10 },
+  ]
+  for (const g of glyphs) {
+    for (let r = 0; r < 7; r++) {
+      for (let c = 0; c < 5; c++) {
+        if (String(g.rows[r])[c] === '1') put(x0 + g.ox + c, y0 + 3 + r, 15)
+      }
     }
   }
 }
@@ -182,22 +294,138 @@ export function clampToView(x: number, y: number, w: number, h: number, cx: numb
   return [Math.round(cx + dx * t), Math.round(cy + dy * t)]
 }
 
-/** 북쪽 표식 — 중심에서 반지름 50→62, 상대 방향 northDeg(0=위)로 회전한 화살표 */
-function drawNorthArrow(px: Uint8Array, w: number, h: number, cx: number, cy: number, northDeg: number, v = 12): void {
+/**
+ * v0.7.1 #55347 — 폴리라인 중앙 점선(큰길 전용): 선 4px / 공백 8px 패턴을 경로 누적 거리 기준으로 이어 그린다.
+ */
+function drawDashedPolyline(px: Uint8Array, w: number, h: number, pts: Array<[number, number]>, v: number, thick: number, dash: number, gap: number): void {
+  const period = dash + gap
+  let phase = 0
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x0, y0] = pts[i]
+    const [x1, y1] = pts[i + 1]
+    const len = Math.hypot(x1 - x0, y1 - y0)
+    if (len < 1e-6) continue
+    let d = 0
+    while (d < len) {
+      const p = (phase + d) % period
+      if (p < dash) {
+        const step = Math.min(dash - p, len - d)
+        const ax = x0 + ((x1 - x0) * d) / len
+        const ay = y0 + ((y1 - y0) * d) / len
+        const bx = x0 + ((x1 - x0) * (d + step)) / len
+        const by = y0 + ((y1 - y0) * (d + step)) / len
+        drawLine(px, w, h, ax, ay, bx, by, v, thick)
+        d += step
+      } else {
+        d += Math.min(period - p, len - d)
+      }
+    }
+    phase = (phase + len) % period
+  }
+}
+
+export const CHEVRON_SPACING_PX = 27
+export const CHEVRON_FIRST_PX = 18
+
+/**
+ * v0.7.1 #55347 — 진행 방향 쉐브론(`>`/`^`) 절단: ahead 경로를 따라 27px 간격(첫 18px)으로
+ * 검정 V 자를 파내 빛번짐을 막고 진행 방향을 바로 알 수 있게 한다(폴리라인 진행 방향 기준).
+ */
+function cutChevrons(px: Uint8Array, w: number, h: number, pts: Array<[number, number]>, spacing = CHEVRON_SPACING_PX, first = CHEVRON_FIRST_PX): void {
+  let total = 0
+  for (let i = 0; i < pts.length - 1; i++) total += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
+  let s = first
+  while (s < total - 4) {
+    let rem = s
+    let x = 0
+    let y = 0
+    let dirx = 0
+    let diry = 0
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x0, y0] = pts[i]
+      const [x1, y1] = pts[i + 1]
+      const len = Math.hypot(x1 - x0, y1 - y0)
+      if (len < 1e-6) continue
+      if (rem <= len || i === pts.length - 2) {
+        const t2 = Math.min(1, rem / len)
+        x = x0 + (x1 - x0) * t2
+        y = y0 + (y1 - y0) * t2
+        dirx = (x1 - x0) / len
+        diry = (y1 - y0) / len
+        break
+      }
+      rem -= len
+    }
+    if (dirx === 0 && diry === 0) break
+    const perpX = -diry
+    const perpY = dirx
+    const tipX = x + dirx * 3
+    const tipY = y + diry * 3
+    for (const sign of [-1, 1]) {
+      const ax = x - dirx * 2 + perpX * 3.6 * sign
+      const ay = y - diry * 2 + perpY * 3.6 * sign
+      drawLine(px, w, h, tipX, tipY, ax, ay, 0, 1, true)
+    }
+    s += spacing
+  }
+}
+
+/** 우상단 원형 `N` 나침반 뱃지 — 중심 (266,22) · 반지름 13px (v0.7.1 #55221·#55226) */
+export const COMPASS_CX = 266
+export const COMPASS_CY = 22
+export const COMPASS_R = 13
+export const COMPASS_RING_V = 9
+export const COMPASS_NEEDLE_V = 15
+export const COMPASS_TAIL_V = 6
+const N_FONT5 = ['10001', '11001', '10101', '10011', '10001']
+
+/**
+ * v0.7.1 #55221·#55226 — 기존 얇은 화살표를 대신하는 우상단 원형 `N` 나침반 뱃지.
+ *  검정 원형 배경(1px 여유) + 밝기 9 테두리 링 + 북쪽 밝은 삼각 침(15) + 남쪽 어두운 꼬리(6)
+ *  + 북쪽 테두리 위 검정 백킹의 5×5 픽셀 `N` — `northDeg` 로 실제 북쪽을 향한다.
+ */
+export function drawCompassBadge(px: Uint8Array, w: number, h: number, cx: number, cy: number, northDeg: number): void {
+  const rad = COMPASS_R
   const a = (northDeg * Math.PI) / 180
   const sx = Math.sin(a)
-  const sy = -Math.cos(a) // 화면 y 는 아래로 증가
-  const x0 = cx + sx * 50
-  const y0 = cy + sy * 50
-  const x1 = cx + sx * 62
-  const y1 = cy + sy * 62
-  drawLine(px, w, h, x0, y0, x1, y1, v, 1)
-  // 화살촉: 진행 방향 반대쪽으로 ±0.5rad 벌어진 두 획
-  for (const da of [-0.5, 0.5]) {
-    const b = a + da
-    const hx = x1 - Math.sin(b) * 7
-    const hy = y1 + Math.cos(b) * 7
-    drawLine(px, w, h, x1, y1, hx, hy, v, 1)
+  const sy = -Math.cos(a) // 화면 y 는 아래로 증가 — northDeg 0 = 위(북)
+  const put = (x: number, y: number, v: number): void => {
+    const xi = Math.round(x)
+    const yi = Math.round(y)
+    if (xi >= 0 && yi >= 0 && xi < w && yi < h) px[yi * w + xi] = v
+  }
+  // 1) 검정 원형 배경 + 1px 검정 여유
+  for (let dy = -rad - 1; dy <= rad + 1; dy++) {
+    for (let dx = -rad - 1; dx <= rad + 1; dx++) {
+      if (Math.hypot(dx, dy) <= rad + 1) put(cx + dx, cy + dy, 0)
+    }
+  }
+  // 2) 테두리 링(밝기 9)
+  for (let dy = -rad; dy <= rad; dy++) {
+    for (let dx = -rad; dx <= rad; dx++) {
+      const d = Math.hypot(dx, dy)
+      if (d <= rad && d >= rad - 1.2) put(cx + dx, cy + dy, COMPASS_RING_V)
+    }
+  }
+  // 3) 침 — 남쪽 꼬리(6) 먼저, 북쪽 침(15) 나중(겸침면 덮음)
+  for (let dy = -rad; dy <= rad; dy++) {
+    for (let dx = -rad; dx <= rad; dx++) {
+      const d = Math.hypot(dx, dy)
+      if (d > rad - 1.3) continue
+      const u = dx * sx + dy * sy // 북쪽 성분
+      const p = -dx * sy + dy * sx // 직각 성분
+      if (u <= 0 && u >= -7 && Math.abs(p) <= 2.4 * (1 + u / 7)) put(cx + dx, cy + dy, COMPASS_TAIL_V)
+      if (u >= 0.5 && u <= 9.5 && Math.abs(p) <= 2.8 * ((9.5 - u) / 9)) put(cx + dx, cy + dy, COMPASS_NEEDLE_V)
+    }
+  }
+  // 4) `N` — 북쪽 방향 테두리 위, 검정 백킹 7×7 + 5×5 픽셀 글자(밝기 15)
+  const nx = Math.round(cx + sx * (rad - 0.5))
+  const ny = Math.round(cy + sy * (rad - 0.5))
+  for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) put(nx + dx, ny + dy, 0)
+  for (let r = 0; r < 5; r++) {
+    for (let c2 = 0; c2 < 5; c2++) {
+      if (N_FONT5[r][c2] === '1') put(nx - 2 + c2, ny - 2 + r, 15)
+    }
   }
 }
 
@@ -208,16 +436,38 @@ export function renderSketchGray4(model: SketchModel, width = SKETCH_WIDTH, heig
   const cy = height / 2
   const route = model.route
   if (model.mode === 'roads') {
-    for (const ln of model.lines) {
-      // v0.4.0 도보 경로 모드: 간선도로는 희미하게(밝기 3~4 · 1~2px)로 낮춘다
-      const baseV = SKETCH_LEVELS[ln.classCode] ?? 6
-      const baseT = ln.classCode <= 3 || ln.classCode === 12 ? 2 : 1
-      const v = route ? (ln.classCode <= 3 ? 4 : 3) : baseV
-      const thick = route ? (ln.classCode <= 3 ? 2 : 1) : baseT
-      for (let i = 0; i < ln.px.length - 1; i++) {
-        const a = ln.px[i]
-        const b = ln.px[i + 1]
-        drawClippedLine(px, width, height, a[0], a[1], b[0], b[1], v, thick)
+    // v0.7.1 #55347(2안) — 실제 도로폭(m→px) 비례 렌더링 + 2-pass 연석(케이싱) + 중앙 점선.
+    //  넓은 도로가 위(교차로에서 자연스러운 합류)로 오도록 좁은→넓은 순서로 두 pass 를 그린다.
+    const mPerPx = model.spanM / width
+    const items = model.lines
+      .map((ln) => ({ ln, pxW: roadWidthPx(ln.classCode, mPerPx), major: ln.classCode <= 3, general: ln.classCode === 4 || ln.classCode === 5 }))
+      .sort((a, b) => a.pxW - b.pxW)
+    // Pass 1 — 연석(바깥 경계): 큰길 8 · 일반 6 · 골목(램프 포함) 5
+    for (const it of items) {
+      const casingV = it.major ? 8 : it.general ? 6 : 5
+      const thick = Math.max(1, Math.round(it.pxW))
+      for (let i = 0; i < it.ln.px.length - 1; i++) {
+        const a = it.ln.px[i]
+        const b = it.ln.px[i + 1]
+        drawClippedLine(px, width, height, a[0], a[1], b[0], b[1], casingV, thick)
+      }
+    }
+    // Pass 2 — 안쪽 노면 파내기(force 덮어쓰기): innerW = pxW - 2.2 ≥ 1.2px → 큰길 2 · 일반/골목 1
+    for (const it of items) {
+      const innerW = it.pxW - ROAD_CASING_INSET_PX
+      if (innerW < ROAD_INNER_MIN_PX) continue
+      const surfaceV = it.major ? 2 : 1
+      const thick = Math.max(1, Math.round(innerW))
+      for (let i = 0; i < it.ln.px.length - 1; i++) {
+        const a = it.ln.px[i]
+        const b = it.ln.px[i + 1]
+        drawClippedLine(px, width, height, a[0], a[1], b[0], b[1], surfaceV, thick, true)
+      }
+    }
+    // 중앙 점선 — 실제 폭이 넓은 큰길(pxW ≥ 10)에만: 밝기 5 · 4px선 / 8px 공백
+    for (const it of items) {
+      if (it.major && it.pxW >= ROAD_CENTERLINE_MIN_PX) {
+        drawDashedPolyline(px, width, height, it.ln.px, ROAD_CENTERLINE_V, 1, ROAD_CENTERLINE_DASH_PX, ROAD_CENTERLINE_GAP_PX)
       }
     }
   } else {
@@ -225,36 +475,58 @@ export function renderSketchGray4(model: SketchModel, width = SKETCH_WIDTH, heig
     drawRing(px, width, height, cx, cy, Math.min(width, height) / 2 - 6, 4, 1)
   }
   if (route) {
-    // 지나온 경로(밝기 6 · 2px) → 앞으로 갈 경로(밝기 14 · 3px)
+    // 지나온 경로(밝기 7 · 2px) → 앞으로 갈 경로: 검정 외곽선 5px → 밝기 15 · 두께 3px + 진행 방향 쉐브론 절단
     for (let i = 0; i < route.passed.length - 1; i++) {
       const a = route.passed[i]
       const b = route.passed[i + 1]
-      drawClippedLine(px, width, height, a[0], a[1], b[0], b[1], 6, 2)
+      drawClippedLine(px, width, height, a[0], a[1], b[0], b[1], 7, 2)
+    }
+    // 헤일로는 (-1,-1) 만큼 비켜 두께 5px 로 그려 위·아래·양옆 모두 1px 씩 검정 여백이 남게 한다
+    for (let i = 0; i < route.ahead.length - 1; i++) {
+      const a = route.ahead[i]
+      const b = route.ahead[i + 1]
+      drawClippedLine(px, width, height, a[0], a[1], b[0], b[1], 0, 5, true)
     }
     for (let i = 0; i < route.ahead.length - 1; i++) {
       const a = route.ahead[i]
       const b = route.ahead[i + 1]
-      drawClippedLine(px, width, height, a[0], a[1], b[0], b[1], 14, 3)
+      drawClippedLine(px, width, height, a[0], a[1], b[0], b[1], 15, 3)
     }
+    cutChevrons(px, width, height, route.ahead)
     if (route.nextTurn) {
-      drawRing(px, width, height, route.nextTurn[0], route.nextTurn[1], 3, 15, 1)
+      // 회전 지점 링 — 1px 검정 헤일로 원판을 먼저 지운 뒤 밝기 15 고리
+      const nx = route.nextTurn[0]
+      const ny = route.nextTurn[1]
+      for (let dy = -5; dy <= 5; dy++) {
+        for (let dx = -5; dx <= 5; dx++) {
+          if (Math.hypot(dx, dy) > 4.6) continue
+          const xi = Math.round(nx + dx)
+          const yi = Math.round(ny + dy)
+          if (xi >= 0 && yi >= 0 && xi < width && yi < height) px[yi * width + xi] = 0
+        }
+      }
+      drawRing(px, width, height, nx, ny, 3, 15, 1)
     }
   }
   let tx: number | null = null
   let ty: number | null = null
   if (model.target) {
-    const [clampedX, clampedY] = clampToView(model.target[0], model.target[1], width, height, cx, cy)
+    const [clampedX, clampedY] = clampToView(model.target[0], model.target[1], width, height, cx, cy, SKETCH_TARGET_MARGIN)
     tx = clampedX
     ty = clampedY
     // 도보 경로 모드에서는 실제 경로선이 있으므로 직선 점선 참고선을 그리지 않는다
     if (!route) drawDotted(px, width, height, cx, cy, tx, ty, 8, 6)
   }
-  if (tx != null && ty != null) drawDiamond(px, width, height, tx, ty, 15)
+  // v0.7.1 #55221·#55226 — 우상단 원형 `N` 나침반 뱃지(기존 중심 화살표 폐기) · northDeg 로 실제 북쪽 회전 반영.
+  // 점선·도로 위에, 마커([WC] 뱃지·내 위치) 아래 순서로 그려 목적지가 이 영역에 당겨져도 마커가 가려지지 않게 한다.
+  drawCompassBadge(px, width, height, COMPASS_CX, COMPASS_CY, model.northDeg ?? 0)
   if (model.self) {
-    // 도보 경로 모드는 ◎ 가 화면 중심이 아닐 수 있다(현재 위치~다음 회전 중간 중심) — 모델 좌표를 그대로 그린다.
-    drawSelfMarker(px, width, height, model.self[0], model.self[1], route ? 15 : 0)
+    // 도보 경로 모드는 내 위치가 화면 중심이 아닐 수 있다 — 모델 좌표를 그대로 그린다.
+    // v0.7.1 #55093 — heading-up(fresh heading)이면 채워진 화살촉 ▲, north-up 이면 이중 링+중심점 ◎ (1px 검정 헤일로)
+    const headingUp = model.headingDeg != null && Number.isFinite(model.headingDeg)
+    drawPixelsWithHalo(px, width, height, selfMarkerPixels(model.self[0], model.self[1], headingUp, 15))
   }
-  drawNorthArrow(px, width, height, cx, cy, model.northDeg ?? 0, 12)
+  if (tx != null && ty != null) drawWcBadge(px, width, height, tx, ty)
   return px
 }
 

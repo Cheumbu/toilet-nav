@@ -137,11 +137,11 @@ export interface SketchLine {
 }
 
 export interface SketchRouteOverlay {
-  /** 지나온 경로(현재 위치 투영점까지) — 밝기 6 · 2px */
+  /** 지나온 경로(현재 위치 투영점까지) — 밝기 7 · 2px */
   passed: Array<[number, number]>
-  /** 앞으로 갈 경로 — 밝기 14 · 3px */
+  /** 앞으로 갈 경로 — 밝기 15 · 3px + 검정 헤일로 1px + 진행 방향 쉐브론 절단 */
   ahead: Array<[number, number]>
-  /** 다음 회전 지점(화면 좌표) — 선택 표시 */
+  /** 다음 회전 지점(화면 좌표) — 검정 원 + 밝기 15 링 */
   nextTurn: [number, number] | null
 }
 

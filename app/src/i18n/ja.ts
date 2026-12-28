@@ -167,6 +167,10 @@ export const ja: Record<MessageKey, string> = {
   dialLabelDest: '目的地まで',
   routeCheck: '経路確認',
   nearWord: 'まもなく到着',
+  // v0.7.1 #55093 — 略図1行凡例
+  legendYou: '現在地',
+  legendToilet: 'トイレ',
+  legendBoldRoute: '太線=経路',
 
   // v0.5.1 OS コンテキストメニュー(menuObject) ラベル — 32 UTF-8バイト以下
   menuRefresh: '更新',

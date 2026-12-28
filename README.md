@@ -148,6 +148,13 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
     banner on the phone when the glasses hit a missing key and immediate hint refresh on key save (F-14), off-route suspicion
     `경로 확인` with no auto reroute (F-12), roaming note and the `basic`-mode note stating 0 walking-route API calls — not 0
     network (F-19), hint text color 2 (F-17), loading offline-pack recommendation only on first run / no stored pack (F-16).
+    ⑪ **Map legibility (2안, #55093 · #55347 · #55221 · #55226)** — self marker is a filled arrowhead ▲ with a 1 px black halo
+    only with a fresh heading (heading-up) and switches to the double ring ◎ in north-up; the toilet is a 19×13 black `[WC]`
+    badge with 5×7 pixel letters; a 1-line legend in 5 languages (`▲ 나 · [WC] 화장실`, `◎` when north-up, `· 굵은 선=경로`
+    on routes) sits on the sketch notice / attribution line (≤ 572 px). Roads use real widths (`ROAD_WIDTH_M` ÷ `spanM / width`,
+    2–22 px): 2-pass casing (8/6/5) + dark surface (2/1, clean junctions) + dashed centre line (5) on wide majors; route
+    `ahead` = black halo + 15 · 3 px with black direction chevrons every 27 px; passed 7 · 2 px; circular `N` compass badge
+    at top-right (266,22) r=13 rotating with `northDeg` replaces the thin north arrow.
 
 ## Architecture
 
@@ -262,7 +269,7 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
   errors) — the app then says “No toilets within 1.5 km”. Hong Kong/Macau facilities are stored in the `cn` region packs (no
   separate `hk`/`mo` code). TMAP walking routes are Korea only (ORS works worldwide).
 - **Not yet verified on hardware:** Even Hub WebView location bridge, 4-bit sketch upload, G2 glyph wrapping, lock-screen
-  behaviour and `.ehpk` install. **v0.7.1 on-device check open:** location delay intermediate guidance (`위치 갱신 지연` · `위치 확인 중` · `위치 복구`), `여기서 ○○` transition, dial label (132 px), poor 10 m step · stationary distance freeze, `동의 철회` · key-setting banner · conditional loading notice. **v0.7.0 on-device check open:** push→poll transition while routing, 2 m feel · stationary hold · `잠시 멈춤`, route-mode sketch re-send frequency (O-1), arrival boundary round trips, 0 leaks after leaving/stopping the move screen. **v0.6.5 on-device check open:** walk with the move screen open without tapping — the remaining distance and dial numbers
+  behaviour and `.ehpk` install. **v0.7.1 on-device check open:** location delay intermediate guidance (`위치 갱신 지연` · `위치 확인 중` · `위치 복구`), `여기서 ○○` transition, dial label (132 px), poor 10 m step · stationary distance freeze, `동의 철회` · key-setting banner · conditional loading notice · map legibility (▲/◎ · `[WC]` · road width/casing/centre line · chevrons · `N` compass badge · 5-language legend). **v0.7.0 on-device check open:** push→poll transition while routing, 2 m feel · stationary hold · `잠시 멈춤`, route-mode sketch re-send frequency (O-1), arrival boundary round trips, 0 leaks after leaving/stopping the move screen. **v0.6.5 on-device check open:** walk with the move screen open without tapping — the remaining distance and dial numbers
   shrink every 2–3 m in straight and route mode (also when location pushes pause, via the 2 s backup poll).
   **v0.6.4 on-device check open:** save a key, pick `본인 키로 실제 도보 경로`, close and reopen the plugin — the radio stays on
   `본인 키로 실제 도보 경로` with the key panel open (and stays `기본 직선 안내` when that was the saved choice).

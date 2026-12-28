@@ -13,7 +13,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { validateEvenHubPageContainer } from '@evenrealities/even_hub_sdk'
 import type { DisplayFacility } from '../src/core/dedupe.ts'
-import type { RoadLine } from '../src/core/roads.ts'
+import { buildSketchModel, type RoadLine, type SketchModel } from '../src/core/roads.ts'
+import { COMPASS_CX, COMPASS_CY, COMPASS_R, renderSketchGray4, ROAD_CENTERLINE_V, ROAD_PX_MAX, ROAD_PX_MIN, ROAD_WIDTH_M, roadWidthPx, SKETCH_TARGET_MARGIN, WC_BADGE_H, WC_BADGE_W } from '../src/glasses/sketch.ts'
 import { RouteTracker } from '../src/core/routing/tracker.ts'
 import { RoutingManager } from '../src/core/routing/manager.ts'
 import { RoutingSettingsStore, createMemoryRoutingStorage } from '../src/core/routing/settings.ts'
@@ -24,6 +25,7 @@ import { LocationInputManager } from '../src/core/location/source.ts'
 import { DisplayHysteresis, NavigationEngine } from '../src/core/navigation/engine.ts'
 import { approachInstruction, approachParts, formatStepDistance } from '../src/core/routing/maneuver.ts'
 import { buildRouteMoveTexts } from '../src/glasses/route-view.ts'
+import { mapLegendText } from '../src/glasses/view.ts'
 import { CID, MOVE_DIAL_LABEL_Y, ToiletGlassesPlugin, toPagePayload, toSdkPage, type GlassesBridgeLike, type PageSpec } from '../src/glasses/plugin.ts'
 import { fitLinePx, textWidthPx } from '../src/glasses/metrics.ts'
 import { SUPPORTED_LANGUAGES, glassesLanguage, t, en } from '../src/i18n/index.ts'
@@ -1108,5 +1110,282 @@ describe('v0.7.1 F-07·F-12·F-14·F-16·F-17·F-19 — 최소 UX 복구 · 고�
     } finally {
       ;(globalThis as any).document = origDoc
     }
+  })
+})
+
+
+// =========================================================================== #55093·#55154 약도 마커·범례·도로 가독성
+describe('v0.7.1 #55093·#55347(2안) — 약도 마커(▲/◎ · [WC] 뱃지) · 1줄 범례 · 실제 도로폭/케이싱/중앙선/쉐브론/N 나침반', () => {
+  const W = 288
+  const H = 144
+  const CX = W / 2
+  const CY = H / 2
+  const CENTER = { lat: 35.1152, lon: 129.0422 }
+  const pxAt = (img: Uint8Array, x: number, y: number): number => img[Math.round(y) * W + Math.round(x)]
+  const eastTarget = (m: number) => ({ lat: CENTER.lat, lon: CENTER.lon + m / (Math.cos((CENTER.lat * Math.PI) / 180) * 111320) })
+  const baseModel = (over: Partial<Parameters<typeof buildSketchModel>[0]> = {}) =>
+    buildSketchModel({ center: CENTER, self: CENTER, target: eastTarget(30), lines: null, spanM: 300, ...over })
+
+  it('내 위치 — 신선한 heading(heading-up)이면 채워진 화살촉 ▲, north-up 이면 이중 링+중심점 ◎ (자동 전환)', () => {
+    const arrow = renderSketchGray4(baseModel({ headingDeg: 90 }))
+    const ring = renderSketchGray4(baseModel({ headingDeg: null }))
+    // heading-up — 채워진 화살촉(꼭지 위·밑변 넓음) + 밝기 15 + 검정 헤일로
+    expect(pxAt(arrow, CX, CY - 6)).toBe(15) // 꼭지
+    expect(pxAt(arrow, CX - 4, CY + 2)).toBe(15) // 채워진 몸통
+    expect(pxAt(arrow, CX - 2, CY)).toBe(15)
+    expect(pxAt(arrow, CX + 6, CY - 4)).toBe(0) // 삼각형 밖
+    expect(pxAt(arrow, CX, CY - 9)).toBe(0) // 헤일로(끝 위)
+    // north-up — 이중 링 + 중심점(가운데 링 사이가 비어 있다)
+    expect(pxAt(ring, CX, CY)).toBe(15) // 중심점
+    expect(pxAt(ring, CX - 2, CY)).toBe(0) // 링 사이 — 화살촉(채움)과 다르다
+    expect(pxAt(ring, CX - 3, CY)).toBe(15) // 안쪽 링
+    expect(pxAt(ring, CX - 6, CY)).toBe(15) // 바깥 링
+    expect(pxAt(ring, CX - 8, CY)).toBe(0) // 헤일로 밖
+    // 두 모양은 같은 좌표 집합이 아니다 — 0.5초에 구분되는 픽셀 차별화
+    let diff = 0
+    for (let y = CY - 9; y <= CY + 9; y++) for (let x = CX - 9; x <= CX + 9; x++) if (pxAt(arrow, x, y) !== pxAt(ring, x, y)) diff++
+    expect(diff).toBeGreaterThan(40)
+  })
+
+  it('[WC] 뱃지 — 검정 배경 + 밝은 1px 테두리 + 5×7 픽셀 글자(19×13px), 직선·경로 약도 공통', () => {
+    const lines: RoadLine[] = [{ classCode: 3, points: [[CENTER.lat, CENTER.lon - 0.0015], [CENTER.lat, CENTER.lon + 0.0015]] }]
+    const straight = buildSketchModel({ center: CENTER, self: CENTER, target: eastTarget(30), lines, spanM: 300, headingDeg: 90 })
+    const routeModel: SketchModel = { ...straight, route: { passed: [[20, 100], [80, 100]], ahead: [[144, 72], [250, 72]], nextTurn: null } }
+    const straightImg = renderSketchGray4(straight)
+    const routeImg = renderSketchGray4(routeModel)
+    const [tx, ty] = straight.target!
+    const x0 = Math.round(tx) - Math.floor(WC_BADGE_W / 2)
+    const y0 = Math.round(ty) - Math.floor(WC_BADGE_H / 2)
+    for (const img of [straightImg, routeImg]) {
+      expect(pxAt(img, x0, y0)).toBe(15) // 테두리
+      expect(pxAt(img, x0 + 18, y0 + 12)).toBe(15)
+      expect(pxAt(img, x0 - 1, y0)).toBe(0) // 헤일로
+      expect(pxAt(img, x0 + 2, y0 + 2)).toBe(0) // 검정 배경
+      expect(pxAt(img, x0 + 4, y0 + 3)).toBe(15) // W 첫 행 픽셀
+      expect(pxAt(img, x0 + 11, y0 + 3)).toBe(15) // C 첫 행 픽셀
+      expect(pxAt(img, x0 + 9, y0 + 3)).toBe(0) // 글자 사이 간격
+    }
+    // 경로선이 뱃지 아래를 지나가도 뱃지가 위에 올라와 동일하게 보인다
+    for (let dy = 0; dy < WC_BADGE_H; dy++) for (let dx = 0; dx < WC_BADGE_W; dx++) expect(pxAt(routeImg, x0 + dx, y0 + dy)).toBe(pxAt(straightImg, x0 + dx, y0 + dy))
+  })
+
+  it('내 위치 헤일로 — 도로 위에서도 표식 주변이 1px 검정(0)으로 분리된다', () => {
+    // heading 90°(heading-up) 회전으로 남북 도로가 화면에서 수평으로 중심을 지난다
+    const lines: RoadLine[] = [{ classCode: 3, points: [[CENTER.lat - 0.002, CENTER.lon], [CENTER.lat + 0.002, CENTER.lon]] }]
+    const m = baseModel({ lines, headingDeg: 90 })
+    const img = renderSketchGray4(m)
+    // 도로 안쪽 노면(2) 또는 중앙 점선(5) 위에서 화살촉 헤일로가 도로를 지운 자리는 0
+    expect([2, ROAD_CENTERLINE_V]).toContain(pxAt(img, CX - 40, CY))
+    expect([2, ROAD_CENTERLINE_V]).toContain(pxAt(img, CX + 40, CY))
+    expect(pxAt(img, CX - 4, CY)).toBe(0) // 화살촉 바깥 1px 헤일로 자리 — 도로를 지웠다
+    expect(pxAt(img, CX + 4, CY)).toBe(0)
+    expect(pxAt(img, CX - 5, CY)).toBe(0) // 아래로 넓어지는 화살촉(dy=1 반폭 4)의 헤일로
+    expect([2, ROAD_CENTERLINE_V]).toContain(pxAt(img, CX - 6, CY)) // 헤일로 밖 도로는 그대로
+    expect([2, ROAD_CENTERLINE_V]).toContain(pxAt(img, CX + 6, CY))
+  })
+
+  it('#55347(2안) 실제 도로폭(m→px) 비례 — spanM·classCode 별 픽셀 폭이 비례해 줄고 2~22px 로 클램프된다', () => {
+    // 폭 매핑: classCode(1 motorway 22m · 2 trunk 18m · 3 primary 14m · 4 secondary 10m · 5 tertiary 7m · 11~15 link 6~4m)
+    expect(ROAD_WIDTH_M[1]).toBe(22)
+    expect(ROAD_WIDTH_M[3]).toBe(14)
+    expect(ROAD_WIDTH_M[5]).toBe(7)
+    expect(ROAD_WIDTH_M[15]).toBe(4)
+    const m300 = 300 / W
+    const m1000 = 1000 / W
+    expect(roadWidthPx(1, m300)).toBeCloseTo(21.1, 1)
+    expect(roadWidthPx(3, m300)).toBeCloseTo(13.4, 1)
+    expect(roadWidthPx(5, m300)).toBeCloseTo(6.7, 1)
+    expect(roadWidthPx(15, m300)).toBeCloseTo(3.8, 1)
+    expect(roadWidthPx(3, m1000)).toBeCloseTo(4.0, 1)
+    expect(roadWidthPx(1, m1000)).toBeCloseTo(6.3, 1)
+    expect(roadWidthPx(15, 5000 / W)).toBe(ROAD_PX_MIN) // 클램프 하한 2px
+    expect(roadWidthPx(1, 50 / W)).toBe(ROAD_PX_MAX) // 클램프 상한 22px
+    // 렌더 픽셀 폭 — spanM 300 vs 1000 에서 class 1·3·15 의 실제 도로 픽셀 수가 비례해 줄어든다 (마커·나침반 없는 순수 도로)
+    const render = (classCode: number, spanM: number) => {
+      const lines: RoadLine[] = [{ classCode: classCode as RoadLine['classCode'], points: [[CENTER.lat - 0.02, CENTER.lon], [CENTER.lat + 0.02, CENTER.lon]] }]
+      const m = buildSketchModel({ center: CENTER, lines, spanM, headingDeg: null })
+      return renderSketchGray4(m)
+    }
+    const widthAt = (img: Uint8Array) => {
+      let n = 0
+      for (let x = CX - 25; x <= CX + 25; x++) if (pxAt(img, x, 30) !== 0) n++
+      return n
+    }
+    // span 300: 22m→21px, 14m→13px, 4m→4px · span 1000: 22m→6px, 14m→4px, 4m→2px
+    expect(widthAt(render(1, 300))).toBe(21)
+    expect(widthAt(render(3, 300))).toBe(13)
+    expect(widthAt(render(15, 300))).toBe(4)
+    expect(widthAt(render(1, 1000))).toBe(6)
+    expect(widthAt(render(3, 1000))).toBe(4)
+    expect(widthAt(render(15, 1000))).toBe(2)
+  })
+
+  it('#55347 2-pass 케이싱 + 중앙선 — 바깥 경계(큰길 8·일반 6·골목 5) + 안쪽 노면(큰길 2·일반 1) 파내기, 넓은 큰길만 중앙 점선(5)', () => {
+    const render = (classCode: number) => {
+      const lines: RoadLine[] = [{ classCode: classCode as RoadLine['classCode'], points: [[CENTER.lat - 0.02, CENTER.lon], [CENTER.lat + 0.02, CENTER.lon]] }]
+      const img = renderSketchGray4(buildSketchModel({ center: CENTER, lines, spanM: 300, headingDeg: null }))
+      let lo = CX
+      let hi = CX
+      for (let x = CX - 25; x <= CX + 25; x++) if (pxAt(img, x, 30) !== 0) { lo = Math.min(lo, x); hi = Math.max(hi, x) }
+      const dashRows = (() => { let n = 0; for (let y = 10; y < 134; y++) if (pxAt(img, CX, y) === ROAD_CENTERLINE_V) n++; return n })()
+      return { img, lo, hi, dashRows }
+    }
+    // 큰길(primary 14m → 13px): 케이싱 8 이 양쪽 가장자리 1px · 안쪽 노면 2 · 중앙 점선 5(4선/8공백)
+    const major = render(3)
+    expect(major.hi - major.lo + 1).toBe(13)
+    expect(pxAt(major.img, major.lo, 30)).toBe(8)
+    expect(pxAt(major.img, major.hi, 30)).toBe(8)
+    expect(pxAt(major.img, major.lo + 1, 30)).toBe(2) // 안쪽 노면(파내기)
+    expect(pxAt(major.img, major.hi - 1, 30)).toBe(2)
+    expect(major.dashRows).toBeGreaterThan(30) // 점선 행 수(대략 4/12 비율)
+    expect(major.dashRows).toBeLessThan(55)
+    // 일반(tertiary 7m → 7px): 케이싱 6 · 안쪽 1 · 점선 없음(pxW < 10)
+    const general = render(5)
+    expect(general.hi - general.lo + 1).toBe(7)
+    expect(pxAt(general.img, general.lo, 30)).toBe(6)
+    expect(pxAt(general.img, general.hi, 30)).toBe(6)
+    expect(pxAt(general.img, CX, 30)).toBe(1)
+    expect(general.dashRows).toBe(0)
+    // 램프·골목(link 15 = 4m → 4px): 케이싱 5 · 안쪽 1 (innerW 1.64 ≥ 1.2)
+    const minor = render(15)
+    expect(minor.hi - minor.lo + 1).toBe(4)
+    expect(pxAt(minor.img, minor.lo, 30)).toBe(5)
+    expect(pxAt(minor.img, minor.hi, 30)).toBe(5)
+    expect(pxAt(minor.img, minor.lo + 1, 30)).toBe(1)
+    expect(minor.dashRows).toBe(0)
+    // spanM 1000 의 큰길(pxW 4.0 → innerW 1.8 → 2px) — 노면 파내기 유지, 점선은 없음
+    const far = renderSketchGray4(buildSketchModel({ center: CENTER, lines: [{ classCode: 3, points: [[CENTER.lat - 0.05, CENTER.lon], [CENTER.lat + 0.05, CENTER.lon]] }], spanM: 1000, headingDeg: null }))
+    let nonzero = 0
+    for (let x = CX - 10; x <= CX + 10; x++) if (pxAt(far, x, 30) !== 0) nonzero++
+    expect(nonzero).toBe(4)
+    expect(pxAt(far, CX, 30)).toBe(2) // 안쪽 노면
+  })
+
+  it('#55347 교차로 2-pass — 같은 큰길끼리 교차할 때 내부에 케이싱 교차선이 남지 않고 노면이 매끈히 이어진다', () => {
+    const lines: RoadLine[] = [
+      { classCode: 3, points: [[CENTER.lat, CENTER.lon - 0.0012], [CENTER.lat, CENTER.lon + 0.0012]] }, // 가로
+      { classCode: 3, points: [[CENTER.lat - 0.0012, CENTER.lon], [CENTER.lat + 0.0012, CENTER.lon]] }, // 세로
+    ]
+    const img = renderSketchGray4(buildSketchModel({ center: CENTER, lines, spanM: 300, headingDeg: null }))
+    // 중심 내부(안쪽 노면 9×9)는 노면 2 또는 중앙 점선 5 뿐 — 밝은 케이싱 8 이 교차선처럼 남지 않는다
+    for (let dy = -4; dy <= 4; dy++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const v = pxAt(img, CX + dx, CY + dy)
+        expect([2, ROAD_CENTERLINE_V], `(${dx},${dy})=${v}`).toContain(v)
+      }
+    }
+    // 바깥 경계(8)는 십자 실루엣 외곽(안쪽 노면 밴드 바깥)에만 남는다
+    expect(pxAt(img, CX - 8, CY - 6)).toBe(8) // 가로 팔 위쪽 경계
+    expect(pxAt(img, CX + 8, CY - 6)).toBe(8)
+    expect(pxAt(img, CX - 8, CY + 6)).toBe(8) // 가로 팔 아래쪽 경계
+    expect(pxAt(img, CX - 6, CY - 8)).toBe(8) // 세로 팔 왼쪽 경계
+    expect(pxAt(img, CX + 6, CY - 8)).toBe(8)
+    expect(pxAt(img, CX - 6, CY + 8)).toBe(8) // 세로 팔 오른쪽 경계
+    // 십자 바깥(모서리)은 비어 있다
+    expect(pxAt(img, CX - 8, CY - 8)).toBe(0)
+    expect(pxAt(img, CX + 8, CY + 8)).toBe(0)
+  })
+
+  it('#55347 ahead — 밝기 15 · 두께 3px + 양옆 1px 검정 헤일로 + 쉐브론 절단(27px 간격) · passed 7·2px · nextTurn 링', () => {
+    const m: SketchModel = {
+      mode: 'roads', width: W, height: H, spanM: 300, mPerPx: 300 / W, lines: [], target: null, self: null,
+      route: { passed: [[60, 40], [60, 100]], ahead: [[200, 40], [200, 100]], nextTurn: [240, 60] },
+    }
+    const img = renderSketchGray4(m)
+    // ahead(세로 x=200, y=40..100) — y=48(쉐브론 밖) 가로 단면: 헤일로 198,202 · 밝기 15 199..201
+    expect(pxAt(img, 198, 48)).toBe(0)
+    expect(pxAt(img, 199, 48)).toBe(15)
+    expect(pxAt(img, 200, 48)).toBe(15)
+    expect(pxAt(img, 201, 48)).toBe(15)
+    expect(pxAt(img, 202, 48)).toBe(0)
+    // 쉐브론 절단 — 첫 18px 지점(꼭지 y=40+18+3=61), 27px 간격(다음 꼭지 y=88)
+    expect(pxAt(img, 200, 61)).toBe(0) // 꼭지
+    expect(pxAt(img, 199, 60)).toBe(0) // 왼팔
+    expect(pxAt(img, 201, 60)).toBe(0) // 오른팔
+    expect(pxAt(img, 200, 58)).toBe(15) // 절단 위는 그대로
+    expect(pxAt(img, 200, 70)).toBe(15) // 절단 사이는 그대로
+    expect(pxAt(img, 200, 88)).toBe(0) // 27px 뒤 다음 쉐브론 꼭지
+    // passed(x=60) — 밝기 7 · 두께 2px
+    expect(pxAt(img, 60, 60)).toBe(7)
+    expect(pxAt(img, 61, 60)).toBe(7)
+    expect(pxAt(img, 62, 60)).toBe(0)
+    // nextTurn(240,60) — 검정 원 + 밝기 15 링
+    expect(pxAt(img, 240, 60)).toBe(0)
+    expect(pxAt(img, 240 - 3, 60)).toBe(15)
+    expect(pxAt(img, 240 + 3, 60)).toBe(15)
+    // ahead 가 굵어진 도로(큰길 13px: 케이싱 8·노면 2·점선 5)를 가로지를 때도 헤일로가 도로를 지운다
+    const roadLines: RoadLine[] = [{ classCode: 3, points: [[CENTER.lat - 0.02, CENTER.lon], [CENTER.lat + 0.02, CENTER.lon]] }]
+    const roadBase = buildSketchModel({ center: CENTER, lines: roadLines, spanM: 300, headingDeg: null })
+    const m2: SketchModel = { ...roadBase, route: { passed: [], ahead: [[120, 60], [260, 60]], nextTurn: null } }
+    const img2 = renderSketchGray4(m2)
+    expect(pxAt(img2, 144, 57)).not.toBe(0) // ahead 밖 — 도로(노면 2/점선 5)
+    expect(pxAt(img2, 144, 58)).toBe(0) // 헤일로(위) — 도로를 지웠다
+    expect(pxAt(img2, 144, 59)).toBe(15)
+    expect(pxAt(img2, 144, 60)).toBe(15)
+    expect(pxAt(img2, 144, 61)).toBe(15)
+    expect(pxAt(img2, 144, 62)).toBe(0) // 헤일로(아래)
+    expect(pxAt(img2, 144, 63)).not.toBe(0) // ahead 밖 도로
+  })
+
+  it('#55221·#55226 우상단 원형 `N` 나침반 뱃지 — (266,22) r=13, 검정 배경 + 링 9 + 북쪽 침 15 + 남쪽 꼬리 6 + 5×5 픽셀 N', () => {
+    const img = renderSketchGray4(baseModel({ headingDeg: null })) // northDeg 0
+    expect([COMPASS_CX, COMPASS_CY, COMPASS_R]).toEqual([266, 22, 13])
+    expect(pxAt(img, COMPASS_CX, COMPASS_CY)).not.toBe(0) // 침이 중심을 지난다
+    expect(pxAt(img, COMPASS_CX, COMPASS_CY - 6)).toBe(15) // 북쪽 침
+    expect(pxAt(img, COMPASS_CX, COMPASS_CY + 6)).toBe(6) // 남쪽 꼬리
+    expect(pxAt(img, COMPASS_CX - 12, COMPASS_CY)).toBe(9) // 테두리 링
+    expect(pxAt(img, COMPASS_CX + 12, COMPASS_CY)).toBe(9)
+    expect(pxAt(img, COMPASS_CX - 3, COMPASS_CY - 12)).toBe(0) // N 백킹(검정 7×7)
+    expect(pxAt(img, COMPASS_CX - 2, COMPASS_CY - 14)).toBe(15) // N 글자 왼쪽 위(264,8)
+    expect(pxAt(img, COMPASS_CX + 2, COMPASS_CY - 14)).toBe(15) // N 글자 오른쪽 위(268,8)
+    expect(pxAt(img, COMPASS_CX, COMPASS_CY - 12)).toBe(15) // N 가운데(266,10)
+    // 뱃지 밖 1px 여유(검정) — (266,22-14) 위는 배경
+    expect(pxAt(img, COMPASS_CX, COMPASS_CY - 15)).toBe(0)
+  })
+
+  it('1줄 범례 — 실제 기호(▲ heading-up / ◎ north-up)와 모드(굵은 선=경로)에 맞춰 5개 국어, 572px 이내·잘림 0', () => {
+    expect(mapLegendText('ko', { arrow: true, route: false })).toBe('▲ 나 · [WC] 화장실')
+    expect(mapLegendText('ko', { arrow: false, route: true })).toBe('◎ 나 · [WC] 화장실 · 굵은 선=경로')
+    expect(mapLegendText('en', { arrow: true, route: true })).toBe('▲ You · [WC] Toilet · Bold=Route')
+    for (const lang of SUPPORTED_LANGUAGES) {
+      const l = glassesLanguage(lang)
+      for (const arrow of [true, false]) {
+        for (const route of [false, true]) {
+          const s = mapLegendText(lang, { arrow, route })
+          expect(textWidthPx(s), `${lang}/${arrow}/${route}: ${s}`).toBeLessThanOrEqual(572)
+          expect(fitLinePx(s, 572), `${lang}/${arrow}/${route}`).toBe(s)
+        }
+        // 경로 모드 안내 줄: 출처 + 범례 ≤ 572 (두 provider 모두)
+        for (const prov of ['routeAttributionOrs', 'routeAttributionTmap'] as const) {
+          const combined = `${t(l, prov)} · ${mapLegendText(lang, { arrow, route: true })}`
+          expect(textWidthPx(combined), `${lang}/${prov}: ${combined}`).toBeLessThanOrEqual(572)
+          expect(fitLinePx(combined, 572)).toBe(combined)
+        }
+        // 직선 모드 안내 줄: 약도 고지 + 범례 ≤ 572 (도로 없음 변형 포함)
+        for (const disc of ['sketchDisclaimer', 'sketchDisclaimerNoRoads'] as const) {
+          const combined = `${t(l, disc)} · ${mapLegendText(lang, { arrow, route: false })}`
+          expect(textWidthPx(combined), `${lang}/${disc}`).toBeLessThanOrEqual(572)
+          expect(fitLinePx(combined, 572)).toBe(combined)
+        }
+      }
+    }
+  })
+
+  it('플러그인 이동 화면 — 직선 범례(▲ 나 · [WC] 화장실)·경로 범례(굵은 선=경로) · heading 없으면 ◎ 로 자동 전환', async () => {
+    const s = await setup()
+    await toMove(s.plugin)
+    expect(textOf(s.plugin.buildSpec(), 'bodyInfo')).toContain('약도 · 안내 아님 · ▲ 나 · [WC] 화장실')
+    expect(s.plugin.snapshot().sketchAnchorKey).not.toBeNull()
+    expect(await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('routed')
+    await sleep(10)
+    const bi = textOf(s.plugin.buildSpec(), 'bodyInfo').split('\n')
+    expect(bi[1]).toBe('ORS · OSM 도보경로 · ▲ 나 · [WC] 화장실 · 굵은 선=경로')
+    expect(bi[1].length).toBeGreaterThan(0)
+    expectValidPage(s.plugin)
+    // heading 이 없는 기기(north-up) → ◎ 기호로 범례 자동 전환(가짜 방향 표시 없음)
+    const s2 = await setup({ initialLocation: withAcc({ latitude: BASE.lat, longitude: BASE.lon, timestamp: NOW0 }) })
+    await toMove(s2.plugin)
+    expect(textOf(s2.plugin.buildSpec(), 'bodyInfo')).toContain('약도 · 안내 아님 · ◎ 나 · [WC] 화장실')
+    expect((s2.plugin as any).sketch?.headingDeg).toBeNull()
   })
 })

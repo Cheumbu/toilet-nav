@@ -167,6 +167,10 @@ export const zhHant: Record<MessageKey, string> = {
   dialLabelDest: '距目的地',
   routeCheck: '確認路線',
   nearWord: '即將抵達',
+  // v0.7.1 #55093 — 示意圖1行圖例
+  legendYou: '我的位置',
+  legendToilet: '廁所',
+  legendBoldRoute: '粗線=路線',
 
   // v0.5.1 OS 內容選單(menuObject) 標籤 — 32 UTF-8 位元組以下
   menuRefresh: '重新整理',

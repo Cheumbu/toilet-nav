@@ -200,7 +200,7 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     const info = textOf(spec, 'bodyInfo').split('\n')
     expect(info[0]).toBe('운영시간상 열림')
     expect(info[1]).toMatch(/^도착까지 [█▁]{20}$/)
-    expect(info[2]).toBe('약도 · 안내 아님')
+    expect(info[2]).toBe('약도 · 안내 아님 · ▲ 나 · [WC] 화장실') // v0.7.1 #55093 — 약도 1줄 범례
     expect(textOf(spec, 'hintMove')).toBe('탭: 키 안내')
     // 밝기 위계 4/3/2/1
     expect(spec.texts.find((x) => x.name === 'dirWord')!.textColor).toBe(4)

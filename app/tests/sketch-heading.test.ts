@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildSketchModel, sketchSpanForDistance, type RoadLine } from '../src/core/roads.ts'
-import { clampToView, clipSegment, packGray4, renderSketchGray4, SKETCH_LEVELS } from '../src/glasses/sketch.ts'
+import { clampToView, clipSegment, COMPASS_CX, COMPASS_CY, packGray4, renderSketchGray4, SKETCH_TARGET_MARGIN, WC_BADGE_H, WC_BADGE_W } from '../src/glasses/sketch.ts'
 
 const W = 288
 const H = 144
@@ -88,17 +88,20 @@ describe('선분 클리핑 — 회전 후 화면을 가로지르는 도로', () 
     expect(northUp.lines).toHaveLength(1)
     expect(Math.abs(northUp.lines[0].px[0][0])).toBeGreaterThan(W) // 끝점은 화면 밖
     const imgNorth = renderSketchGray4(northUp)
-    // north-up: y ≈ 72 - 58 = 14 에 도로가 가로지른다
+    // north-up: y ≈ 72 - 58 = 14 에 도로가 가로지른다 — v0.7.1 #55347 2안: 큰길은 케이싱 8 · 노면 2 · 중앙 점선 5
     let northRoadPixels = 0
-    for (let x = 0; x < W; x++) if (px(imgNorth, x, 14) === SKETCH_LEVELS[3] || px(imgNorth, x, 15) === SKETCH_LEVELS[3]) northRoadPixels++
+    for (let x = 0; x < W; x++) {
+      let hit = false
+      for (let y = 6; y <= 22; y++) if (px(imgNorth, x, y) === 8) hit = true // 경계 케이싱(밝기 8)
+      if (hit) northRoadPixels++
+    }
     expect(northRoadPixels).toBeGreaterThan(W / 2)
     // heading 30° 로 비스듬히 돌면 같은 도로가 화면 왼쪽 위를 대각선으로 가로지른다 (끝점은 여전히 화면 밖)
     const rotated = buildSketchModel({ center: CENTER, self: CENTER, target: lineEast(CENTER, 50), lines: [road], spanM: 300, headingDeg: 30 })
     expect(rotated.mode).toBe('roads')
     const imgRot = renderSketchGray4(rotated)
-    const roadLevel = SKETCH_LEVELS[3]
     let roadPixels = 0
-    for (const v of imgRot) if (v === roadLevel) roadPixels++
+    for (const v of imgRot) if (v === 8) roadPixels++ // 케이싱(8) 픽셀
     expect(roadPixels).toBeGreaterThan(40)
   })
 
@@ -116,21 +119,39 @@ describe('표식 분리 · 점선 · 북쪽 표식', () => {
   const model = buildSketchModel({ center: CENTER, self: CENTER, target, lines: null, spanM: 300 })
   const img = renderSketchGray4(model)
 
-  it('내 위치 ◎ 13×13px — 고리(밝기 12)+중심점(14), 반지름 6px 밖은 비어 있다', () => {
-    expect(px(img, CX - 6, CY)).toBe(12) // 고리
-    expect(px(img, CX, CY)).toBe(14) // 중심점
-    expect(px(img, CX - 7, CY)).toBe(0) // 13px 밖
-    expect(px(img, CX + 7, CY)).not.toBe(12) // 시설 쪽(+x)은 점선이 시작될 수 있다 — 고리(12)는 아니다
-    expect(px(img, CX, CY - 7)).toBe(0)
+  it('v0.7.1 #55093 — 내 위치(north-up) ◎ 이중 링 + 중심점(밝기 15) + 1px 검정 헤일로', () => {
+    expect(px(img, CX, CY)).toBe(15) // 중심점
+    expect(px(img, CX - 3, CY)).toBe(15) // 안쪽 링
+    expect(px(img, CX - 2, CY)).toBe(0) // 두 링 사이
+    expect(px(img, CX - 6, CY)).toBe(15) // 바깥 링
+    expect(px(img, CX - 7, CY)).toBe(0) // 링 밖(헤일로)
+    expect(px(img, CX - 8, CY)).toBe(0)
+    expect(px(img, CX, CY - 6)).toBe(15)
+    expect(px(img, CX, CY - 8)).toBe(0)
   })
 
-  it('시설 ◆ 13×13px — 밝기 15 마름모, 대각 모서리는 비어 있다', () => {
+  it('v0.7.1 #55093 — 화장실 [WC] 뱃지 19×13px: 검정 배경 + 밝은 1px 테두리 + 5×7 픽셀 글자 W·C', () => {
     const [tx, ty] = model.target!
-    expect(px(img, tx, ty)).toBe(15)
-    expect(px(img, tx + 5, ty)).toBe(15) // |dx|=5 ≤ 6
-    expect(px(img, tx + 4, ty + 2)).toBe(15) // 6 ≤ 6
-    expect(px(img, tx + 4, ty + 3)).toBe(0) // 7 > 6 — 마름모 밖
-    expect(px(img, tx + 3, ty - 4)).toBe(0)
+    const x0 = Math.round(tx) - Math.floor(WC_BADGE_W / 2)
+    const y0 = Math.round(ty) - Math.floor(WC_BADGE_H / 2)
+    expect([WC_BADGE_W, WC_BADGE_H]).toEqual([19, 13])
+    // 밝은 1px 테두리 네 모서리
+    expect(px(img, x0, y0)).toBe(15)
+    expect(px(img, x0 + 18, y0)).toBe(15)
+    expect(px(img, x0, y0 + 12)).toBe(15)
+    expect(px(img, x0 + 18, y0 + 12)).toBe(15)
+    // 1px 검정 헤일로 + 검정 배경
+    expect(px(img, x0 - 1, y0)).toBe(0)
+    expect(px(img, x0 + 2, y0 + 2)).toBe(0)
+    // 글자 W 첫 행 `10001` → x0+4·x0+8 에 밝음, 가운데 빈칸
+    expect(px(img, x0 + 4, y0 + 3)).toBe(15)
+    expect(px(img, x0 + 8, y0 + 3)).toBe(15)
+    expect(px(img, x0 + 6, y0 + 3)).toBe(0)
+    // 글자 사이 1px 간격
+    expect(px(img, x0 + 9, y0 + 3)).toBe(0)
+    // 글자 C 첫 행 `01110` → x0+11..+13 밝음
+    expect(px(img, x0 + 11, y0 + 3)).toBe(15)
+    expect(px(img, x0 + 10, y0 + 3)).toBe(0)
   })
 
   it('연결선은 실선이 아니라 2px 점선(6px 간격)이다', () => {
@@ -143,32 +164,39 @@ describe('표식 분리 · 점선 · 북쪽 표식', () => {
     expect(px(img, CX + 18, CY)).toBe(8)
   })
 
-  it('북쪽 표식은 heading 에 따라 함께 회전한다 — north-up 은 위, heading 180° 는 아래', () => {
+  it('v0.7.1 #55221·#55226 — 우상단 원형 `N` 나침반 뱃지가 northDeg 에 따라 회전한다(북=위/아래/왼쪽)', () => {
     const up = renderSketchGray4(buildSketchModel({ center: CENTER, self: CENTER, target, lines: null, spanM: 300, headingDeg: null }))
-    let upHit = 0
-    for (let y = CY - 63; y <= CY - 50; y++) if (px(up, CX, y) === 12) upHit++
-    expect(upHit).toBeGreaterThan(0)
+    // northDeg 0 — 북쪽 침(15)이 위, 남쪽 꼬리(6)가 아래, 테두리 링 9, 북쪽 테두리 위 5×5 픽셀 N(15)
+    expect(px(up, COMPASS_CX, COMPASS_CY - 6)).toBe(15)
+    expect(px(up, COMPASS_CX, COMPASS_CY + 6)).toBe(6)
+    expect(px(up, COMPASS_CX - 12, COMPASS_CY)).toBe(9)
+    expect(px(up, COMPASS_CX - 3, COMPASS_CY - 12)).toBe(0) // N 백킹(검정 7×7)이 북쪽 고리를 덮는다
+    expect(px(up, COMPASS_CX - 2, COMPASS_CY - 14)).toBe(15) // N 글자 왼쪽 위 픽셀 (264,8)
+    // heading 180° → northDeg 180: 북쪽 침이 아래
     const down = renderSketchGray4(buildSketchModel({ center: CENTER, self: CENTER, target, lines: null, spanM: 300, headingDeg: 180 }))
-    let downHit = 0
-    for (let y = CY + 50; y <= CY + 63; y++) if (px(down, CX, y) === 12) downHit++
-    expect(downHit).toBeGreaterThan(0)
-    // heading 90°(동쪽을 봄) → 북쪽은 왼쪽
+    expect(px(down, COMPASS_CX, COMPASS_CY + 6)).toBe(15)
+    expect(px(down, COMPASS_CX, COMPASS_CY - 6)).toBe(6)
+    expect(px(down, COMPASS_CX, COMPASS_CY - 12)).toBe(9) // 북쪽 고리는 이제 보인다(N 는 아래로)
+    // heading 90°(동쪽을 봄) → northDeg 270: 북쪽 침이 왼쪽
     const left = renderSketchGray4(buildSketchModel({ center: CENTER, self: CENTER, target, lines: null, spanM: 300, headingDeg: 90 }))
-    let leftHit = 0
-    for (let x = CX - 63; x <= CX - 50; x++) if (px(left, x, CY) === 12) leftHit++
-    expect(leftHit).toBeGreaterThan(0)
+    expect(px(left, COMPASS_CX - 6, COMPASS_CY)).toBe(15)
+    expect(px(left, COMPASS_CX + 6, COMPASS_CY)).toBe(6)
   })
 
-  it('화면 밖 시설은 경계 방향으로 당겨 ◆ 표식을 붙인다', () => {
+  it('화면 밖 시설은 경계 방향으로 당겨 [WC] 뱃지를 붙인다(여백 12px)', () => {
     const farTarget = lineEast(CENTER, 250) // span 300 → 240px 오른쪽 → 화면 밖
     const m = buildSketchModel({ center: CENTER, self: CENTER, target: farTarget, lines: null, spanM: 300 })
     expect(m.target![0]).toBeGreaterThan(W)
     const rendered = renderSketchGray4(m)
-    const [cx2, cy2] = clampToView(m.target![0], m.target![1], W, H, CX, CY)
-    expect(cx2).toBe(W - 1 - 8)
+    const [cx2, cy2] = clampToView(m.target![0], m.target![1], W, H, CX, CY, SKETCH_TARGET_MARGIN)
+    expect(cx2).toBe(W - 1 - SKETCH_TARGET_MARGIN)
     expect(cy2).toBe(CY)
-    expect(px(rendered, cx2, cy2)).toBe(15) // 경계 ◆
-    expect(px(rendered, W - 2, CY)).toBe(0) // 화면 밖으로 넘어가지 않는다
+    const x0 = cx2 - Math.floor(WC_BADGE_W / 2)
+    const y0 = cy2 - Math.floor(WC_BADGE_H / 2)
+    expect(px(rendered, x0, y0)).toBe(15) // 뱃지 테두리
+    expect(px(rendered, x0 + 18, y0)).toBe(15)
+    expect(px(rendered, x0 - 1, cy2)).toBe(0) // 헤일로
+    expect(px(rendered, cx2 + 10, cy2)).toBe(0) // 뱃지 밖 — 화면 밖으로 넘어가지 않는다
   })
 
   it('점 약도 fallback (도로선 없음) — 반경 링(4) + 표식 유지', () => {

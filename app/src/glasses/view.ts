@@ -373,6 +373,18 @@ export function arrivalLabel(state: ReturnType<typeof arrivalState>, lang: strin
   return t(l, 'approaching')
 }
 
+/**
+ * v0.7.1 #55093 — 약도 1줄 범례(5개 국어). 실제 그려진 기호와 정확히 맞춘다:
+ *  ㆍ`arrow=true`(신선한 heading·heading-up) → 채워진 화살촉 `▲` / `false`(north-up) → 이중 링+중심점 `◎`
+ *  ㆍ화장실은 항상 `[WC]` 배지 · `route=true`(도보 경로 모드)면 `굵은 선=경로` 를 덧붙인다.
+ */
+export function mapLegendText(lang: string, opts: { arrow: boolean; route: boolean }): string {
+  const l = glassesLanguage(lang)
+  const symbol = opts.arrow ? '▲' : '◎'
+  const base = `${symbol} ${t(l, 'legendYou')} · [WC] ${t(l, 'legendToilet')}`
+  return opts.route ? `${base} · ${t(l, 'legendBoldRoute')}` : base
+}
+
 /** 진행 막대 — 이동 시작 거리 대비 남은 비율(█ 채움 / ▁ 빈칸, SDK 미지원 ░▓ 금지). 없으면 null */
 export function progressLine(entry: DisplayEntry, opts: ViewOpts): string | null {
   const lang = viewLang(opts)

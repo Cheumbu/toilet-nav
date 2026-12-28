@@ -37,7 +37,7 @@ app/src/
   glasses/
     text-guard.ts       G2 text budget: ~26 latin units / ~13 CJK full-width per line, 999 UTF-8 bytes, no emoji
     view.ts             list / detail / navigate strings (pure functions)
-    sketch.ts           288×144 4-bit grayscale sketch (2 pixels per byte = 20,736 B), segment clipping, markers, north arrow
+    sketch.ts           288×144 4-bit grayscale sketch (2 pixels per byte = 20,736 B), segment clipping, Smart A markers (▲/◎ + [WC]), real-width 2-pass casing + centre line, route chevrons, circular N compass badge
     dial.ts             132×144 4-bit move dial — 16-direction pixel arrow mask cache + pixel distance text (9,504 B)
     loading-art.ts      96×110 4-bit loading 1안 art (v0.5.3) — pin ring + teardrop tail, restroom pictogram, divider, floor ripples (5,280 B)
     metrics.ts          measured-width text engine (G2 font advance table from @evenrealities/pretext 0.1.4)
@@ -122,9 +122,15 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
 8. **Road sketch** — lazy fetch: position → tile `t{a}_{b}` → bundle `b{a//10}_{b//10}` → download that one bundle from
    `roads/kr/manifest.json` and decode only the tile(s) needed. Coordinates are rotated around the centre by the heading
    (heading-up) and every road segment is clipped to the screen rectangle (Liang–Barsky), so lines whose end points are far
-   off-screen still cross the view. Span auto-scales with distance (× 4, 300–1000 m). Self ◎ and facility ◆ are 13×13 px
-   markers joined by a 2 px dotted line; an off-screen facility is pinned to the screen edge. If anything fails (no road data,
-   network error), the screen falls back to a point sketch on the same canvas.
+   off-screen still cross the view. Span auto-scales with distance (× 4, 300–1000 m). v0.7.1 (#55093 · #55347 2안): the
+   self marker is a filled arrowhead ▲ (1 px black halo) with a fresh heading (heading-up) and falls back to the double ring ◎
+   in north-up; the toilet is a 19×13 black `[WC]` badge with a bright border and 5×7 pixel letters, joined by a 2 px dotted
+   line in straight mode; an off-screen facility is pinned to the screen edge (12 px inset). A one-line legend in 5 languages
+   sits on the sketch notice / attribution line. Roads use real widths (`ROAD_WIDTH_M` ÷ `spanM / width`, clamped 2–22 px):
+   Pass 1 curb casing (8/6/5), Pass 2 dark road surface (2/1, force overwrite — clean junctions), dashed centre line (5) on
+   wide majors (pxW ≥ 10). Route ahead = 5 px black halo under 15 · 3 px with black chevrons every 27 px; passed = 7 · 2 px;
+   next-turn ring with black disc halo; circular `N` compass badge at (266,22) r=13 replaces the old thin arrow. If anything
+   fails (no road data, network error), the screen falls back to a point sketch on the same canvas.
 9. **Overseas road sketch (v0.5.2)** — outside Korea: saved offline road pack (`roads/regions/`, IndexedDB `toilet-nav-offline-roads`,
    50 MiB) → OpenFreeMap live z13 (`tiles.openfreemap.org`, 1–4 tiles per sketch, concurrency ≤ 2, parsed with `pbf` +
    `@mapbox/vector-tile`, 20 MiB LRU layer `ofm`, generation + AbortSignal) when the automatic road layer is on (`tn.roads.v1.autoLive`)
@@ -213,6 +219,16 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
     +10 m, approach wording, arrival enter ≤ 20 m + acc ok + route remaining ≤ 32 m (2 fixes) / exit > 32 m, ratio
     correction `remaining = totalM × (1 − alongM / geometryTotalM)`. Auto-reroute stays OFF. Tests:
     `v070-location-source` · `v070-estimator` · `v070-navigation-engine` · `v070-render-scheduler` · `v070-regression`.
+
+9l. **v0.7.1 Beta map legibility (real road width · 2-pass casing · centre line · chevrons · `N` compass · Smart A markers)** — `glasses/sketch.ts`:
+    `ROAD_WIDTH_M` (1:22 · 2:18 · 3:14 · 4:10 · 5:7 · 11–15 links: 6/5.5/5/4.5/4 m) ÷ `mPerPx = spanM / width` → `pxW` clamped 2–22 px,
+    centre-aligned line passes; narrow→wide ordering, Pass 1 casing (major 8, general 6, links 5), Pass 2 surface carve
+    (`innerW = pxW − 2.2 ≥ 1.2`, major 2, others 1, overwrite) and a 4 px/8 px dashed centre line at brightness 5 on majors
+    with `pxW ≥ 10`. Route overlay: `passed` 7 · 2 px, `ahead` black 5 px halo + 15 · 3 px + black chevrons (spacing 27 px,
+    first 18 px), next-turn black disc + 15 ring. Compass badge at `(266,22)` r=13 (disk, ring 9, north needle 15, tail 6,
+    5×5 pixel `N` with black backing on the north rim) driven by `northDeg`. Self marker ▲ (heading-up) / ◎ (north-up) with
+    1 px halo; `[WC]` 19×13 badge; 5-language 1-line legend (`mapLegendText`) on the notice/attribution line (≤ 572 px).
+    Tests: `v071-regression` map block · `sketch-heading` (updated).
 
 9j. **v0.6.5 hotfix (live distance while moving)** — `glasses/plugin.ts`: `liveDistanceBucket()` (100 m below: 2 m, from 100 m:
     5 m) replaces the 10 m buckets in `routeRenderKey()` (`turnBucket`, `remainBucket`). Straight mode compares the displayed
