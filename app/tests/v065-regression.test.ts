@@ -267,8 +267,8 @@ describe('v0.6.5 실시간 거리 버킷 · 위치 스트림 옵션', () => {
   })
 })
 
-describe('v0.6.5 route 모드 — 재탐색 없이 3m 전진마다 남은 거리·다이얼이 줄어든다', () => {
-  it('78m → 75m → 72m: bodyInfo 남은 거리와 다이얼 숫자가 바로 줄고 외부 도보 API 호출은 추가 0회', async () => {
+describe('v0.7.0 route 모드 — 재탐색 없이 3m 전진할 때마다 표시 남은 거리·다음 회전 거리가 줄어든다', () => {
+  it('78m → 76m → 74m: bodyInfo 표시 남은 거리·다이얼(10m 단위 다음 회전 거리, dirDist 와 같은 값)이 갱신되고 외부 도보 API 호출은 추가 0회', async () => {
     const s = await setup()
     await toMove(s.plugin)
     expect(await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('routed')
@@ -276,31 +276,35 @@ describe('v0.6.5 route 모드 — 재탐색 없이 3m 전진마다 남은 거리
     expect(s.plugin.snapshot().moveMode).toBe('route')
 
     let spec = s.plugin.buildSpec()
+    // v0.7.0 — 표시 남은 거리(2m 단계)와 다음 회전 거리(10m 단위·다이얼과 dirDist 공유)를 분리해서 표시한다
     expect(textOf(spec, 'bodyInfo').split('\n')[0]).toBe('남은 78m · 약 1분')
-    expect((s.plugin as any).dialModel.distanceText).toBe('78m')
+    expect(textOf(spec, 'dirDist')).toBe('80m 후')
+    expect((s.plugin as any).dialModel.distanceText).toBe('80m')
     expectValidPage(s.plugin)
 
-    // 3m 전진 → 남은 75m
+    // 3m 전진 — 적응형 EMA(미제공 accuracy α 0.65) 추정으로 남은 거리 76m
     s.advance(1000)
     const p3 = east(3)
     s.fb.loc({ latitude: p3.latitude, longitude: p3.longitude, heading: 90, timestamp: s.nowMs() })
     await sleep(20)
     spec = s.plugin.buildSpec()
-    expect(s.plugin.snapshot().routeRemainingM).toBeCloseTo(75, 0)
-    expect(textOf(spec, 'bodyInfo').split('\n')[0]).toBe('남은 75m · 약 1분')
-    expect((s.plugin as any).dialModel.distanceText).toBe('75m')
+    expect(s.plugin.snapshot().routeRemainingM).toBeCloseTo(76, 0)
+    expect(textOf(spec, 'bodyInfo').split('\n')[0]).toBe('남은 76m · 약 1분')
+    expect((s.plugin as any).dialModel.distanceText).toBe('80m') // 다음 회전 거리 10m 단위 — 아직 80m 구간
+    expect(textOf(spec, 'dirDist')).toBe('80m 후') // 다이얼 숫자와 같은 값 공유
     expect(s.calls).toHaveLength(1) // 재탐색 없음 — 외부 API 호출 0회 추가
     expect(s.plugin.snapshot().routeStatus).toBe('active')
 
-    // 3m 더 전진 → 남은 72m
+    // 3m 더 전진 — 남은 74m, 다음 회전 거리 표시가 70m 로 줄어든다
     s.advance(1000)
     const p6 = east(6)
     s.fb.loc({ latitude: p6.latitude, longitude: p6.longitude, heading: 90, timestamp: s.nowMs() })
     await sleep(20)
     spec = s.plugin.buildSpec()
-    expect(s.plugin.snapshot().routeRemainingM).toBeCloseTo(72, 0)
-    expect(textOf(spec, 'bodyInfo').split('\n')[0]).toBe('남은 72m · 약 1분')
-    expect((s.plugin as any).dialModel.distanceText).toBe('72m')
+    expect(s.plugin.snapshot().routeRemainingM).toBeCloseTo(73.3, 0)
+    expect(textOf(spec, 'bodyInfo').split('\n')[0]).toBe('남은 74m · 약 1분')
+    expect((s.plugin as any).dialModel.distanceText).toBe('70m')
+    expect(textOf(spec, 'dirDist')).toBe('70m 후')
     expect(s.calls).toHaveLength(1)
     // 이동 중 전체 rebuild 없이 텍스트 업그레이드로만 갱신됐다
     const rebuilds = s.fb.calls.rebuild.length
@@ -355,7 +359,10 @@ describe('v0.6.5 route 모드 — 재탐색 없이 3m 전진마다 남은 거리
     fb.loc({ latitude: p5.latitude, longitude: p5.longitude, heading: 90, timestamp: nowMs })
     await sleep(20)
     expect(textOf(plugin.buildSpec(), 'bodyInfo').split('\n')[0]).toBe('남은 115m · 약 2분')
-    expect((plugin as any).dialModel.distanceText).toBe('115m')
+    // v0.7.0 — 다이얼은 다음 회전 거리(10m 단위 표시값)를 dirDist 와 공유한다: 116.75m → 120m 구간
+    expect((plugin as any).dialModel.distanceText).toBe('120m')
+    expect(textOf(plugin.buildSpec(), 'dirDist')).toBe('120m 후')
+    expect(plugin.snapshot().displayedRemainingM).toBe(115)
     expect(calls).toHaveLength(1)
   })
 })
@@ -372,27 +379,28 @@ describe('v0.6.5 straight 모드 — 2m 단위로 다이얼 거리·텍스트가
     const upgrades0 = s.fb.calls.upgrade.length
     const sketches0 = s.fb.calls.image.filter((x) => x.containerID === CID.sketch).length
 
-    // 3m 전진 → 75m
+    // 3m 전진 — 적응형 EMA(α 0.65) 추정 거리 76m(2m 표시 단계)
     s.advance(1000)
     const p3 = east(3)
     s.fb.loc({ latitude: p3.latitude, longitude: p3.longitude, heading: 90, timestamp: s.nowMs() })
     await sleep(20)
     spec = s.plugin.buildSpec()
-    expect((s.plugin as any).dialModel.distanceText).toBe('75m')
-    expect(textOf(spec, 'bodyInfo')).toMatch(/도착까지 █{19}▁{1}/)
-    expect(s.fb.calls.upgrade.length).toBeGreaterThan(upgrades0)
+    expect((s.plugin as any).dialModel.distanceText).toBe('76m')
+    expect(s.plugin.snapshot().displayedDistanceM).toBe(76)
+    // 진행 막대는 아직 20/20 칸 그대로(76/77.9 = 0.975 → 20칸) — 글자 변화 없이 다이얼만 갱신된다
     expect(s.calls).toHaveLength(0) // 도보 경로 API 요청 없음(재탐색 없음)
-    // 8m 미만이라 약도는 다시 만들지 않는다(대역폭 보호)
+    // 10m 미만이라 약도는 다시 만들지 않는다(대역폭 보호)
     expect(s.fb.calls.image.filter((x) => x.containerID === CID.sketch).length).toBe(sketches0)
 
-    // 3m 더 → 72m
+    // 3m 더 → 74m (진행 막대 19/20)
     s.advance(1000)
     const p6 = east(6)
     s.fb.loc({ latitude: p6.latitude, longitude: p6.longitude, heading: 90, timestamp: s.nowMs() })
     await sleep(20)
     spec = s.plugin.buildSpec()
-    expect((s.plugin as any).dialModel.distanceText).toBe('72m')
-    expect(textOf(spec, 'bodyInfo')).toMatch(/도착까지 █{18}▁{2}/)
+    expect((s.plugin as any).dialModel.distanceText).toBe('74m')
+    expect(textOf(spec, 'bodyInfo')).toMatch(/도착까지 █{19}▁{1}/)
+    expect(s.fb.calls.upgrade.length).toBeGreaterThan(upgrades0)
     expect(s.calls).toHaveLength(0)
     expect(s.fb.calls.image.filter((x) => x.containerID === CID.sketch).length).toBe(sketches0)
     expectValidPage(s.plugin)
@@ -432,9 +440,10 @@ describe('v0.6.5 straight 모드 — 2m 단위로 다이얼 거리·텍스트가
     expect(s.fb.calls.upgrade.length).toBeGreaterThan(upgrades0)
     expect(s.fb.calls.image.filter((x) => x.containerID === CID.dial).length).toBe(dials0)
     expect(s.plugin.snapshot().pendingImages).toBeGreaterThan(0)
-    expect((s.plugin as any).dialModel.distanceText).toBe('72m')
+    // v0.7.0 — 표시 거리 74m(EMA α 0.65, 2m 단계)가 최신 대기 값
+    expect((s.plugin as any).dialModel.distanceText).toBe('74m')
 
-    // 간격이 지나면 대기하던 최신 다이얼(72m) 1장만 전송
+    // 간격이 지나면 대기하던 최신 다이얼(74m) 1장만 전송
     s.advance(60)
     await sleep(90)
     expect(s.fb.calls.image.filter((x) => x.containerID === CID.dial).length).toBe(dials0 + 1)
@@ -451,32 +460,37 @@ describe('v0.6.5 이동 화면 백업 위치 폴링(getAppLocation)', () => {
     expect(s.fb.calls.getAppLocation.length).toBe(1)
     expect((s.plugin as any).dialModel.distanceText).toBe('78m')
 
-    // 아직 마지막 수신(0초)에서 2초가 지나지 않았다 → 폴링 호출 없음
+    // v0.7.0 상태 머신 — 2.5초 안은 PUSH_LIVE(폴링 0회), 3초 공백부터 PUSH_DEGRADED(백업 폴링 시작)
     await sleep(45)
     expect(s.fb.calls.getAppLocation.length).toBe(1)
-
-    // 브리지가 75m 지점 좌표를 돌려주도록 하고 2초 경과 → 새 푸시가 없으니 백업 폴링 1회
-    const p3 = east(3)
-    s.fb.setLocResponse({ latitude: p3.latitude, longitude: p3.longitude, heading: 90, timestamp: s.nowMs() + 2000 })
     s.advance(2000)
+    await sleep(45)
+    expect(s.plugin.snapshot().locationPhase).toBe('push_live')
+    expect(s.fb.calls.getAppLocation.length).toBe(1) // 2초 공백은 아직 LIVE
+
+    // 3초 공백 → PUSH_DEGRADED: getAppLocation 1회(timeoutMs 2000)로 76m 지점을 받는다
+    const p3 = east(3)
+    s.fb.setLocResponse({ latitude: p3.latitude, longitude: p3.longitude, heading: 90, timestamp: s.nowMs() + 3000 })
+    s.advance(1000)
     await sleep(70)
+    expect(s.plugin.snapshot().locationPhase).toBe('push_degraded')
     expect(s.fb.calls.getAppLocation.length).toBe(2)
     expect(s.fb.calls.getAppLocation.at(-1)).toMatchObject({ timeoutMs: 2000 })
-    expect((s.plugin as any).dialModel.distanceText).toBe('75m')
+    expect((s.plugin as any).dialModel.distanceText).toBe('76m')
     expect(s.plugin.getDiagnostics().locationPolls).toBe(1)
     expect(s.plugin.getDiagnostics().lastLocationFixAt).toBe(s.nowMs())
 
-    // 받은 직후에는 마지막 수신 시각이 갱신돼 다시 2초가 지나기 전에는 호출하지 않는다
+    // 폴링 수신은 '푸시'가 아니다 — 시간이 더 흐르지 않으면 같은 간격 안에서 다시 호출하지 않는다
     await sleep(50)
     expect(s.fb.calls.getAppLocation.length).toBe(2)
 
-    // 더 전진: 폴링이 72m 로 다시 줄인다
+    // 더 전진: 2초 뒤 폴링이 다시 돌아 74m 로 줄인다
     const p6 = east(6)
     s.fb.setLocResponse({ latitude: p6.latitude, longitude: p6.longitude, heading: 90, timestamp: s.nowMs() + 2000 })
     s.advance(2000)
     await sleep(70)
     expect(s.fb.calls.getAppLocation.length).toBe(3)
-    expect((s.plugin as any).dialModel.distanceText).toBe('72m')
+    expect((s.plugin as any).dialModel.distanceText).toBe('74m')
     expect(s.plugin.getDiagnostics().locationPolls).toBe(2)
 
     // goBack(더블탭) → 상세로 돌아가고 폴링은 완전히 정지
@@ -502,8 +516,9 @@ describe('v0.6.5 이동 화면 백업 위치 폴링(getAppLocation)', () => {
       await sleep(30) // 실제 폴링 타이머가 여러 번 돌 기회 — 그래도 최근 수신이 2초 이내라 호출 없음
       expect(s.fb.calls.getAppLocation.length).toBe(base)
     }
-    // 1초 × 4 = 4번 × 3m = 12m 전진 → 78m → 66m
-    expect((s.plugin as any).dialModel.distanceText).toBe('66m')
+    // 1초 × 4 = 4번 × 3m = 12m 전진 → EMA 추정(α 0.65) 남은 거리 ~69.5m → 표시 68m
+    expect((s.plugin as any).dialModel.distanceText).toBe('68m')
+    expect(s.plugin.snapshot().locationPhase).toBe('push_live')
     expect(s.plugin.getDiagnostics().locationPolls).toBe(0)
   })
 
@@ -574,8 +589,8 @@ describe('v0.6.5 openMove · 재탐색 — 최신 위치를 먼저 시도', () =
     }
     expect(await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('routed')
     expect(s.calls).toHaveLength(2)
-    // 최신 조회는 실패했으니 마지막으로 받은 푸시 위치(p6)를 출발지로 쓴다
-    expect(s.calls[1].req.origin[0]).toBeCloseTo(p6.longitude, 6)
-    expect(s.calls[1].req.origin[1]).toBeCloseTo(p6.latitude, 6)
+    // 최신 조회는 실패했으니 마지막으로 받은 푸시를 반영한 추정 위치(EMA α 0.65 — p6 에서 2m 안쪽)를 출발지로 쓴다
+    expect(haversineM(BASE.lat, BASE.lon, s.calls[1].req.origin[1], s.calls[1].req.origin[0])).toBeGreaterThan(1)
+    expect(haversineM(p6.latitude, p6.longitude, s.calls[1].req.origin[1], s.calls[1].req.origin[0])).toBeLessThan(3.5)
   })
 })

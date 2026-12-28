@@ -301,6 +301,9 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     await plugin.handleEvent({ listEvent: { currentSelectItemIndex: 0, eventType: CLICK } })
     await sleep(5)
     await plugin.handleEvent({ sysEvent: { eventType: CLICK } })
+    // v0.7.0 — 도착 상태 머신: 목적지 20m 안에서 연속 2 fix 일치(정확도 양호)에 arrived 확정
+    fb.loc({ latitude: 35.1152, longitude: 129.0422, heading: 90, timestamp: NOW.getTime() })
+    await sleep(10)
     const spec = plugin.buildSpec()
     expect(plugin.snapshot().dialMode).toBe('target')
     expect(textOf(spec, 'dirWord')).toBe('도착')

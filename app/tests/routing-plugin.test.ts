@@ -279,7 +279,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     let spec = s2.plugin.buildSpec()
     expect(textOf(spec, 'dirState')).toBe('경로 탐색\n경로 요청 중…')
     expect(textOf(spec, 'bodyInfo').split('\n')[0]).toBe('경로 서비스로 좌표 전송 중…')
-    expect(textOf(spec, 'hintMove')).toBe('경로 요청 중')
+    expect(textOf(spec, 'hintMove')).toBe('경로 요청 중 · 더블탭: 뒤로') // v0.7.0 — 탐색 중 더블탭 뒤로가기 표시
     expect(await s2.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('ignored')
     expectValidPage(s2.plugin)
 
@@ -361,7 +361,12 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     // along 105m (동 50 → 북 40 → 동 15)
     const p = offset(BASE.lat, BASE.lon, 65, 40)
     s.advance(5000)
-    s.fb.loc({ latitude: p[1], longitude: p[0], heading: 90, timestamp: s.nowMs() })
+    s.fb.loc({ latitude: p[1], longitude: p[0], heading: 90, timestamp: s.nowMs(), accuracy: 5 })
+    await sleep(15)
+    // v0.7.0 — 도착 상태 머신: ≤20m + 경로 남은 거리 확인 + 연속 2 fix 일치에서 arrived 확정
+    expect(s.plugin.snapshot().routeArrived).toBe(false)
+    s.advance(1000)
+    s.fb.loc({ latitude: p[1], longitude: p[0], heading: 90, timestamp: s.nowMs(), accuracy: 5 })
     await sleep(15)
     const spec = s.plugin.buildSpec()
     expect(s.plugin.snapshot().routeArrived).toBe(true)

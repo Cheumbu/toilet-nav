@@ -371,6 +371,9 @@ describe('제스처 계약 v1 — 플러그인 화면 전이(탭·더블탭·롱
     s.advance(5000)
     s.fb.loc({ latitude: p[1], longitude: p[0], heading: 90, timestamp: s.nowMs() })
     await sleep(15)
+    // v0.7.0 — 도착 상태 머신: 연속 2 fix 일치에서 arrived 확정
+    s.fb.loc({ latitude: p[1], longitude: p[0], heading: 90, timestamp: s.nowMs() })
+    await sleep(15)
     expect(s.plugin.snapshot().routeArrived).toBe(true)
     const spec = s.plugin.buildSpec()
     expect(menuOf(spec)).toEqual(['1:직선으로 전환'])
@@ -394,7 +397,7 @@ describe('제스처 계약 v1 — 플러그인 화면 전이(탭·더블탭·롱
     expect(s.plugin.snapshot().routeStatus).toBe('requesting')
     let spec = s.plugin.buildSpec()
     expect(menuOf(spec)).toEqual(['1:요청 취소'])
-    expect(hintText(spec)).toBe('경로 요청 중')
+    expect(hintText(spec)).toBe('경로 요청 중 · 더블탭: 뒤로') // v0.7.0 — 탐색 중 더블탭 뒤로가기 표시
     // 요청 중 탭 = 무시
     expect(await tap(s.plugin)).toBe('ignored')
     expect(s.plugin.snapshot().routeStatus).toBe('requesting')
@@ -633,6 +636,9 @@ describe('제스처 계약 v1 — 메뉴 항목별 행동', () => {
     s.advance(5000)
     s.fb.loc({ latitude: p[1], longitude: p[0], heading: 90, timestamp: s.nowMs() })
     await sleep(15)
+    // v0.7.0 — 도착 상태 머신: 연속 2 fix 일치에서 arrived 확정
+    s.fb.loc({ latitude: p[1], longitude: p[0], heading: 90, timestamp: s.nowMs() })
+    await sleep(15)
     expect(s.plugin.snapshot().routeArrived).toBe(true)
     expect(menuOf(s.plugin.buildSpec())).toEqual(['1:직선으로 전환'])
     expect(await menu(s.plugin, 1)).toBe('switched')
@@ -812,7 +818,7 @@ describe('제스처 계약 v1 — 종료 대화상자·수명 가드·menuObject
       message: '탭: 다시 시도 · 더블탭: 종료',
       straightNoKey: '탭: 키 안내',
       straightKey: '탭: 경로 탐색',
-      routing: '경로 요청 중',
+      routing: '경로 요청 중 · 더블탭: 뒤로', // v0.7.0 — 탐색 중 더블탭 뒤로가기 표시
       route: '탭: 재탐색',
     }
     for (const lang of ['ko', 'en', 'ja'] as const) {

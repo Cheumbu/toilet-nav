@@ -71,6 +71,18 @@ export function etaMinutes(etaSec: number): number {
 
 export type RouteMoveStatus = 'active' | 'requesting' | 'rerouting'
 
+/** v0.7.0 — NavigationSnapshot 표시값(다이얼·글자가 같은 값을 공유) */
+export interface RouteMoveDisplay {
+  /** 표시 남은 거리(m) — 2/5/10m 양자화 값 */
+  remainingM?: number
+  /** 표시 다음 회전 거리(m) — 10m 단위·최소 10m */
+  nextTurnM?: number
+  /** `~` 접두 — 정확도 게이트(양 모드 일관) */
+  approx?: boolean
+  /** 상태 한 줄 덮어쓰기: `위치 보정 중` · `위치 약함` · `잠시 멈춤` */
+  statusOverride?: string | null
+}
+
 export interface RouteMoveTexts {
   dirWord: string
   /** v0.5.4 — 2줄 거리 구문(`50m 후` · `In 50m` · `50m先`). 없으면 빈 문자열 */
@@ -127,31 +139,39 @@ export function buildRouteMoveTexts(args: {
   headingFresh: boolean
   provider: ProviderId
   status: RouteMoveStatus
+  display?: RouteMoveDisplay
 }): RouteMoveTexts {
   const l = glassesLanguage(args.lang)
   const st = args.state
+  const disp = args.display
   const arrived = st.arrived
-  const parts = arrived ? { dir: arriveWord(l), dist: '' } : approachParts(st.nextManeuver, st.distanceToNextStepM, l)
+  const shownTurn = disp?.nextTurnM != null && Number.isFinite(disp.nextTurnM) ? disp.nextTurnM : st.distanceToNextStepM
+  const shownRemain = disp?.remainingM != null && Number.isFinite(disp.remainingM) ? disp.remainingM : st.remainingM
+  const approxAcc = disp?.approx ? 50 : 0
+  const parts = arrived ? { dir: arriveWord(l), dist: '' } : approachParts(st.nextManeuver, shownTurn, l)
   // v0.5.4 — 경로 이탈 상태에서는 오래된 회전 지시를 정상 경로처럼 표시하지 않는다
   const offRoute = !arrived && st.offRoute
+  const baseLine = st.offRoute
+    ? t(l, 'routeOffRoute')
+    : disp?.statusOverride
+      ? disp.statusOverride
+      : t(l, 'routeTracking')
   const statusLine =
     args.status === 'requesting'
       ? t(l, 'routeRequesting')
       : args.status === 'rerouting'
         ? t(l, 'routeRerouting')
-        : st.offRoute
-          ? t(l, 'routeOffRoute')
-          : t(l, 'routeTracking')
+        : baseLine
   const remainingLine = arrived
     ? arriveText(l)
-    : t(l, 'routeRemaining', { dist: formatDistance(st.remainingM), min: etaMinutes(st.etaSec) })
+    : t(l, 'routeRemaining', { dist: formatDistance(shownRemain, { accuracyM: approxAcc }), min: etaMinutes(st.etaSec) })
   const attribution = t(l, attributionKey(args.provider))
   const dial: DialModel = arrived
     ? { mode: 'target', arrowDeg: 0, distanceText: '' }
     : {
         mode: 'arrow',
         arrowDeg: maneuverArrowDeg(st.nextManeuver),
-        distanceText: offRoute ? '' : formatDistance(Math.max(0, st.distanceToNextStepM), {}),
+        distanceText: offRoute ? '' : formatDistance(Math.max(0, shownTurn), { accuracyM: approxAcc }),
       }
   return {
     dirWord: fitLinePx(offRoute ? t(l, 'routeOffRouteWord') : parts.dir, ROUTE_DIR_WIDTH_PX),

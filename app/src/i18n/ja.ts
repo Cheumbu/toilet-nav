@@ -149,9 +149,15 @@ export const ja: Record<MessageKey, string> = {
   routeTmapAbroadHint: 'ORS選択または直線案内',
   hintMoveRoute: 'タップ: 再検索',
   hintMoveRouteStart: 'タップ: ルート検索',
-  hintMoveRequesting: 'ルート取得中',
+  hintMoveRequesting: 'ルート取得中 · ダブルタップ: 戻る',
   hintMoveArrived: '到着 · ダブルタップ: 詳細',
   hintMoveRetry: 'タップ: 再試行',
+  // v0.7.0 — 位置入力・推定の状態文言(5言語)
+  locating: '位置補正中…',
+  weakGps: '位置情報が弱い',
+  paused: '一時停止',
+  findingRoute: '経路検索中…',
+  autoReroute: '自動再検索',
 
   // v0.5.1 OS コンテキストメニュー(menuObject) ラベル — 32 UTF-8バイト以下
   menuRefresh: '更新',

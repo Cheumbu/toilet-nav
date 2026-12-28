@@ -134,10 +134,21 @@ describe('도보 경로 로컬 추적기 (v0.4.0)', () => {
     expect(haversineM(M.lat(35, 0), M.lon(35, 0), E[1], E[0])).toBeLessThanOrEqual(21)
     expect(atB.remainingM).toBeCloseTo(40, 0)
     expect(atB.arrived).toBe(false)
-    expect(atB.nextManeuver).toBe('left') // B 의 right 는 지났고 다음은 C 의 left (10m 앞)
-    expect(atB.distanceToNextStepM).toBeCloseTo(10, 0)
+    // v0.7.0 — 회전 통과 후보(+4m) 안(모서리 정확히 위)에서는 아직 그 회전 지침(right)을 유지한다
+    expect(atB.nextManeuver).toBe('right')
+    expect(atB.distanceToNextStepM).toBeCloseTo(0, 0)
+    // B 에서 북 5m(along 40) — 통과 후보(+4m)를 넘었지만 확정 2 fix 전이라 아직 right
+    const justPast = tracker.update({ lat: M.lat(35, 5), lon: M.lon(35, 5), accuracy: 5 }, 1500)
+    expect(justPast.nextManeuver).toBe('right')
+    // 같은 지점을 한 번 더 확인 → 통과 확정 → 다음 회전 left(45m 지점, 5m 앞)
+    const confirmed = tracker.update({ lat: M.lat(35, 5), lon: M.lon(35, 5), accuracy: 5 }, 2000)
+    expect(confirmed.nextManeuver).toBe('left')
+    expect(confirmed.distanceToNextStepM).toBeCloseTo(5, 0)
 
-    const atD = tracker.update({ lat: M.lat(15, 10), lon: M.lon(15, 10), accuracy: 5 }, 2000)
+    // v0.7.0 — 도착 상태 머신: 직선거리 ≤20m + 경로 남은 거리 ≤32m + 2 fix 일치 → arrived
+    const atD1 = tracker.update({ lat: M.lat(15, 10), lon: M.lon(15, 10), accuracy: 5 }, 2500)
+    expect(atD1.arrived).toBe(false)
+    const atD = tracker.update({ lat: M.lat(15, 10), lon: M.lon(15, 10), accuracy: 5 }, 3000)
     expect(atD.remainingM).toBeCloseTo(10, 0)
     expect(atD.arrived).toBe(true)
     expect(atD.near).toBe(true)
@@ -185,13 +196,17 @@ describe('도보 경로 로컬 추적기 (v0.4.0)', () => {
 
   it('도착 문구는 입구 도착을 단정하지 않는 상태 모델만 돌려준다(arrived 는 경로 기준)', () => {
     const tracker = RouteTracker.fromRoute(mainRoute())
-    const atEnd = tracker.update({ lat: M.lat(80, 40), lon: M.lon(80, 40), accuracy: 8 }, 1000)
+    // v0.7.0 — 도착 상태 머신은 연속 2 fix 일치(정확도 양호)에서만 arrived 로 확정한다
+    const first = tracker.update({ lat: M.lat(80, 40), lon: M.lon(80, 40), accuracy: 8 }, 1000)
+    expect(first.arrived).toBe(false)
+    const atEnd = tracker.update({ lat: M.lat(80, 40), lon: M.lon(80, 40), accuracy: 8 }, 2000)
     expect(atEnd.arrived).toBe(true)
     expect(atEnd.remainingM).toBeCloseTo(0, 0)
     expect(atEnd.nextManeuver).toBe('arrive')
-    // poor accuracy(>60m) — ≤20m 라도 arrived 대신 near
+    // poor accuracy(>25m) — ≤20m 라도 arrived 대신 near (연속 2 fix 여도 확정하지 않는다)
     const tracker2 = RouteTracker.fromRoute(mainRoute())
-    const poor = tracker2.update({ lat: M.lat(80, 40), lon: M.lon(80, 40), accuracy: 80 }, 1000)
+    tracker2.update({ lat: M.lat(80, 40), lon: M.lon(80, 40), accuracy: 80 }, 1000)
+    const poor = tracker2.update({ lat: M.lat(80, 40), lon: M.lon(80, 40), accuracy: 80 }, 2000)
     expect(poor.arrived).toBe(false)
     expect(poor.near).toBe(true)
   })

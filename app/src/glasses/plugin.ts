@@ -43,6 +43,7 @@ import {
   DEFAULT_FEATURE_FLAGS,
   DIAL_HEIGHT,
   DIAL_WIDTH,
+  EST_STALE_MS,
   EXPANDED_SEARCH_RADIUS_M,
   HEADING_RECOVER_FIXES,
   HEADING_REDRAW_DEG,
@@ -53,6 +54,7 @@ import {
   LOADING_DOTS_INTERVAL_MS,
   LOCATION_DISTANCE_FILTER_M,
   LOCATION_UPDATE_INTERVAL_MS,
+  LOC_POLL_INTERVAL_MS,
   MOVE_LIVE_BUCKET_FAR_M,
   MOVE_LIVE_BUCKET_NEAR_M,
   MOVE_LIVE_NEAR_THRESHOLD_M,
@@ -63,7 +65,10 @@ import {
   NEARBY_SEARCH_RADIUS_M,
   NO_NEARBY_RESEARCH_INTERVAL_MS,
   NO_NEARBY_RESEARCH_MOVE_M,
+  RENDER_DIAL_MIN_MS,
+  RENDER_FAST_MIN_MS,
   RENDER_RETRY_DELAY_MS,
+  RENDER_SKETCH_MIN_MS,
   ROUTE_NOTICE_MS,
   SKETCH_HEIGHT,
   SKETCH_MIN_ROTATE_DEG,
@@ -81,6 +86,10 @@ import { redactSecrets } from '../core/routing/redact.ts'
 import { RoutingSettingsStore } from '../core/routing/settings.ts'
 import { RouteTracker, type TrackerState } from '../core/routing/tracker.ts'
 import type { ProviderId, RouteResult } from '../core/routing/types.ts'
+import { LocationEstimator, type Estimate } from '../core/location/estimator.ts'
+import { LocationInputManager, type FixReason } from '../core/location/source.ts'
+import { NavigationEngine, type NavigationSnapshot } from '../core/navigation/engine.ts'
+import { RenderScheduler, type RenderTierIntervals, type RoadCoverage, type SketchAnchor } from './render-scheduler.ts'
 import { glassesLanguage, resolveLanguage, t, type MessageKey } from '../i18n/index.ts'
 import { isKorea } from '../data/loader.ts'
 import { dialModelKey, dialRawBytes, renderDialGray4, type DialModel } from './dial.ts'
@@ -222,6 +231,8 @@ export interface ToiletPluginDeps {
   moveLocationPollMs?: number
   /** v0.6.5 — 이 시간(ms) 이상 새 위치 푸시가 없을 때만 백업 폴링이 getAppLocation 을 호출한다. 기본 2,000 */
   moveLocationStaleMs?: number
+  /** v0.7.0 — 렌더 티어 간격 덮어쓰기(테스트용). 없으면 Fast 600 · Dial 1500 · Sketch 5000ms */
+  renderTiers?: Partial<RenderTierIntervals>
 }
 
 export type PluginView = 'loading' | 'list' | 'detail' | 'move' | 'message'
@@ -486,6 +497,8 @@ interface ImageTask {
   raw: () => number[] | Uint8Array
   /** v0.5.4 — 화면 세대. 현재 pageEpoch 와 다르면 전송하지 않는다(늦은 로딩 이미지·이전 화면 약도 차단) */
   epoch?: number
+  /** v0.7.0 — 전송 실패 재시도 횟수(최대 3회) */
+  attempts?: number
 }
 
 export class ToiletGlassesPlugin {
@@ -514,13 +527,22 @@ export class ToiletGlassesPlugin {
   private diag: PluginDiag = createPluginDiag()
   /** 마지막으로 화면에 그린 위치 — 이동 거리는 이 값 기준으로 누적한다 */
   private lastRenderedLoc: { lat: number; lon: number; heading: number | null } | null = null
-  /** v0.6.5 — 약도(sketch) 재생성 기준 위치 — 텍스트·다이얼을 2m 단위로 갱신해도 약도는 기존 8m/heading 기준으로만 다시 만든다 */
-  private lastHeavyLoc: { lat: number; lon: number } | null = null
-  /** v0.6.5 — 마지막 위치 수신 시각(ms epoch, this.now 기준) — 백업 폴링 신선도 판정 */
+  /** v0.6.5 — 마지막 위치 수신 시각(ms epoch, this.now 기준) */
   private lastLocationFixAt = 0
-  /** v0.6.5 — 이동 화면 백업 위치 폴링 타이머·겹침 방지 */
-  private moveLocationTimer: ReturnType<typeof setInterval> | null = null
-  private movePollInFlight = false
+  /** v0.7.0 — ① 위치 입력 관리자 · ② 위치 추정기 · ③ 내비게이션 엔진 · ④ 렌더 스케줄러 */
+  private estimator: LocationEstimator
+  private source: LocationInputManager
+  private engine: NavigationEngine
+  private scheduler: RenderScheduler
+  /** v0.7.0 — 마지막 불변 NavigationSnapshot(표시값·도착 상태 단일 출처) */
+  private navSnapshot: NavigationSnapshot | null = null
+  private lastEstimate: Estimate | null = null
+  /** v0.7.0 — Slow 약도 기준점(정책을 통과한 값만) */
+  private sketchAnchor: SketchAnchor | null = null
+  private routeRevision = 0
+  /** v0.7.0 — 도로 데이터 커버리지 캐시(roadDataKey 기준 재사용) */
+  private roadCoverage: RoadCoverage | null = null
+  private fastTextWakeTimer: ReturnType<typeof setTimeout> | null = null
   private pendingLocation: AppLocationLike | null = null
   private locationProcessing = false
 
@@ -648,6 +670,36 @@ export class ToiletGlassesPlugin {
     this.searchRadiusM = this.radiusM
     this.routingSettings = deps.routingSettings ?? new RoutingSettingsStore(null, { now: () => this.now() })
     this.routingManager = deps.routingManager ?? new RoutingManager({ settings: this.routingSettings, now: () => this.now() })
+
+    // v0.7.0 — 5단 분리 구성(①입력 → ②추정 → ③엔진 → ④스케줄러 → ⑤drainSdkQueue)
+    const imageOverride = deps.imageMinIntervalMs
+    const fastMs = deps.renderTiers?.fastMs ?? (imageOverride !== undefined ? 0 : RENDER_FAST_MIN_MS)
+    const dialMs = deps.renderTiers?.dialMs ?? imageOverride ?? RENDER_DIAL_MIN_MS
+    const sketchMs = deps.renderTiers?.sketchMs ?? imageOverride ?? RENDER_SKETCH_MIN_MS
+    this.scheduler = new RenderScheduler({ fastMs, dialMs, sketchMs, ...(deps.renderTiers ?? {}) })
+    // 표시값 갱신 간격을 다이얼 간격과 같게 두어 글자·다이얼 숫자가 어긋나지 않게 한다
+    // (레거시 imageMinIntervalMs 테스트에서는 0 — 글자는 바로, 다이얼만 간격 제한)
+    const displayCadenceMs = deps.renderTiers?.dialMs ?? (imageOverride !== undefined ? 0 : RENDER_DIAL_MIN_MS)
+    this.engine = new NavigationEngine({ staleMs: EST_STALE_MS, minDisplayIntervalMs: displayCadenceMs })
+    this.estimator = new LocationEstimator()
+    const tickMs = Math.max(1, this.moveLocationPollMs > 0 ? this.moveLocationPollMs : LOC_POLL_INTERVAL_MS)
+    const b = this.bridge
+    this.source = new LocationInputManager({
+      bridge: {
+        getAppLocation: typeof b.getAppLocation === 'function' ? (o) => b.getAppLocation!(o) : undefined,
+        startAppLocationUpdates: typeof b.startAppLocationUpdates === 'function' ? (o) => b.startAppLocationUpdates!(o) : undefined,
+        stopAppLocationUpdates: typeof b.stopAppLocationUpdates === 'function' ? () => b.stopAppLocationUpdates!() : undefined,
+      },
+      now: () => this.now().getTime(),
+      tickMs,
+      pollIntervalMs: tickMs,
+      onFix: (_fix, meta) => {
+        if (meta.poll) this.diag.locationPolls = this.source.stats().polls
+        this.queueLocation(_fix as AppLocationLike)
+      },
+      onTick: (nowMs) => this.onSourceTick(nowMs),
+      isStationary: () => this.estimator.current?.motion === 'stationary',
+    })
   }
 
   snapshot() {
@@ -682,8 +734,20 @@ export class ToiletGlassesPlugin {
       routingMode: this.routingSettings.mode,
       locationPolls: this.diag.locationPolls,
       lastLocationFixAt: this.diag.lastLocationFixAt,
-      moveLocationPolling: this.moveLocationTimer != null,
+      moveLocationPolling: this.source.isSessionActive(),
       lastRenderOk: this.lastRenderOk,
+      // v0.7.0 — 5단 분리 관찰용
+      locationPhase: this.source.phase,
+      navQuality: this.navSnapshot?.quality ?? null,
+      navMotion: this.navSnapshot?.motion ?? null,
+      navLocating: this.navSnapshot?.locating ?? false,
+      navPaused: this.navSnapshot?.paused ?? false,
+      navWeakGps: this.navSnapshot?.weakGps ?? false,
+      navArrival: this.navSnapshot?.arrival ?? null,
+      displayedDistanceM: this.navSnapshot?.displayedDistanceM ?? null,
+      displayedRemainingM: this.navSnapshot?.displayedRemainingM ?? null,
+      displayedNextTurnM: this.navSnapshot?.displayedNextTurnM ?? null,
+      sketchAnchorKey: this.sketchAnchor ? this.sketchKey : null,
     }
   }
 
@@ -742,6 +806,8 @@ export class ToiletGlassesPlugin {
   }
 
   private publishDiag(): void {
+    // v0.7.0 — 폴링 횟수는 위치 입력 관리자가 센다
+    if (this.source) this.diag.locationPolls = this.source.stats().polls
     if (!this.deps.onDiag) return
     try {
       this.deps.onDiag({ ...this.diag, errors: [...this.diag.errors] })
@@ -791,8 +857,9 @@ export class ToiletGlassesPlugin {
     const entry = this.selectedEntry()
     this.resetRouteState()
     if (this.view === 'move' && entry) {
-      await this.prepareSketch(entry, this.currentHeading())
-      this.markHeavyLoc()
+      this.routeRevision++
+      this.engine.resetTrip('straight')
+      await this.updateNavigation(this.now().getTime(), { forceAnchor: true })
       await this.renderPage()
     }
   }
@@ -876,7 +943,7 @@ export class ToiletGlassesPlugin {
 
   private showMessage(main: MessageKey, sub: MessageKey | null, action: 'retry' | 'expand' = 'retry'): void {
     const changed = this.view !== 'message' || this.messageMain !== main || this.messageSub !== sub || this.messageAction !== action
-    if (this.view === 'move') this.stopMoveLocationPoll()
+    if (this.view === 'move') this.source.stopSession()
     this.messageMain = main
     this.messageSub = sub
     this.messageAction = action
@@ -920,12 +987,12 @@ export class ToiletGlassesPlugin {
       }),
     )
     if (this.bridge.onAppLocationChanged) {
-      this.unsubscribers.push(this.bridge.onAppLocationChanged((loc) => this.queueLocation(loc)))
+      this.unsubscribers.push(this.bridge.onAppLocationChanged((loc) => this.source.notifyPush(loc as AppLocationLike)))
     }
     this.location = this.deps.initialLocation ?? null
     if (this.location) {
-      this.noteLocationFix(this.location)
-      this.updateHeading(this.location)
+      this.applyFixState(this.location, this.now().getTime())
+      this.source.seedFixAt(this.now().getTime())
     }
     this.view = 'loading'
     this.diag.view = 'loading'
@@ -937,11 +1004,10 @@ export class ToiletGlassesPlugin {
 
     try {
       if (!this.location && this.bridge.getAppLocation) {
-        const loc = await this.bridge.getAppLocation({ timeoutMs: 4000 })
+        const loc = await this.source.requestOnce('start', 4000)
         if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) {
-          this.location = loc
-          this.noteLocationFix(loc)
-          this.updateHeading(loc)
+          this.applyFixState(loc as AppLocationLike, this.now().getTime())
+          this.source.seedFixAt(this.now().getTime())
         }
       }
       if (this.bridge.startAppLocationUpdates) {
@@ -983,12 +1049,9 @@ export class ToiletGlassesPlugin {
         })
         this.diag.locationUpdatesActive = started !== false
       }
-      // v0.6.5 — 이동 화면이면 백업 폴링도 확실히 살아 있게 한다(이미 돌고 있으면 무시)
-      if (this.view === 'move') this.startMoveLocationPoll()
-      if (this.bridge.getAppLocation) {
-        const loc = await this.bridge.getAppLocation({ timeoutMs: 4000 }).catch(() => null)
-        if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) await this.onLocation(loc)
-      }
+      // v0.7.0 — single-flight 관리자로 최신 위치 1회(이미 진행 중인 요청이 있으면 공유한다)
+      const loc = await this.source.requestOnce('resume', 4000)
+      if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) await this.onLocation(loc as AppLocationLike)
       this.publishDiag()
     } catch (e) {
       this.recordError('handleResume', e)
@@ -1010,12 +1073,15 @@ export class ToiletGlassesPlugin {
     this.imageTimer = null
     if (this.renderRetryTimer) clearTimeout(this.renderRetryTimer)
     this.renderRetryTimer = null
+    if (this.fastTextWakeTimer) clearTimeout(this.fastTextWakeTimer)
+    this.fastTextWakeTimer = null
     if (this.routeNoticeTimer) clearTimeout(this.routeNoticeTimer)
     this.routeNoticeTimer = null
     this.stopLoadingDots()
-    this.stopMoveLocationPoll()
+    this.source.dispose()
     this.exitPending = false
     this.pendingImages.clear()
+    this.pendingLocation = null
     this.renderDirty = false
     for (const w of this.renderWaiters) w.resolve(false)
     this.renderWaiters = []
@@ -1088,7 +1154,7 @@ export class ToiletGlassesPlugin {
         return
       }
       if (this.view !== 'list') this.pageEpoch++
-      if (this.view === 'move') this.stopMoveLocationPoll()
+      if (this.view === 'move') this.source.stopSession()
       this.view = 'list'
       this.noNearbyAnchor = null
     } catch (e) {
@@ -1136,146 +1202,87 @@ export class ToiletGlassesPlugin {
     })()
   }
 
-  /** v0.6.5 — 약도 재생성 기준 위치를 지금 위치로 옮긴다(8m/heading 기준의 시작점) */
-  private markHeavyLoc(): void {
-    const loc = this.location
-    this.lastHeavyLoc = loc ? { lat: loc.latitude, lon: loc.longitude } : null
+  /** v0.7.0 — 원시 fix 1건을 추정기(②)에 반영하고 화면 기준 위치(this.location)를 추정 위치로 바꾼다 */
+  private applyFixState(loc: AppLocationLike, nowMs: number): Estimate | null {
+    if (!loc || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)) return null
+    this.noteLocationFix(loc)
+    // heading 상태는 거리와 무관하게 매 위치 갱신마다 먼저 갱신한다(평활·복구·만료)
+    this.updateHeading(loc)
+    const est = this.estimator.ingest(loc, nowMs)
+    if (!est) return null
+    this.lastEstimate = est
+    this.location = { ...loc, latitude: est.lat, longitude: est.lon, accuracy: est.accuracy ?? undefined }
+    return est
   }
 
-  /** v0.6.5 — 직선 이동 화면: 표시 거리(2m/5m 버킷)나 도착 상태가 바뀌었는가(로컬 계산만, API 0회) */
-  private straightLiveChanged(loc: AppLocationLike, facility: DisplayFacility): boolean {
-    const base = this.lastRenderedLoc
-    if (!base) return true
-    const nowD = haversineM(loc.latitude, loc.longitude, facility.lat, facility.lon)
-    const prevD = haversineM(base.lat, base.lon, facility.lat, facility.lon)
-    const acc = typeof loc.accuracy === 'number' && Number.isFinite(loc.accuracy) ? loc.accuracy : 0
-    if (arrivalState(prevD, acc) !== arrivalState(nowD, acc)) return true
-    return liveDistanceBucket(prevD) !== liveDistanceBucket(nowD)
-  }
-
-  /**
-   * v0.6.5 — 이동 화면 백업 위치 폴링을 시작한다. view === 'move' 일 때만 돌고,
-   * 화면을 떠나면 stopMoveLocationPoll() 로 반드시 해제한다.
-   */
-  private startMoveLocationPoll(): void {
-    if (this.moveLocationTimer) return
-    if (!(this.moveLocationPollMs > 0)) return
-    this.moveLocationTimer = setInterval(() => {
-      void this.pollMoveLocation()
-    }, this.moveLocationPollMs)
-    ;(this.moveLocationTimer as unknown as { unref?: () => void }).unref?.()
-  }
-
-  /** v0.6.5 — 백업 위치 폴링 정지(이동 화면을 떠날 때·앱 정지할 때) */
-  private stopMoveLocationPoll(): void {
-    if (this.moveLocationTimer) clearInterval(this.moveLocationTimer)
-    this.moveLocationTimer = null
-    this.movePollInFlight = false
-  }
-
-  /**
-   * v0.6.5 — 이동 화면 백업 폴링 1회: 마지막 위치 수신 후 2초 이상 새 onAppLocationChanged 가 없을 때만
-   * bridge.getAppLocation({ timeoutMs: 2000 }) 을 1회 호출한다(겹침 방지 movePollInFlight).
-   * Even Hub/Android WebView 에서 위치 푸시가 끊기거나 뜸해져도 이동 화면의 거리가 계속 줄어들게 한다.
-   */
-  private async pollMoveLocation(): Promise<void> {
-    if (this.view !== 'move') {
-      this.stopMoveLocationPoll()
-      return
+  /** 현재 위치·heading 에서 추정값을 만들 수 없을 때(초기값 등) 추정기 형태로 감싼다 */
+  private syntheticEstimate(loc: AppLocationLike): Estimate {
+    const acc = typeof loc.accuracy === 'number' && Number.isFinite(loc.accuracy) && loc.accuracy > 0 ? loc.accuracy : null
+    return {
+      lat: loc.latitude, lon: loc.longitude, accuracy: acc, quality: acc == null ? 'unknown' : acc <= 8 ? 'good' : acc <= 15 ? 'fair' : acc <= 25 ? 'low' : acc <= 50 ? 'poor' : 'hold',
+      motion: 'unknown', seq: 0, accepted: true, approx: acc != null && acc > 25, outlierRejected: false, alpha: 0, movedM: 0,
     }
-    if (this.movePollInFlight) return
-    const fn = this.bridge.getAppLocation
-    if (typeof fn !== 'function') return
-    const nowMs = this.now().getTime()
-    if (this.lastLocationFixAt > 0 && nowMs - this.lastLocationFixAt < this.moveLocationStaleMs) return
-    this.movePollInFlight = true
-    this.diag.locationPolls++
-    try {
-      const loc = await fn.call(this.bridge, { timeoutMs: MOVE_LOCATION_POLL_TIMEOUT_MS })
-      if (this.view !== 'move') return
-      if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) this.queueLocation(loc)
-    } catch {
-      /* 백업 폴링 실패는 조용히 무시 — 다음 주기에 다시 시도 */
-    } finally {
-      this.movePollInFlight = false
-      this.publishDiag()
+  }
+
+  /** 위치 입력 관리자(①) 틱 — 오랫동안 유효 fix 가 없으면 `위치 보정 중`(stale) 스냅샷을 발행한다 */
+  private onSourceTick(nowMs: number): void {
+    if (this.view !== 'move') return
+    if (this.navSnapshot && this.engine.isStaleAt(nowMs)) {
+      const snap = this.engine.markStale(nowMs)
+      if (snap) {
+        this.navSnapshot = snap
+        void this.renderPage()
+      }
     }
   }
 
   /**
-   * v0.6.5 — 최신 좌표를 브리지에서 1회 받아 온다(openMove · 재탐색). 실패/null/시간 초과면
-   * 기존 this.location 을 그대로 둔다(속도를 해치지 않는다).
+   * v0.7.0 — 최신 좌표를 single-flight 관리자(①)로 1회 받아 온다(openMove · 재탐색).
+   * 실패/null/시간 초과면 기존 this.location 을 그대로 둔다(속도를 해치지 않는다).
    */
-  private async refreshLocationFromBridge(timeoutMs: number = MOVE_LOCATION_POLL_TIMEOUT_MS): Promise<boolean> {
-    const fn = this.bridge.getAppLocation
-    if (typeof fn !== 'function') return false
-    let timer: ReturnType<typeof setTimeout> | null = null
-    try {
-      const timeout = new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), timeoutMs + 200)
-        ;(timer as unknown as { unref?: () => void }).unref?.()
-      })
-      const loc = await Promise.race([
-        Promise.resolve(fn.call(this.bridge, { timeoutMs })).catch(() => null),
-        timeout,
-      ])
-      if (!loc || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)) return false
-      this.location = loc
-      this.noteLocationFix(loc)
-      this.updateHeading(loc)
-      this.publishDiag()
-      return true
-    } finally {
-      if (timer) clearTimeout(timer)
-    }
+  private async refreshLocationFromBridge(
+    reason: FixReason = 'manual',
+    timeoutMs: number = MOVE_LOCATION_POLL_TIMEOUT_MS,
+  ): Promise<boolean> {
+    const loc = await this.source.requestOnce(reason, timeoutMs)
+    if (!loc || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)) return false
+    const est = this.applyFixState(loc as AppLocationLike, this.now().getTime())
+    this.publishDiag()
+    return est != null
   }
 
   private async onLocation(loc: AppLocationLike): Promise<void> {
     if (!loc || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)) return
-    this.location = loc
-    this.noteLocationFix(loc)
-    // heading 상태는 거리와 무관하게 매 위치 갱신마다 먼저 갱신한다(평활·복구·만료)
-    this.updateHeading(loc)
+    const nowMs = this.now().getTime()
+    const est = this.applyFixState(loc, nowMs)
+    if (!est) return
     this.publishDiag()
-
-    // 마지막으로 **그린** 위치 기준으로 비교한다 — 5~7m 씩 오는 GPS 갱신이 누적되어 8m 이상이 되면 다시 그린다.
+    const cur = this.location!
     const base = this.lastRenderedLoc
-    const moved = base ? haversineM(base.lat, base.lon, loc.latitude, loc.longitude) : Infinity
+    const moved = base ? haversineM(base.lat, base.lon, cur.latitude, cur.longitude) : Infinity
     const headingMatters = this.view === 'move' || this.view === 'detail'
     const headingChanged = base && headingMatters ? headingDisplayChanged(base.heading, this.currentHeading(), this.headingRedrawDeg) : false
-    // 도보 경로 모드 — 1초 위치 갱신은 로컬 추적에만 쓴다(API 호출 0회). 다음 회전·남은 거리 변화는 즉시 다시 그린다.
-    let routeChanged = false
-    let liveDistanceChanged = false
-    if (this.view === 'move' && this.moveMode === 'route' && this.routeTracker && this.selectedFacility) {
-      const prevKey = this.routeRenderKey()
-      await this.refreshRoute(this.selectedFacility)
-      routeChanged = this.routeRenderKey() !== prevKey
-    } else if (this.view === 'move' && this.selectedFacility) {
-      // v0.6.5 — 직선 모드: 표시 거리가 2m(100m 이상은 5m) 단위로 바뀌면 텍스트·다이얼을 바로 갱신한다
-      liveDistanceChanged = this.straightLiveChanged(loc, this.selectedFacility)
-    }
-    if (moved < this.redrawDistanceM && !headingChanged && !routeChanged && !liveDistanceChanged) return
 
     // 위치가 없다가 처음 위치가 들어오면(권한 허용 직후 등) 자동으로 다시 불러온다
     if (this.view === 'message') {
       if (this.messageMain === 'locationUnavailable') { await this.loadAndRenderList(); return }
       // v0.5.4 UX-07 — `주변에 없음` 에서 100m 이상 이동 + 15초 경과면 자동으로 1회 재검색(반경·확장 유지)
-      if ((this.messageMain === 'noNearby' || this.messageMain === 'noNearbyAll') && this.shouldResearchNoNearby(loc)) {
+      if ((this.messageMain === 'noNearby' || this.messageMain === 'noNearbyAll') && this.shouldResearchNoNearby(cur)) {
         await this.loadAndRenderList()
       }
       return
     }
 
     // 현재 팩 범위를 벗어날 만큼 이동 → 다시 받기(세대 번호로 옛 응답 무시)
-    if (this.loadedCenter && haversineM(this.loadedCenter.lat, this.loadedCenter.lon, loc.latitude, loc.longitude) >= this.reloadDistanceM) {
+    if (this.loadedCenter && haversineM(this.loadedCenter.lat, this.loadedCenter.lon, cur.latitude, cur.longitude) >= this.reloadDistanceM) {
       // 선택 고정: selectedId/selectedFacility 는 건드리지 않는다
-      if (this.view === 'detail' || this.view === 'move') {
-        // 이동 화면이면 대상을 유지한 채 새 위치로 거리만 갱신하고, 목록 데이터는 백그라운드로 다시 받는다
-        const entry = this.selectedEntry()
-        if (entry && this.view === 'move') {
-          await this.prepareMoveDerived(entry)
-          this.markHeavyLoc()
-        }
+      if (this.view === 'move') {
+        await this.updateNavigation(nowMs)
+        await this.renderIfDue(nowMs)
+        void this.reloadAroundNewLocation()
+        return
+      }
+      if (this.view === 'detail') {
         await this.renderPage()
         void this.reloadAroundNewLocation()
         return
@@ -1288,26 +1295,85 @@ export class ToiletGlassesPlugin {
     }
 
     if (this.view === 'list') {
-      this.entries = sortByDistance(this.facilities, loc.latitude, loc.longitude, this.searchRadiusM).slice(0, 30)
-      await this.renderPage()
-    } else if (this.view === 'detail' || this.view === 'move') {
-      // 재정렬은 하되, 선택 대상은 id 로 고정된 selectedFacility 를 그대로 쓴다
-      this.entries = sortByDistance(this.facilities, loc.latitude, loc.longitude, this.searchRadiusM).slice(0, 30)
-      if (!this.selectedFacility) return
-      const entry = this.selectedEntry()
-      if (!entry) return
-      if (this.view === 'move') {
-        const heavyBase = this.lastHeavyLoc
-        const heavyMoved = heavyBase ? haversineM(heavyBase.lat, heavyBase.lon, loc.latitude, loc.longitude) : Infinity
-        // v0.6.5 — 텍스트·다이얼은 2m 단위로 바로 갱신하되, 약도(도로선 재조회·sketch 재생성)는
-        // 기존 8m/heading 기준을 유지해 G2 대역폭·성능을 보호한다.
-        if (heavyMoved >= this.redrawDistanceM || headingChanged || routeChanged) {
-          await this.prepareMoveDerived(entry)
-          this.markHeavyLoc()
-        }
+      if (moved >= this.redrawDistanceM) {
+        this.entries = sortByDistance(this.facilities, cur.latitude, cur.longitude, this.searchRadiusM).slice(0, 30)
+        await this.renderPage()
       }
-      await this.renderPage()
+      return
     }
+
+    if (this.view === 'detail') {
+      if (moved < this.redrawDistanceM && !headingChanged) return
+      this.entries = sortByDistance(this.facilities, cur.latitude, cur.longitude, this.searchRadiusM).slice(0, 30)
+      await this.renderPage()
+      return
+    }
+
+    if (this.view === 'move') {
+      if (!this.selectedFacility) return
+      // 재정렬은 하되, 선택 대상은 id 로 고정된 selectedFacility 를 그대로 쓴다
+      this.entries = sortByDistance(this.facilities, cur.latitude, cur.longitude, this.searchRadiusM).slice(0, 30)
+      await this.updateNavigation(nowMs)
+      await this.renderIfDue(nowMs)
+    }
+  }
+
+  /**
+   * v0.7.0 — ③ 내비게이션 엔진 갱신: fix 당 **정확히 1회** tracker.update → 불변 NavigationSnapshot →
+   * Slow 약도 기준점 정책(④). 로컬 계산만 하고 외부 API 호출은 없다.
+   */
+  private async updateNavigation(nowMs: number, opts: { forceAnchor?: boolean } = {}): Promise<void> {
+    const f = this.selectedFacility
+    const loc = this.location
+    if (!f || !loc) return
+    const est = this.lastEstimate ?? this.syntheticEstimate(loc)
+    const direct = haversineM(loc.latitude, loc.longitude, f.lat, f.lon)
+    const heading = this.currentHeading()
+    let snap: NavigationSnapshot
+    if (this.moveMode === 'route' && this.routeTracker) {
+      const st = this.routeTracker.update(
+        { lat: loc.latitude, lon: loc.longitude, accuracy: est.accuracy ?? undefined },
+        nowMs,
+      )
+      this.routeState = st
+      snap = this.engine.updateRoute({
+        est,
+        state: st,
+        directDistanceM: direct,
+        headingDeg: heading,
+        nowMs,
+        routeRevision: this.routeRevision,
+        provider: this.routeResult?.provider ?? null,
+      })
+    } else {
+      snap = this.engine.updateStraight({ est, directDistanceM: direct, headingDeg: heading, nowMs })
+    }
+    this.navSnapshot = snap
+    this.updateSketchForSnapshot(snap, opts)
+  }
+
+  /** 이동 화면에서 화면에 보일 내용(글자·다이얼·약도)이 바뀌었을 때만 렌더를 요청한다 */
+  private async renderIfDue(nowMs: number): Promise<boolean> {
+    const spec = this.buildSpec()
+    const prev = this.lastSpec
+    let dirty = false
+    if (!prev || prev.kind !== spec.kind) dirty = true
+    else if (spec.texts.some((tx) => (prev.texts.find((o) => o.id === tx.id)?.content ?? '') !== tx.content)) dirty = true
+    if (!dirty) {
+      const dialKey = this.dialImageKey()
+      if (dialKey != null) {
+        const pending = this.pendingImages.get(CID.dial)
+        if (this.pushedImageKeys.get(CID.dial) !== dialKey && pending?.key !== dialKey) dirty = true
+      }
+      const sketchIm = spec.images?.find((im) => im.name === 'sketch')
+      if (sketchIm) {
+        const sk = this.sketchImageKey(sketchIm)
+        const pending = this.pendingImages.get(CID.sketch)
+        if (this.pushedImageKeys.get(CID.sketch) !== sk && pending?.key !== sk) dirty = true
+      }
+    }
+    if (!dirty) return false
+    return this.renderPage()
   }
 
   /** 새 위치 주변을 다시 받아 목록만 갱신(상세·이동 화면이면 entries 만 교체) */
@@ -1341,11 +1407,10 @@ export class ToiletGlassesPlugin {
   private async ensureLocation(): Promise<boolean> {
     if (this.location) return true
     try {
-      const loc = await this.bridge.getAppLocation?.({ timeoutMs: 4000 })
+      // v0.7.0 — single-flight 관리자 경유(진행 중인 요청이 있으면 공유)
+      const loc = await this.source.requestOnce('manual', 4000)
       if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) {
-        this.location = loc
-        this.noteLocationFix(loc)
-        this.updateHeading(loc)
+        this.applyFixState(loc as AppLocationLike, this.now().getTime())
         this.publishDiag()
       }
     } catch (e) {
@@ -1409,7 +1474,7 @@ export class ToiletGlassesPlugin {
   private async openDetail(index: number): Promise<void> {
     const e = this.displayedEntries[index]
     if (!e) return
-    if (this.view === 'move') this.stopMoveLocationPoll()
+    if (this.view === 'move') this.source.stopSession()
     this.navEpoch++
     this.pageEpoch++
     this.selectedId = e.facility.id
@@ -1418,73 +1483,97 @@ export class ToiletGlassesPlugin {
     await this.renderPage()
   }
 
-  private centerKeyFor(loc: { latitude: number; longitude: number }): string {
-    return `${Math.round(loc.latitude * 1e4)}_${Math.round(loc.longitude * 1e4)}`
-  }
-
-  /** v0.5.4 BUG-03 — 약도 도로선 캐시 키에 span 을 포함한다(같은 중심·다른 폭이면 다시 받는다) */
-  private roadKey(centerKey: string, span: number): string {
-    return `${DATA_TAG}:${centerKey}:${Math.round(span)}`
-  }
-
   /**
-   * 약도 모델을 즉시 만든다(도로선은 같은 위치면 캐시). v0.5.2 — 도로선이 아직 없으면
-   * 점 약도를 먼저 보여 주고, 비동기 요청이 끝나면 도로 약도로 교체한다(오프라인/실패 시 점 약도 유지).
+   * v0.7.0 — ④ 단일 렌더 스케줄러의 Slow 정책: 약도 기준점(anchor)이 바뀐 경우에만
+   * SketchModel 을 다시 만들고, 도로 데이터는 커버리지(roadDataKey) 기준으로 재사용한다.
+   *  - 위치 10m · 회전 15° · 축척 경계 · 도로 도착 · 경로 버전/회전 지점 변경 때만 재기준.
+   *  - 경로 모드 sketchKey 에 원시 heading 1°·alongM 5m 를 넣지 않는다(O-1).
    */
-  private async prepareSketch(entry: NearbyFacility<DisplayFacility>, heading: number | null): Promise<void> {
-    const loc = this.location!
-    const center = { lat: loc.latitude, lon: loc.longitude }
-    const centerKey = this.centerKeyFor(loc)
-    const span = sketchSpanForDistance(entry.distanceM)
-    let lines: RoadLine[] | null = null
-    let haveLines = false
-    if (this.roadLines !== undefined && this.roadCacheKey === this.roadKey(centerKey, span)) {
-      lines = this.roadLines
-      haveLines = true
-    }
-    this.applySketch(entry, center, centerKey, span, heading, lines)
-    if (!haveLines) this.requestRoadLines(center, centerKey, span)
-  }
-
-  /** SketchModel 생성 + 키 기록(렌더 키에 도로선 유무를 포함해 점 약도 → 도로 약도 교체 시 이미지를 다시 보낸다) */
-  private applySketch(
-    entry: NearbyFacility<DisplayFacility>,
-    center: { lat: number; lon: number },
-    centerKey: string,
-    span: number,
-    heading: number | null,
-    lines: RoadLine[] | null,
-  ): void {
-    this.sketch = buildSketchModel({
-      center,
-      self: center,
-      target: { lat: entry.facility.lat, lon: entry.facility.lon },
-      lines,
-      width: SKETCH_WIDTH,
-      height: SKETCH_HEIGHT,
-      spanM: span,
+  private updateSketchForSnapshot(snap: NavigationSnapshot, opts: { forceAnchor?: boolean } = {}): void {
+    const f = this.selectedFacility
+    const loc = this.location
+    if (!f || !loc) return
+    const heading = this.currentHeading()
+    const isRoute = this.moveMode === 'route' && this.routeTracker != null
+    const baseDistance = isRoute && this.routeState ? this.routeState.distanceToNextStepM : snap.displayedDistanceM
+    const prevSpan = opts.forceAnchor ? null : this.sketchAnchor?.spanM ?? null
+    const span = isRoute
+      ? this.scheduler.spanWithHysteresis(routeSketchSpanForDistance(baseDistance), prevSpan)
+      : this.scheduler.stableSpanForDistance(baseDistance, prevSpan)
+    const covered = this.scheduler.roadCovers(this.roadCoverage, loc.latitude, loc.longitude, span, DATA_TAG)
+    const lines: RoadLine[] | null = covered ? this.roadLines ?? null : null
+    const roadTag = covered && lines && lines.length > 0 ? `R${lines.length}` : 'D'
+    const candidate: SketchAnchor = {
+      lat: loc.latitude,
+      lon: loc.longitude,
       headingDeg: heading,
-    })
-    this.sketchFacilityId = entry.facility.id
-    this.sketchCenterKey = centerKey
-    this.sketchSpan = span
-    this.sketchHeading = heading
-    const roadTag = lines && lines.length > 0 ? `R${lines.length}` : 'D'
-    this.sketchKey = `${centerKey}|${entry.facility.id}|${span}|${heading == null ? 'N' : Math.round(heading)}|${roadTag}`
+      spanM: span,
+      modal: isRoute ? 'route' : 'straight',
+      facilityId: f.id,
+      routeRevision: this.routeRevision,
+      nextStepIndex: isRoute ? this.routeState?.nextStepIndex ?? null : null,
+      offRoute: isRoute ? this.routeState?.offRoute ?? false : false,
+      arrived: snap.arrival === 'arrived',
+      roadTag,
+    }
+    const anchorChanged = opts.forceAnchor || this.scheduler.needsReanchor(this.sketchAnchor, candidate)
+    if (anchorChanged) {
+      this.sketchAnchor = candidate
+      this.rebuildSketchModel(lines)
+    }
+    if (!covered) this.requestRoadLines({ lat: loc.latitude, lon: loc.longitude }, span)
+  }
+
+  /** 현재 anchor(+최신 routeState 스냅샷)로 SketchModel 재생성 — tracker.update 는 하지 않는다 */
+  private rebuildSketchModel(lines: RoadLine[] | null): void {
+    const anchor = this.sketchAnchor
+    const f = this.selectedFacility
+    if (!anchor || !f) return
+    const center = { lat: anchor.lat, lon: anchor.lon }
+    if (anchor.modal === 'route' && this.routeTracker && this.routeState) {
+      this.sketch = buildRouteSketchModel({
+        center,
+        target: { lat: f.lat, lon: f.lon },
+        lines,
+        width: SKETCH_WIDTH,
+        height: SKETCH_HEIGHT,
+        spanM: anchor.spanM,
+        headingDeg: anchor.headingDeg,
+        tracker: this.routeTracker,
+        state: this.routeState,
+      })
+    } else {
+      this.sketch = buildSketchModel({
+        center,
+        self: center,
+        target: { lat: f.lat, lon: f.lon },
+        lines,
+        width: SKETCH_WIDTH,
+        height: SKETCH_HEIGHT,
+        spanM: anchor.spanM,
+        headingDeg: anchor.headingDeg,
+      })
+    }
+    this.sketchFacilityId = f.id
+    this.sketchCenterKey = `${Math.round(anchor.lat * 1e4)}_${Math.round(anchor.lon * 1e4)}`
+    this.sketchSpan = anchor.spanM
+    this.sketchHeading = anchor.headingDeg
+    this.sketchKey = this.scheduler.buildSketchKey(anchor)
   }
 
   /**
-   * v0.5.2 — 도로선 비동기 로드(한국 roads/kr → 휴대폰 오프라인 팩 → OpenFreeMap 실시간 z13 → null).
-   * v0.5.4 — 요청 세대 번호 · AbortSignal · pageEpoch(화면 세대) 3중 검사로 늦게 온 응답
-   * (Abort 이후 디코딩이 끝난 OFM 결과 포함)이 현재 화면의 약도를 덮지 못하게 한다.
+   * v0.7.0 — 도로선 비동기 로드(한국 roads/kr → 휴대폰 오프라인 팩 → OpenFreeMap 실시간 z13 → null).
+   * 요청 폭은 표시 폭의 1.5배(roadFetchSpan) — 화면보다 넓게 받아 이동 중에는 다시 요청하지 않는다(커버리지).
+   * 요청 세대·AbortSignal·pageEpoch 3중 검사로 늦게 온 응답이 현재 약도를 덮지 못하게 한다.
    */
-  private requestRoadLines(center: { lat: number; lon: number }, centerKey: string, span: number): void {
-    const key = this.roadKey(centerKey, span)
-    if (this.roadPendingKey === key) return
+  private requestRoadLines(center: { lat: number; lon: number }, span: number): void {
     const load = this.deps.loadRoadLines
+    const key = this.scheduler.roadDataKey(center.lat, center.lon, span, DATA_TAG)
+    if (this.roadPendingKey === key) return
+    const fetchSpan = this.scheduler.roadFetchSpan(span)
     if (!load) {
-      this.roadCacheKey = key
       this.roadLines = null
+      this.roadCoverage = { lat: center.lat, lon: center.lon, spanM: span, fetchSpanM: fetchSpan, key, linesTag: 'D' }
       return
     }
     const seq = ++this.roadFetchSeq
@@ -1497,7 +1586,7 @@ export class ToiletGlassesPlugin {
     }
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null
     this.roadAbort = ctrl
-    const opts: { spanM?: number; signal?: AbortSignal } = { spanM: span }
+    const opts: { spanM?: number; signal?: AbortSignal } = { spanM: fetchSpan }
     if (ctrl) opts.signal = ctrl.signal
     void Promise.resolve()
       .then(() => load(center.lat, center.lon, opts))
@@ -1509,17 +1598,16 @@ export class ToiletGlassesPlugin {
         if (epoch !== this.pageEpoch) return // 다른 화면 세대의 응답은 버린다
         this.roadPendingKey = ''
         this.roadAbort = null
-        this.roadCacheKey = key
         this.roadLines = lines ?? null
-        if (this.view !== 'move' || this.sketchCenterKey !== centerKey || !this.selectedFacility) return
-        const entry = this.selectedEntry()
-        if (!entry) return
-        if (this.moveMode === 'route' && this.routeTracker && this.routeState) {
-          // 도보 경로 모드 — 같은 위치의 경로 약도를 도로선과 함께 다시 생성한다
-          void this.refreshRoute(this.selectedFacility).then(() => this.renderPage())
-          return
-        }
-        this.applySketch(entry, center, centerKey, span, this.currentHeading(), this.roadLines)
+        const linesTag = lines && lines.length > 0 ? `R${lines.length}` : 'D'
+        this.roadCoverage = { lat: center.lat, lon: center.lon, spanM: span, fetchSpanM: fetchSpan, key, linesTag }
+        if (this.view !== 'move' || !this.selectedFacility || !this.navSnapshot) return
+        const anchor = this.sketchAnchor
+        const isRoute = this.moveMode === 'route' && this.routeTracker != null
+        if (!anchor || anchor.modal !== (isRoute ? 'route' : 'straight')) return
+        // 도로선만 교체 — 같은 기준점으로 약도만 다시 만든다(경로 추적기 update 없음 → fix 당 1회 계약 유지)
+        this.sketchAnchor = { ...anchor, roadTag: linesTag }
+        this.rebuildSketchModel(this.roadLines)
         void this.renderPage()
       })
   }
@@ -1536,25 +1624,6 @@ export class ToiletGlassesPlugin {
     this.roadAbort = null
   }
 
-  /**
-   * 약도 재생성 조건(v0.3.0): 위치(~11m 격자)·대상·축척이 바뀌었거나, heading 이 기준에서 15° 이상 돌았거나,
-   * 기준(north↔heading)이 바뀌었을 때만. 그 사이에는 같은 약도 이미지를 유지한다.
-   */
-  private async prepareSketchIfNeeded(entry: NearbyFacility<DisplayFacility>): Promise<void> {
-    const loc = this.location
-    if (!loc) return
-    const cur = this.currentHeading()
-    const centerKey = this.centerKeyFor(loc)
-    const span = sketchSpanForDistance(entry.distanceM)
-    const sameFrame = this.sketch != null && this.sketchFacilityId === entry.facility.id && this.sketchCenterKey === centerKey && this.sketchSpan === span
-    if (sameFrame) {
-      const basisChanged = (cur == null) !== (this.sketchHeading == null)
-      const rotated = cur != null && this.sketchHeading != null && headingDeltaDeg(this.sketchHeading, cur) >= SKETCH_MIN_ROTATE_DEG
-      if (!basisChanged && !rotated) return
-    }
-    await this.prepareSketch(entry, cur)
-  }
-
   private resetRouteState(): void {
     this.moveMode = 'straight'
     this.routeStatus = 'idle'
@@ -1568,32 +1637,44 @@ export class ToiletGlassesPlugin {
 
   private async openMove(): Promise<void> {
     // v0.6.5 — 오래된 좌표로 이동 화면을 열지 않도록 최신 위치를 먼저 시도한다(실패/null 이면 기존 위치 유지)
-    await this.refreshLocationFromBridge(MOVE_LOCATION_POLL_TIMEOUT_MS)
+    await this.refreshLocationFromBridge('move-enter', MOVE_LOCATION_POLL_TIMEOUT_MS)
     const entry = this.selectedEntry()
     if (!entry) return
     this.navEpoch++
     this.pageEpoch++
     this.resetRouteState()
+    this.routeRevision++
     this.routingManager.beginTrip(entry.facility.id)
     this.moveStartDistanceM = entry.distanceM
     this.prevArrowIndex = null
-    await this.prepareSketch(entry, this.currentHeading())
+    // v0.7.0 — 새 이동 세션: 추정기·엔진·스케줄러·약도 기준점 초기화 후 첫 스냅샷
+    this.sketchAnchor = null
+    this.sketch = null
+    this.sketchKey = ''
+    this.roadCoverage = null
+    this.roadLines = null
+    this.navSnapshot = null
+    this.engine.resetTrip('straight')
+    this.scheduler.reset()
     this.view = 'move'
-    this.markHeavyLoc()
-    this.startMoveLocationPoll()
+    this.source.startSession()
+    await this.updateNavigation(this.now().getTime(), { forceAnchor: true })
     await this.renderPage()
   }
 
   private async goBack(): Promise<PluginEventResult> {
     if (this.view === 'move') {
-      // 이동 화면을 떠나면 진행 중인 경로 요청·도로선 요청을 취소하고 도보 경로 상태를 비운다(늦은 응답 무시).
-      this.stopMoveLocationPoll()
+      // 이동 화면을 떠나면 진행 중인 경로 요청·도로선 요청·위치 폴링을 취소하고 도보 경로 상태를 비운다(늦은 응답 무시).
+      this.source.stopSession()
       this.navEpoch++
       this.pageEpoch++
       this.routeRequestSeq++
       this.cancelRoadFetch()
       this.routingManager.cancelRoute()
       this.resetRouteState()
+      this.sketchAnchor = null
+      this.navSnapshot = null
+      this.engine.resetTrip('straight')
       this.view = 'detail'
       await this.renderPage()
       return 'back'
@@ -1651,7 +1732,7 @@ export class ToiletGlassesPlugin {
     if (this.routeStatus === 'requesting') return 'ignored'
     // v0.6.5 — 재탐색은 최신 위치로 출발지를 계산한다(실패/null 이면 기존 위치 유지)
     if (reason === 'reroute') {
-      await this.refreshLocationFromBridge(MOVE_LOCATION_POLL_TIMEOUT_MS)
+      await this.refreshLocationFromBridge('reroute', MOVE_LOCATION_POLL_TIMEOUT_MS)
       // await 동안 화면을 떠났거나 다른 요청이 시작됐을 수 있다(TS 내로잉을 피해 다시 확인)
       const statusAfter: string = this.routeStatus
       if (this.view !== 'move' || !this.selectedFacility || statusAfter === 'requesting') return 'ignored'
@@ -1683,8 +1764,9 @@ export class ToiletGlassesPlugin {
       this.routeResult = null
       this.routeTracker = null
       this.routeState = null
-      await this.prepareSketch(entry, this.currentHeading())
-      this.markHeavyLoc()
+      this.routeRevision++
+      this.engine.resetTrip('straight')
+      await this.updateNavigation(this.now().getTime(), { forceAnchor: true })
       await this.renderPage()
       return 'route_failed'
     }
@@ -1722,7 +1804,10 @@ export class ToiletGlassesPlugin {
       this.routeFallbackKind = null
       this.routeFallbackAt = 0
       this.routeState = null
-      await this.refreshRoute(entry.facility)
+      this.routeRevision++
+      this.engine.resetTrip('route')
+      // 경로 모드 첫 추적 — tracker.update 는 이 한 번만 호출된다(fix 당 1회 계약)
+      await this.updateNavigation(this.now().getTime(), { forceAnchor: true })
       await this.renderPage()
       return 'routed'
     }
@@ -1766,70 +1851,11 @@ export class ToiletGlassesPlugin {
     this.routeResult = null
     this.routeTracker = null
     this.routeState = null
-    await this.prepareSketch(entry, this.currentHeading())
+    this.routeRevision++
+    this.engine.resetTrip('straight')
+    await this.updateNavigation(this.now().getTime(), { forceAnchor: true })
     await this.renderPage()
     return 'route_failed'
-  }
-
-  private async prepareMoveDerived(entry: NearbyFacility<DisplayFacility>): Promise<void> {
-    if (this.moveMode === 'route' && this.routeTracker) await this.refreshRoute(entry.facility)
-    else await this.prepareSketchIfNeeded(entry)
-  }
-
-  private routeRenderKey(): string {
-    const st = this.routeState
-    const rt = this.routeResult
-    if (!st || !rt) return ''
-    const heading = this.currentHeading()
-    // v0.6.5 — 화면은 1m 단위로 그리는데 키가 10m 단위라 걷는 동안 숫자가 멈춰 보였다 → 2m/5m 버킷으로 낮춤
-    const turnBucket = liveDistanceBucket(st.distanceToNextStepM)
-    const remainBucket = liveDistanceBucket(st.remainingM)
-    return [
-      st.nextStepIndex,
-      st.nextManeuver,
-      st.arrived ? 1 : 0,
-      st.offRoute ? 1 : 0,
-      turnBucket,
-      remainBucket,
-      heading == null ? 'N' : Math.round(heading / 15),
-    ].join('|')
-  }
-
-  /** 현재 위치로 경로 추적 상태·도보 경로 약도를 갱신한다(로컬 계산만). */
-  private async refreshRoute(facility: DisplayFacility): Promise<void> {
-    const tracker = this.routeTracker
-    const loc = this.location
-    if (!tracker || !loc) return
-    const st = tracker.update({ lat: loc.latitude, lon: loc.longitude, accuracy: loc.accuracy }, this.now().getTime())
-    this.routeState = st
-    const center = { lat: loc.latitude, lon: loc.longitude }
-    const centerKey = this.centerKeyFor(loc)
-    const heading = this.currentHeading()
-    const span = routeSketchSpanForDistance(st.distanceToNextStepM)
-    let lines: RoadLine[] | null = null
-    if (this.roadLines !== undefined && this.roadCacheKey === this.roadKey(centerKey, span)) {
-      lines = this.roadLines
-    } else {
-      // v0.5.2 — 경로 약도도 점 약도 먼저 → 도로선 비동기 로드 후 교체(요청 경쟁은 세대 번호로 막는다)
-      this.requestRoadLines(center, centerKey, span)
-    }
-    this.sketch = buildRouteSketchModel({
-      center,
-      target: { lat: facility.lat, lon: facility.lon },
-      lines,
-      width: SKETCH_WIDTH,
-      height: SKETCH_HEIGHT,
-      spanM: span,
-      headingDeg: heading,
-      tracker,
-      state: st,
-    })
-    this.sketchFacilityId = facility.id
-    this.sketchCenterKey = centerKey
-    this.sketchSpan = span
-    this.sketchHeading = heading
-    const roadTag = lines && lines.length > 0 ? `R${lines.length}` : 'D'
-    this.sketchKey = `route|${centerKey}|${facility.id}|${span}|${heading == null ? 'N' : Math.round(heading)}|${st.nextStepIndex}|${Math.round(st.alongM / 5)}|${st.offRoute ? 1 : 0}|${st.arrived ? 1 : 0}|${roadTag}`
   }
 
   private routeActive(): boolean {
@@ -1999,8 +2025,7 @@ export class ToiletGlassesPlugin {
     if (this.view !== 'move' || this.routeActive() || this.routeStatus === 'requesting') return 'ignored'
     const entry = this.selectedEntry()
     if (!entry) return 'ignored'
-    await this.prepareSketch(entry, this.currentHeading())
-    this.markHeavyLoc()
+    await this.updateNavigation(this.now().getTime(), { forceAnchor: true })
     await this.renderPage()
     return 'updated'
   }
@@ -2010,9 +2035,9 @@ export class ToiletGlassesPlugin {
     if (this.view !== 'move' || !this.routeActive()) return 'ignored'
     this.routingManager.cancelRoute()
     this.resetRouteState()
-    const entry = this.selectedEntry()
-    if (entry) await this.prepareSketch(entry, this.currentHeading())
-    this.markHeavyLoc()
+    this.routeRevision++
+    this.engine.resetTrip('straight')
+    await this.updateNavigation(this.now().getTime(), { forceAnchor: true })
     await this.renderPage()
     return 'switched'
   }
@@ -2021,9 +2046,9 @@ export class ToiletGlassesPlugin {
   private async keepDirect(): Promise<PluginEventResult> {
     if (this.view !== 'move' || this.routeStatus !== 'fallback') return 'ignored'
     this.resetRouteState()
-    const entry = this.selectedEntry()
-    if (entry) await this.prepareSketch(entry, this.currentHeading())
-    this.markHeavyLoc()
+    this.routeRevision++
+    this.engine.resetTrip('straight')
+    await this.updateNavigation(this.now().getTime(), { forceAnchor: true })
     await this.renderPage()
     return 'updated'
   }
@@ -2102,9 +2127,20 @@ export class ToiletGlassesPlugin {
   }
 
   // ------------------------------------------------------------------------- page build
+  /** v0.7.0 — 이동 화면 상태 문구 덮어쓰기: 위치 보정 중 > 위치 약함 > 잠시 멈춤 */
+  private moveStatusOverride(snap: NavigationSnapshot | null): string | null {
+    if (!snap) return null
+    const l = this.langOf()
+    if (snap.locating) return t(l, 'locating')
+    if (snap.weakGps) return t(l, 'weakGps')
+    if (snap.paused) return t(l, 'paused')
+    return null
+  }
+
   private opts(): ViewOpts {
     const loc = this.location
     const h = this.currentHeading()
+    const snap = this.view === 'move' ? this.navSnapshot : null
     return {
       lang: this.lang,
       now: this.now(),
@@ -2116,6 +2152,15 @@ export class ToiletGlassesPlugin {
       prevArrowIndex: this.prevArrowIndex,
       measured: this.flags.measuredTextLayout,
       noRoads: this.sketch?.mode === 'dots' && this.sketch?.reason === 'roads-unavailable',
+      // v0.7.0 — 불변 스냅샷의 표시값 하나를 글자·다이얼·진행 막대가 같이 쓴다
+      ...(snap
+        ? {
+            displayedDistanceM: snap.displayedDistanceM,
+            approx: snap.approx,
+            arrivalOverride: snap.mode === 'straight' ? snap.arrival : null,
+            stateOverride: this.moveStatusOverride(snap),
+          }
+        : {}),
     }
   }
 
@@ -2264,12 +2309,22 @@ export class ToiletGlassesPlugin {
     const l = this.langOf()
     if (routeActive) {
       // 도보 경로 모드 — 다이얼은 다음 회전 방향·거리, dirState 는 `경로 탐색` 배지 + 상태
+      // v0.7.0 — 표시값은 불변 스냅샷 하나에서 나온다(다이얼 숫자와 dirDist·남은 거리 글자가 같은 값 공유)
+      const snap = this.navSnapshot
       const rt = buildRouteMoveTexts({
         lang: this.lang,
         state: this.routeState!,
         headingFresh: opts.headingFresh === true,
         provider: this.routeResult!.provider,
         status: this.routeStatus === 'requesting' ? 'rerouting' : 'active',
+        display: snap
+          ? {
+              remainingM: snap.displayedRemainingM ?? undefined,
+              nextTurnM: snap.displayedNextTurnM ?? undefined,
+              approx: snap.approx,
+              statusOverride: this.moveStatusOverride(snap),
+            }
+          : undefined,
       })
       this.dialModel = rt.dial
       dirWord = rt.dirWord
@@ -2510,23 +2565,52 @@ export class ToiletGlassesPlugin {
     }
   }
 
-  /** 다음에 보낼 이미지 작업 — 다른 화면 세대(epoch)의 작업은 버리고, 최소 간격을 지킨다 */
+  /**
+   * v0.7.0 — 다음에 보낼 이미지 작업(④ 3-tier 정책):
+   *  · Medium 다이얼 — 최소 1,500ms · 방향 22.5°/표시 거리 변경 시
+   *  · Slow 약도 — 최소 5,000ms (15초 넘게 밀리면 기아 방지로 다이얼보다 먼저)
+   *  · 그 밖(로딩 아트 등) — 즉시
+   * 다른 화면 세대(epoch)의 작업은 버린다.
+   */
   private pickNextImage(): { task?: ImageTask; waitMs?: number } {
     const nowMs = this.now().getTime()
     let waitMs: number | null = null
+    const ready: ImageTask[] = []
+    let other: ImageTask | null = null
+    let dial: ImageTask | null = null
+    let sketch: ImageTask | null = null
     for (const [id, task] of [...this.pendingImages.entries()]) {
       // v0.5.4 NEW-01 — 늦은 로딩 이미지·이전 화면 약도는 보내지 않는다
       if (task.epoch != null && task.epoch !== this.pageEpoch) {
         this.pendingImages.delete(id)
         continue
       }
-      const last = this.lastImagePushAt.get(id)
-      if (last == null) return { task }
-      const elapsed = nowMs - last
-      if (elapsed >= this.imageMinIntervalMs) return { task }
-      const w = this.imageMinIntervalMs - elapsed
-      waitMs = waitMs == null ? w : Math.min(waitMs, w)
+      if (this.pushedImageKeys.get(id) === task.key) {
+        this.pendingImages.delete(id)
+        continue
+      }
+      if (id === CID.dial) dial = task
+      else if (id === CID.sketch) sketch = task
+      else if (!other) other = task
     }
+    if (other) ready.push(other)
+    if (dial) {
+      if (this.scheduler.dialDue(nowMs)) ready.push(dial)
+      else waitMs = waitMs == null ? this.scheduler.dialWaitMs(nowMs) : Math.min(waitMs, this.scheduler.dialWaitMs(nowMs))
+    }
+    if (sketch) {
+      if (this.scheduler.sketchDue(nowMs)) {
+        this.scheduler.noteSketchPending(nowMs)
+        ready.push(sketch)
+      } else {
+        this.scheduler.noteSketchPending(nowMs)
+        waitMs = waitMs == null ? this.scheduler.sketchWaitMs(nowMs) : Math.min(waitMs, this.scheduler.sketchWaitMs(nowMs))
+      }
+    }
+    if (other) return { task: other }
+    const first = this.scheduler.pickImageFirst({ dial: dial != null && ready.includes(dial), sketch: sketch != null && ready.includes(sketch) }, nowMs)
+    if (first === 'sketch' && sketch) return { task: sketch }
+    if (first === 'dial' && dial) return { task: dial }
     return waitMs != null ? { waitMs } : {}
   }
 
@@ -2542,11 +2626,20 @@ export class ToiletGlassesPlugin {
       await send.call(this.bridge, new ImageRawDataUpdate({ containerID: task.id, containerName: task.name, imageData: raw as number[] }))
       // 전송 도중 화면이 바뀌었으면 성공 기록을 남기지 않는다(새 화면이 자기 이미지를 다시 보낸다)
       if (task.epoch != null && task.epoch !== this.pageEpoch) return
+      const nowMs = this.now().getTime()
       this.pushedImageKeys.set(task.id, task.key)
-      this.lastImagePushAt.set(task.id, this.now().getTime())
+      this.lastImagePushAt.set(task.id, nowMs)
+      // v0.7.0 — 성공한 key 만 applied 로 기록(실패 시 dirty 유지)
+      if (task.id === CID.dial) this.scheduler.markDialSent(nowMs)
+      else if (task.id === CID.sketch) this.scheduler.markSketchSent(nowMs)
     } catch (e) {
-      /* 이미지 전송 실패는 화면 텍스트로 계속 동작 */
+      /* 이미지 전송 실패 — 텍스트로 계속 동작, 최대 3회 제한 재시도 */
       this.recordError('updateImageRawData', e)
+      task.attempts = (task.attempts ?? 0) + 1
+      if (task.attempts < 3 && task.epoch != null && task.epoch === this.pageEpoch) {
+        this.pendingImages.set(task.id, task)
+        this.scheduleWake(500)
+      }
     }
   }
 
@@ -2589,6 +2682,9 @@ export class ToiletGlassesPlugin {
       this.lastSpec = spec
       this.pushedImageKeys.clear()
       this.pendingImages.clear()
+      // v0.7.0 — 새 화면 구축 직후 이미지 간격 시계 초기화(첫 다이얼·약도는 바로), 글자 간격은 지금부터
+      this.scheduler.resetImageTimers()
+      this.scheduler.markFastSent(this.now().getTime())
       this.lockFor()
       if (epoch !== this.renderEpoch) return false // 새 요청이 dirty 로 이어서 적용한다
       this.afterSpecApplied(spec)
@@ -2596,9 +2692,22 @@ export class ToiletGlassesPlugin {
     }
     if (prev) {
       // 같은 레이아웃: 바뀐 텍스트만 textContainerUpgrade — 호출 전마다 화면 세대를 확인한다
-      for (const tx of spec.texts) {
+      const nowMs = this.now().getTime()
+      const changed = spec.texts.filter((tx) => {
         const old = prev.texts.find((o) => o.id === tx.id)
-        if (old && old.content === tx.content) continue
+        return old != null && old.content !== tx.content
+      })
+      // v0.7.0 — Fast 티어 최소 간격(500~1,000ms) 전이면 글자만 잠시 보류하고 간격 뒤 다시 깨운다
+      // (표시 거리 값은 엔진이 다이얼 간격과同じ cadence 로 움직여 숫자가 어긋나지 않는다)
+      if (changed.length > 0 && !this.scheduler.fastDue(nowMs)) {
+        this.scheduleFastWake(this.scheduler.fastWaitMs(nowMs))
+        this.lastSpec = prev
+        this.afterSpecApplied(spec)
+        return true
+      }
+      if (changed.length > 0) this.scheduler.markFastSent(nowMs)
+      for (const tx of changed) {
+        const old = prev.texts.find((o) => o.id === tx.id)
         if (epoch !== this.renderEpoch) {
           // 일부만 바뀐 기기 화면을 신뢰할 수 없다 → 다음 적용을 전체 재구축으로
           this.lastSpec = null
@@ -2629,10 +2738,40 @@ export class ToiletGlassesPlugin {
         this.pushedImageKeys.clear()
         return false
       }
+      // v0.7.0 — 기기에는 prev(보낸 내용 반영)가 실제 상태다. 메뉴 세대만 최신으로 맞춘다
+      prev.pageEpoch = spec.pageEpoch
+      prev.menu = spec.menu
+      this.lastSpec = prev
+      this.afterSpecApplied(spec)
+      return true
     }
     this.lastSpec = spec
     this.afterSpecApplied(spec)
     return true
+  }
+
+  /** 다이얼 이미지 키(대기열·renderIfDue·적용 기록이 같은 형식을 쓴다) */
+  private dialImageKey(w = DIAL_WIDTH, h = DIAL_HEIGHT): string | null {
+    if (!this.dialModel) return null
+    return `${w}x${h}|${dialModelKey(this.dialModel)}|${this.flags.largeArrow ? 'B' : 'L'}`
+  }
+
+  /** 약도 이미지 키(O-1: 스케줄러가 만든 정책 통과 기준값만 들어 있다) */
+  private sketchImageKey(im: { x: number; y: number; w: number; h: number }): string {
+    return `${this.sketchKey}|${im.x},${im.y},${im.w},${im.h}`
+  }
+
+  /** Fast 티어 보류 뒤 실행기 깨우기 */
+  private scheduleFastWake(ms: number): void {
+    if (this.fastTextWakeTimer) return
+    const t = setTimeout(() => {
+      this.fastTextWakeTimer = null
+      if (this.exitPending) return
+      this.renderDirty = true
+      this.kickDrain()
+    }, Math.max(1, ms))
+    ;(t as unknown as { unref?: () => void }).unref?.()
+    this.fastTextWakeTimer = t
   }
 
   /** 적용 성공 뒤 — 목록 스냅샷·로딩 점·이미지 대기열·진단 갱신 */
@@ -2656,11 +2795,11 @@ export class ToiletGlassesPlugin {
     for (const im of spec.images ?? []) {
       if (im.name === 'dial' && this.dialModel) {
         const model: DialModel = { ...this.dialModel }
-        const key = `${im.w}x${im.h}|${dialModelKey(model)}|${this.flags.largeArrow ? 'B' : 'L'}`
+        const key = this.dialImageKey(im.w, im.h) ?? `${im.w}x${im.h}|${dialModelKey(model)}|${this.flags.largeArrow ? 'B' : 'L'}`
         this.queueImage({ id: im.id, name: im.name, key, raw: () => dialRawBytes(model, im.w, im.h), epoch })
       } else if (im.name === 'sketch' && this.sketch) {
         const model = this.sketch
-        const key = `${this.sketchKey}|${im.x},${im.y},${im.w},${im.h}`
+        const key = this.sketchImageKey(im)
         this.queueImage({ id: im.id, name: im.name, key, raw: () => sketchRawBytes(model, im.w, im.h), epoch })
       } else if (im.name === 'loadingArt') {
         // v0.5.3 — 로딩 1안 핀 아트(96×110 4-bit, 5,280B) — 한 번만 보내면 되므로 크기 키로 중복 전송을 건넌다

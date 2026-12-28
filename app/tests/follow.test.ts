@@ -138,41 +138,43 @@ describe('이동 화면 따라오기 (v0.2.1 → v0.3.0)', () => {
     const dialCount = () => fb.calls.image.filter((x) => x.containerID === CID.dial).length
     const sketchCount = () => fb.calls.image.filter((x) => x.containerID === CID.sketch).length
 
-    // 1) +5m — 표시 거리 100m→95m: 2m 버킷이 바뀌어 텍스트(진행 막대 19/20)·다이얼(95m)이 바로 갱신된다
+    // v0.7.0 — 적응형 EMA(미제공 accuracy → α 0.65, 2m 표시 단계)라 추정 이동이 추세를 따라가고,
+    // 약도는 Slow 정책(10m · 15° · 5s) 통과 시에만 다시 만든다. 거리·다이얼은 같은 스냅샷 표시값을 공유한다.
+    // 1) +5m — 표시 거리 100m→96m: 텍스트(진행 막대 19/20)·다이얼(96m)이 바로 갱신된다
     fb.loc({ ...B, longitude: B.longitude + 5 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
     await sleep(10)
     expect(fb.calls.upgrade.length).toBeGreaterThan(startUpgrades)
     expect(plugin.snapshot().view).toBe('move')
     expect(textOf(plugin, 'bodyInfo')).toMatch(/도착까지 █{19}▁{1}/)
-    expect((plugin as any).dialModel.distanceText).toBe('95m')
+    expect((plugin as any).dialModel.distanceText).toBe('96m')
     expect(dialCount()).toBe(startDial + 1)
-    // 약도는 아직 8m 미만이라 다시 만들지 않는다(대역폭 보호)
+    // 약도는 아직 10m 미만이라 다시 만들지 않는다(대역폭 보호)
     expect(sketchCount()).toBe(startSketch)
 
-    // 2) 누적 +10m — 8m 를 넘어 다시 그린다: 진행 막대 18/20, 다이얼 90m, 센터 키가 바뀌어 약도도 새로 전송
+    // 2) 누적 +10m — 92m: 진행 막대 18/20, 다이얼 92m. 추정 이동이 아직 10m 미만이라 약도는 그대로
     fb.loc({ ...B, longitude: B.longitude + 10 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
     await sleep(15)
     expect(textOf(plugin, 'bodyInfo')).toMatch(/도착까지 █{18}▁{2}/)
-    expect((plugin as any).dialModel.distanceText).toBe('90m')
+    expect((plugin as any).dialModel.distanceText).toBe('92m')
     expect(dialCount()).toBe(startDial + 2)
-    expect(sketchCount()).toBe(startSketch + 1)
+    expect(sketchCount()).toBe(startSketch)
     // 이동 중에는 전체 rebuild 가 일어나지 않는다
     expect(fb.calls.rebuild.length).toBe(rebuildsAfterMove)
 
-    // 3) +15m — 거리·다이얼은 또 줄어들지만(85m), 마지막 약도 갱신(+10m)에서 5m 라 약도는 그대로
+    // 3) +15m — 88m: Slow 약도 기준점이 10m 를 넘어 다시 만들어진다(약도 새로 전송)
     fb.loc({ ...B, longitude: B.longitude + 15 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
     await sleep(15)
-    expect((plugin as any).dialModel.distanceText).toBe('85m')
+    expect((plugin as any).dialModel.distanceText).toBe('88m')
     expect(dialCount()).toBe(startDial + 3)
     expect(sketchCount()).toBe(startSketch + 1)
 
-    // 4) +20m — 다시 8m 를 넘어 약도까지 갱신 (남은 80m → 16/20칸)
+    // 4) +20m — 82m(16/20칸): 마지막 약도 기준점(+15m)에서 10m 미만이라 약도는 그대로
     fb.loc({ ...B, longitude: B.longitude + 20 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
     await sleep(15)
     expect(textOf(plugin, 'bodyInfo')).toMatch(/도착까지 █{16}▁{4}/)
-    expect((plugin as any).dialModel.distanceText).toBe('80m')
+    expect((plugin as any).dialModel.distanceText).toBe('82m')
     expect(dialCount()).toBe(startDial + 4)
-    expect(sketchCount()).toBe(startSketch + 2)
+    expect(sketchCount()).toBe(startSketch + 1)
 
     // 이동 중 목록 화면(rebuild with listObject)으로 튀지 않았다
     const laterRebuilds = (fb.calls.rebuild.slice(rebuildsAfterMove) as any[]).filter((r) => r.listObject?.length > 0)
@@ -294,7 +296,8 @@ describe('이동 화면 따라오기 (v0.2.1 → v0.3.0)', () => {
     // 걸어가는 동안(도착 전)에도 진행 막대가 줄어든다
     let sawProgress = false
     let step = 0
-    for (; step < 14; step++) {
+    // v0.7.0 — 도착 상태 머신: ≤20m + 연속 2 fix 일치에서 arrived 확정(EMA 추정이 2~3m 늦게 따라온다)
+    for (; step < 17; step++) {
       const lon = B.longitude + (step + 1) * 6 * LON_PER_M
       fb.loc({ ...B, longitude: lon, heading: 0, timestamp: NOW.getTime() })
       await sleep(6)
@@ -302,8 +305,8 @@ describe('이동 화면 따라오기 (v0.2.1 → v0.3.0)', () => {
       if (textOf(plugin, 'bodyInfo').includes('도착까지')) sawProgress = true
     }
     expect(sawProgress).toBe(true)
-    // 14걸음 × 6m = 84m → 남은 ~16m
-    const remaining = haversineM(B.latitude, B.longitude + 14 * 6 * LON_PER_M, F1.lat, F1.lon)
+    // 17걸음 × 6m = 102m → 목적지(100m) 안
+    const remaining = haversineM(B.latitude, B.longitude + 17 * 6 * LON_PER_M, F1.lat, F1.lon)
     expect(remaining).toBeLessThan(20)
     const spec = plugin.buildSpec()
     expect(spec.texts.find((x) => x.name === 'dirWord')!.content).toBe('도착')

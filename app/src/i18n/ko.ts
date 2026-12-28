@@ -149,9 +149,15 @@ export const ko: Record<MessageKey, string> = {
   routeTmapAbroadHint: 'ORS 선택 또는 직선 방향',
   hintMoveRoute: '탭: 재탐색',
   hintMoveRouteStart: '탭: 경로 탐색',
-  hintMoveRequesting: '경로 요청 중',
+  hintMoveRequesting: '경로 요청 중 · 더블탭: 뒤로',
   hintMoveArrived: '도착 · 더블탭: 상세',
   hintMoveRetry: '탭: 재시도',
+  // v0.7.0 — 위치 입력·추정 상태 문구(5개 국어)
+  locating: '위치 보정 중',
+  weakGps: '위치 약함',
+  paused: '잠시 멈춤',
+  findingRoute: '경로 찾는 중…',
+  autoReroute: '자동 재탐색',
 
   // v0.5.1 OS 컨텍스트 메뉴(menuObject) 라벨 — 32 UTF-8바이트 이하
   menuRefresh: '새로고침',

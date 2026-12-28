@@ -149,9 +149,15 @@ export const zhHant: Record<MessageKey, string> = {
   routeTmapAbroadHint: '選擇ORS或直線',
   hintMoveRoute: '點按: 重新搜尋',
   hintMoveRouteStart: '點按: 搜尋路線',
-  hintMoveRequesting: '正在請求路線',
+  hintMoveRequesting: '正在請求路線 · 雙擊: 返回',
   hintMoveArrived: '已抵達 · 雙擊: 詳情',
   hintMoveRetry: '點按: 重試',
+  // v0.7.0 — 位置輸入·估計狀態文案(5種語言)
+  locating: '定位中…',
+  weakGps: '定位弱',
+  paused: '已暫停',
+  findingRoute: '正在規劃…',
+  autoReroute: '自動重新規劃',
 
   // v0.5.1 OS 內容選單(menuObject) 標籤 — 32 UTF-8 位元組以下
   menuRefresh: '重新整理',

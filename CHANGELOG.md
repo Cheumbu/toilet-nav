@@ -1,5 +1,85 @@
 # Changelog
 
+## [0.7.0] — 2026-12-28 (data `2026.12.27.4`, unchanged) — Beta: navigation engine split into 5 stages (LocationInputManager · LocationEstimator · immutable NavigationSnapshot · single 3-tier render scheduler · serial SDK executor) + back hint while a route is being searched
+
+Beta build (uploaded to Even Hub and promoted to Beta in place of 0.6.5; no Public submission, no forum post, the
+`Privacy and terms` public phone number stays blank by the owner's decision — SEC-03). Data tag `data-2026.12.27.4`,
+site data (`odbl/`, `public-seoul/`, `roads/`), gesture contract v1 (B+), saved ORS/TMAP keys and language choice are
+unchanged. Privacy policy content unchanged (`PRIVACY.md` / `site/privacy.html` stay at v0.6.3 — location is still used
+in memory only, no new recipients, **zero extra external API calls** in the location/render loop, **no automatic
+reroute** in v0.7.0 — coordinates are sent only on an explicit button tap, as before).
+
+### Architecture — 5-stage split (4-person architecture meeting recommendation, approved in #54922)
+1. **LocationInputManager** (`app/src/core/location/source.ts`) — push + adaptive polling state machine merged into one
+   `getAppLocation` owner: `PUSH_LIVE` (< 2.5 s gap, 0 polls) → `PUSH_DEGRADED` (3 s gap, 2 s polls) → `PUSH_DEAD`
+   (10 s gap or 3 consecutive poll timeouts; back-off 3 → 6 → 12 → 15 s + `startAppLocationUpdates` resubscribe every
+   15 s). Two consecutive fresh pushes end polling. Single-flight request shared by start · resume · move-enter ·
+   reroute · backup poll. Watchdog `timeoutMs + 200 ms` with `pollEpoch` invalidation; `setTimeout` scheduled after each
+   completion (fixed `setInterval` removed). `visibilitychange(hidden)` never stops tracking; leaving the move screen or
+   stopping the plugin clears timers, watchdogs and pending requests (0 leaks).
+2. **LocationEstimator** (`app/src/core/location/estimator.ts`) — accuracy gate: `> 25 m` holds the fix and shows `~`
+   (approx), `> 50 m` holds position indoors; missing accuracy (`undefined`/`null`) is **never assumed 0 m**
+   (`quality: 'unknown'`); dead zone (`moved < 1.5 m && acc > 15 m`); adaptive EMA (`α` 0.65–0.80 accurate/moving,
+   0.40–0.60 fair, 0.20–0.35 low, 0.10–0.20 stationary, 1.00 re-init; 20 s gap and 3 consistent poor fixes re-init);
+   outlier quarantine (`v > 12 m/s && acc > 20 m` held, adopted after 3 supporting fixes); moving/stationary detection
+   (6 s no movement → stationary, 2 moving fixes to resume).
+3. **Immutable `NavigationSnapshot`** (`app/src/core/navigation/engine.ts`) — straight and route share one frozen
+   snapshot (`rawFix → acceptedFix → snapshot → desired → applied`), removing the `lastRenderedLoc` after-image.
+   `tracker.update` runs **exactly once per fix** (O-2 duplicate `refreshRoute` removed). `routeRenderKey` is replaced by
+   separate `layoutKey` / `textKey` / `dialKey` / `sketchKey` / `roadDataKey` keys. Display hysteresis: decreases apply
+   immediately, increases (backtracking) only after 2 confirming fixes outside a `step/2 + 0.25·step` dead zone, and
+   never while stationary (no forced monotonic decrease). `~` prefix now consistent in both straight and route mode.
+4. **Single render scheduler with a 3-tier policy** (`app/src/glasses/render-scheduler.ts`) — one scheduler inside the
+   existing `drainSdkQueue` (no three independent executors): Fast text 600 ms (2 m / 5 m / 10 m by accuracy), Medium
+   dial 1,500 ms · 22.5° · **shares the same displayed value as the text** (no dial/text number mismatch until A/B
+   readability is checked on device), Slow sketch 5,000 ms · 10 m · 15° rotation · fixed span steps 300/500/750/1000 m
+   + 15 % hysteresis. **O-1 fixed**: the route sketch key no longer contains raw `round(heading)` (1°) or
+   `round(alongM/5)` tokens, so the 20.7 KB sketch is no longer re-sent every 2–5 m. Road data lives under
+   `roadDataKey` with **coverage-based reuse** (heading change alone triggers 0 refetches). Priority: dial first, sketch
+   first when starved > 15 s, alternates when both ready; failed image send retries up to 3 times.
+5. **Existing serial SDK executor kept** — `drainSdkQueue` remains the only SDK caller: priority pick, `applied` key only
+   on success (failure keeps `pending` dirty), latest image per container merged, `pageEpoch` discards late images,
+   sketch starvation guard.
+6. **RouteTracker · arrival state machine · distance correction** (`app/src/core/routing/tracker.ts`,
+   `core/navigation/arrival.ts`) — forward projection window (25 m + speed) with a limited global fallback (only after
+   ≥ 10 s off-route or a > 15 s gap; short-term jumps onto parallel segments are blocked); backtracking 1–3 m held /
+   3–8 m confirmed by 3 fixes / > 8 m by 2; turn-pass candidate +4 m confirmed by 2 fixes, cleared at +10 m; approach
+   wording `곧 우회전` / `여기서 우회전` (10 m unit + phrase, 5 languages). Arrival state machine: enter `≤ 20 m` +
+   good accuracy + route remaining ≤ 32 m + 2 fixes, exit `> 32 m`. Provider distance vs polyline length mismatch is
+   corrected by ratio (`remaining = totalM × (1 − alongM / geometryTotalM)`), so the destination no longer leaves
+   a remainder. New 5-language strings: `위치 보정 중`, `위치 약함`, `잠시 멈춤`, `경로 찾는 중…`, `자동 재탐색`.
+
+### Steering addition (#54945) — back hint while a route is being searched
+- While a route is being requested or rerouted (all “finding route” states — straight screen with a pending request and
+  the route screen while rerouting), the bottom hint shows the double-tap back indicator in 5 languages:
+  ko `경로 요청 중 · 더블탭: 뒤로` · en `Routing… · Double-tap: back` · ja `ルート取得中 · ダブルタップ: 戻る` ·
+  zh-Hans `正在请求路线 · 双击: 返回` · zh-Hant `正在請求路線 · 雙擊: 返回` (same wording as the existing detail hint,
+  ≤ 572 px). A real double-tap returns to the detail screen and cancels the in-flight route request (`AbortSignal`);
+  a late result is ignored (`requestId`/`navEpoch` guard) and the next request works normally.
+
+### Tests — 58 files / 745 tests (from 53 / 691; +5 files, +54 tests)
+- New: `v070-location-source` (state machine, back-off, resubscribe, single-flight, watchdog, leak-free stop),
+  `v070-estimator` (accuracy gate, dead zone, outlier quarantine, EMA, motion, duplicates), `v070-navigation-engine`
+  (hysteresis, arrival state machine, frozen snapshot, `~` in both modes, stale → locating),
+  `v070-render-scheduler` (tiers, anchor rules, O-1 key, span hysteresis, roadDataKey coverage, starvation),
+  `v070-regression` (window projection, backward confirmation, ratio correction, arrival release, tracker.update once
+  per fix, O-1 sketch not resent, road refetch 0 on heading change, steering back hint in 5 languages, double-tap cancel).
+- Updated expectations where the v0.7.0 contract intentionally changed: `follow` (EMA + slow 10 m anchor),
+  `v065-regression` (display values with adaptive EMA, 10 m next-turn unit, `PUSH_LIVE`/`PUSH_DEGRADED` timing),
+  `v054-regression` (coverage-based road reuse replaces `roadCacheKey`), `routing-tracker` (turn-pass hold, arrival
+  2-fix confirm), `routing-plugin` / `gesture-contract` / `plugin` (arrival confirm, new requesting hint),
+  `diag` / `app-config` version pins.
+
+### Version alignment `0.7.0`
+- `app/app.json` · `app/package.json` · `app/package-lock.json` · `app/src/config.ts` `APP_VERSION` ·
+  `.github/workflows/ci.yml` label (**58 files / 745 tests**) · `README.md` · `README.ko.md` · `app/README.md` ·
+  `docs/ARCHITECTURE.md` (9k) · `docs/DEPLOYMENT.md` · `docs/EVEN_HUB_SUBMISSION_CHECKLIST.md` · `site/index.html` ·
+  `CHANGELOG.md` (this section).
+- Even Hub Store listing description refreshed for v0.7.0 Beta (save only — not submitted for Public review).
+- Verification: `tsc --noEmit` 0 errors · **vitest 58 files / 745 tests** · `vite build` OK · `build:web` OK ·
+  Python `unittest` 62/62 OK · `verify_layer_separation.py` 0 problems · `audit_public_repo.py` 0 hits ·
+  `.ehpk` `build/toilet-nav-v0.7.0.ehpk`.
+
 ## [0.6.5] — 2026-12-28 (data `2026.12.27.4`, unchanged) — hotfix: live distance while moving — the move screen ticks down as you walk, without re-tapping (Beta)
 
 Beta build (uploaded to Even Hub and promoted to Beta in place of 0.6.4; no Public submission, no forum post, the

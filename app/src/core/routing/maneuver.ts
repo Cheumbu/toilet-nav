@@ -152,11 +152,33 @@ export function approachParts(type: ManeuverType, distanceM: number, lang: Lang3
     if (!Number.isFinite(distanceM) || distanceM <= 5) return { dir, dist: '' }
     return { dir, dist: distPhrase(formatStepDistance(distanceM)) }
   }
+  // v0.7.0 — 직전 회전: `곧 우회전`(≤15m) · `여기서 우회전`(≤5m) — 10m 단위 숫자 + 표현
+  if (Number.isFinite(distanceM) && distanceM <= 5) {
+    return { dir: hereWord(type, lang), dist: '' }
+  }
   if (distanceM <= MANEUVER_IMMINENT_M) {
     const soon = lang === 'ko' ? '곧' : lang === 'en' ? 'Soon' : isZh ? (lang === 'zh-Hans' ? '即将' : '即將') : 'まもなく'
     return { dir: word, dist: soon }
   }
   return { dir: word, dist: distPhrase(formatStepDistance(distanceM)) }
+}
+
+/** v0.7.0 — 바로 앞 회전 어휘(`여기서 우회전` · `Turn right here` · `ここで右折` · `在此右转`). 156px 안으로 줄인다 */
+export function hereWord(type: ManeuverType, lang: Lang3): string {
+  const base: ManeuverType = type === 'depart' ? 'straight' : type
+  const word = MANEUVER_WORDS[base]?.[lang] ?? MANEUVER_WORDS.unknown[lang]
+  if (lang === 'ko') {
+    const short =
+      base === 'slight_left' ? '왼쪽' : base === 'slight_right' ? '오른쪽' : base === 'sharp_left' ? '급좌회전' : base === 'sharp_right' ? '급우회전' : base === 'uturn' ? '유턴' : word
+    return `여기서 ${short}`
+  }
+  if (lang === 'en') {
+    const en = base === 'uturn' ? 'U-turn' : word
+    return en === 'Turn right' ? 'Right here' : en === 'Turn left' ? 'Left here' : `${en} here`
+  }
+  if (lang === 'zh-Hans') return `在此${word}`
+  if (lang === 'zh-Hant') return `在此${word}`
+  return `ここで${word}`
 }
 
 /** 다이얼 화살표 회전(도, 0=위·시계 방향) — 다음 회전 방향 */

@@ -3,7 +3,7 @@
 [한국어 README](README.ko.md) · Source: `https://github.com/Cheumbu/toilet-nav` · Site: `https://cheumbu.github.io/toilet-nav/`
 
 > **Unofficial community project.** Not affiliated with or endorsed by Even Realities, OpenStreetMap, Seoul Metropolitan Government,
-> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.6.5, data `2026.12.27.4`) — public repository and Pages, plus Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 / v0.5.1 / v0.5.2 / v0.5.3 / v0.5.4 / v0.6.0 (private), v0.6.1, v0.6.2, v0.6.3, v0.6.4 and **v0.6.5 promoted to Beta** (not submitted for Public review) for testing on the author's own glasses.**
+> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.7.0, data `2026.12.27.4`) — public repository and Pages, plus Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 / v0.5.1 / v0.5.2 / v0.5.3 / v0.5.4 / v0.6.0 (private), v0.6.1, v0.6.2, v0.6.3, v0.6.4 and **v0.6.5 promoted to Beta** (not submitted for Public review) for testing on the author's own glasses.**
 >
 > **Feedback:** [5-language beta feedback form](https://docs.google.com/forms/d/e/1FAIpQLSdlbQx_zLJhudVB3uTfB-gL2teoAdJ1F7zybMHW9gkx9XXLQw/viewform) (no login — 한국어 · English · 日本語 · 简体中文 · 繁體中文) · [GitHub Issues](https://github.com/Cheumbu/toilet-nav/issues/new/choose) (bug report · toilet data issue · feature suggestion). Please do not enter personal information or API keys.
 
@@ -13,7 +13,7 @@ No account, no ads, and **in the default mode (no API key) your exact location i
 The optional **walking-directions mode is BYOK** (bring your own key): if you save your own ORS/HeiGIT or TMAP key, start and end coordinates go
 **directly from your phone to that provider only when you start a route** — no developer server, no bundled key, no shared free routing server.
 
-## What it does (v0.6.5 hotfix — live distance updates while walking · v0.6.4 hotfix — saved walking-route mode survives a plugin restart · v0.6.3 stability patch — 4-person feature audit P0 ×7 + core P1/UX · v0.6.2 G2 build · save roads around your current location worldwide · phone UI overhaul · 5 languages · feedback links · worldwide 212 regions · cache & storage redesign · overseas road sketch (live z13 · offline packs · local pins) · loading screen 1안 · two-line turn guidance · gesture contract v1 + BYOK walking directions)
+## What it does (v0.7.0 Beta — navigation engine split into 5 stages · v0.6.5 hotfix — live distance updates while walking · v0.6.4 hotfix — saved walking-route mode survives a plugin restart · v0.6.3 stability patch — 4-person feature audit P0 ×7 + core P1/UX · v0.6.2 G2 build · save roads around your current location worldwide · phone UI overhaul · 5 languages · feedback links · worldwide 212 regions · cache & storage redesign · overseas road sketch (live z13 · offline packs · local pins) · loading screen 1안 · two-line turn guidance · gesture contract v1 + BYOK walking directions)
 
 1. **Nearest public toilets first** — sorted from the phone's location in any of the 212 covered regions. Opening status is *hours-based*:
    derived from each facility's published schedule in its own timezone — *Hours-based open* / *Hours-based closed* /
@@ -241,7 +241,7 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
   errors) — the app then says “No toilets within 1.5 km”. Hong Kong/Macau facilities are stored in the `cn` region packs (no
   separate `hk`/`mo` code). TMAP walking routes are Korea only (ORS works worldwide).
 - **Not yet verified on hardware:** Even Hub WebView location bridge, 4-bit sketch upload, G2 glyph wrapping, lock-screen
-  behaviour and `.ehpk` install. **v0.6.5 on-device check open:** walk with the move screen open without tapping — the remaining distance and dial numbers
+  behaviour and `.ehpk` install. **v0.7.0 on-device check open:** push→poll transition while routing, 2 m feel · stationary hold · `잠시 멈춤`, route-mode sketch re-send frequency (O-1), arrival boundary round trips, 0 leaks after leaving/stopping the move screen. **v0.6.5 on-device check open:** walk with the move screen open without tapping — the remaining distance and dial numbers
   shrink every 2–3 m in straight and route mode (also when location pushes pause, via the 2 s backup poll).
   **v0.6.4 on-device check open:** save a key, pick `본인 키로 실제 도보 경로`, close and reopen the plugin — the radio stays on
   `본인 키로 실제 도보 경로` with the key panel open (and stays `기본 직선 안내` when that was the saved choice).

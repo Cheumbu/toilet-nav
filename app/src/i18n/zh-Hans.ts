@@ -149,9 +149,15 @@ export const zhHans: Record<MessageKey, string> = {
   routeTmapAbroadHint: '选择ORS或直线',
   hintMoveRoute: '点按: 重新搜索',
   hintMoveRouteStart: '点按: 搜索路线',
-  hintMoveRequesting: '正在请求路线',
+  hintMoveRequesting: '正在请求路线 · 双击: 返回',
   hintMoveArrived: '已到达 · 双击: 详情',
   hintMoveRetry: '点按: 重试',
+  // v0.7.0 — 位置输入·估计状态文案(5种语言)
+  locating: '定位中…',
+  weakGps: '定位弱',
+  paused: '已暂停',
+  findingRoute: '正在规划…',
+  autoReroute: '自动重新规划',
 
   // v0.5.1 OS 上下文菜单(menuObject) 标签 — 32 UTF-8 字节以下
   menuRefresh: '刷新',

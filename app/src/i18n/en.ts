@@ -147,9 +147,15 @@ export const en = {
   routeTmapAbroadHint: 'Choose ORS or straight guide',
   hintMoveRoute: 'Tap: reroute',
   hintMoveRouteStart: 'Tap: find route',
-  hintMoveRequesting: 'Routing…',
+  hintMoveRequesting: 'Routing… · Double-tap: back',
   hintMoveArrived: 'Arrived · Double-tap: details',
   hintMoveRetry: 'Tap: retry',
+  // v0.7.0 — 위치 입력·추정 상태 문구(5개 국어)
+  locating: 'Locating…',
+  weakGps: 'Weak GPS',
+  paused: 'Paused',
+  findingRoute: 'Finding route…',
+  autoReroute: 'Auto reroute',
 
   // v0.5.1 OS 컨텍스트 메뉴(menuObject) 라벨 — 32 UTF-8바이트 이하
   menuRefresh: 'Refresh',

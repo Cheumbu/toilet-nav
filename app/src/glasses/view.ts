@@ -53,6 +53,11 @@ export interface ViewOpts {
   measured?: boolean
   /** v0.5.0 — 이 위치에 간선 도로 약도 데이터가 없음(해외·roads 실패): `도로 약도 없음 · 직선 안내` 표기 */
   noRoads?: boolean
+  /** v0.7.0 — NavigationSnapshot 표시값 공유: 표시 거리(m)·`~` 접두·도착 상태·상태 문구 덮어쓰기 */
+  displayedDistanceM?: number | null
+  approx?: boolean
+  arrivalOverride?: ArrivalState | null
+  stateOverride?: string | null
 }
 
 // ------------------------------------------------------------------ 공통 상수 (576×288 · 줄높이 27px)
@@ -150,7 +155,9 @@ export function listTag(f: DisplayFacility, lang: string): string | null {
 }
 
 function distanceText(entry: NearbyFacility, opts: ViewOpts): string {
-  return formatDistance(entry.distanceM, { imperial: opts.imperial, accuracyM: opts.accuracyM ?? 0 })
+  const dist = opts.displayedDistanceM != null && Number.isFinite(opts.displayedDistanceM) ? opts.displayedDistanceM : entry.distanceM
+  const acc = opts.approx ? Math.max(opts.accuracyM ?? 0, 50) : (opts.accuracyM ?? 0)
+  return formatDistance(dist, { imperial: opts.imperial, accuracyM: acc })
 }
 
 /** 목록 한 줄 — v0.5.4: `25m · 시설명 · 열림 · 무료` (거리 → 이름 → 상태/태그).
@@ -335,7 +342,8 @@ export function buildMoveHeader(entry: DisplayEntry, opts: ViewOpts): MoveHeader
   const basisKind: 'heading' | 'north' = opts.headingFresh && opts.headingDeg != null && Number.isFinite(opts.headingDeg) ? 'heading' : 'north'
   const heading = basisKind === 'heading' ? (opts.headingDeg as number) : null
   const rel = heading != null ? normalizeDeg(entry.bearingDeg - heading) : normalizeDeg(entry.bearingDeg)
-  const st = arrivalState(entry.distanceM, opts.accuracyM ?? 0)
+  const shownDist = opts.displayedDistanceM != null && Number.isFinite(opts.displayedDistanceM) ? opts.displayedDistanceM : entry.distanceM
+  const st = opts.arrivalOverride ?? arrivalState(shownDist, opts.accuracyM ?? 0)
   const arrived = st === 'arrived'
   const idx = arrow16Index(rel, opts.prevArrowIndex ?? null)
   const wordKey: MessageKey = arrived
@@ -343,7 +351,7 @@ export function buildMoveHeader(entry: DisplayEntry, opts: ViewOpts): MoveHeader
     : basisKind === 'heading'
       ? relativeMessageKey(relativeKey(entry.bearingDeg, heading))
       : (`direction${cardinalKey(entry.bearingDeg)}` as MessageKey)
-  const state = arrived ? t(lang, 'lookAround') : arrivalLabel(st, lang)
+  const state = arrived ? t(lang, 'lookAround') : opts.stateOverride ? opts.stateOverride : arrivalLabel(st, lang)
   return {
     word: t(lang, wordKey),
     state,
@@ -370,9 +378,11 @@ export function progressLine(entry: DisplayEntry, opts: ViewOpts): string | null
   const lang = viewLang(opts)
   const start = opts.startDistanceM
   if (start == null || !Number.isFinite(start) || start < MOVE_START_PROGRESS_MIN_M) return null
-  if (arrivalState(entry.distanceM, opts.accuracyM ?? 0) === 'arrived') return null
-  if (!Number.isFinite(entry.distanceM)) return null
-  const frac = Math.max(0, Math.min(1, entry.distanceM / start))
+  const shownDist = opts.displayedDistanceM != null && Number.isFinite(opts.displayedDistanceM) ? opts.displayedDistanceM : entry.distanceM
+  if (arrivalState(shownDist, opts.accuracyM ?? 0) === 'arrived') return null
+  if (opts.arrivalOverride === 'arrived') return null
+  if (!Number.isFinite(shownDist)) return null
+  const frac = Math.max(0, Math.min(1, shownDist / start))
   const cells = PROGRESS_BAR_CELLS
   const filled = Math.max(1, Math.min(cells, Math.round(frac * cells)))
   return `${t(lang, 'progressTo')} ${'█'.repeat(filled)}${'▁'.repeat(cells - filled)}`

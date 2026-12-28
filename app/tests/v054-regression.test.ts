@@ -635,33 +635,55 @@ describe('v0.5.4 NEW-04·05·06 — 종료 대화상자 · 렌더 중지/재개 
   })
 })
 
-describe('v0.5.4 BUG-03 — roadCacheKey 에 span 포함', () => {
-  it('같은 중심이라도 span 이 다르면 도로선을 다시 받고, 같은 span 이면 캐시를 쓴다', async () => {
+describe('v0.7.0 — 도로 데이터 roadDataKey(커버리지) 재사용 · 고정 축척 단계', () => {
+  it('약도 도로선은 커버리지 기준으로 재사용한다 — heading 회전·커버리지 안 이동은 재요청 0회, 축척 단계는 300/500/750/1000m + 15% 히스테리시스', async () => {
     const s = await setup()
+    const { RenderScheduler } = await import('../src/glasses/render-scheduler.ts')
+    const sched = new RenderScheduler()
+    // 고정 축척 단계 + 경계 15% 히스테리시스 (기존 50m 단위 연속 계산을 대체)
+    expect(sched.stableSpanForDistance(100, null)).toBe(300)
+    expect(sched.stableSpanForDistance(130, null)).toBe(500)
+    expect(sched.stableSpanForDistance(200, null)).toBe(750)
+    expect(sched.stableSpanForDistance(250, null)).toBe(1000)
+    expect(sched.stableSpanForDistance(80, 300)).toBe(300) // raw 320 — 300 ± 15% 안 → 유지
+    expect(sched.stableSpanForDistance(140, 300)).toBe(500) // 경계 밖 → 500
+    // 도로 데이터 키에는 heading 이 들어가지 않는다(회전만으로 재요청 0회)
+    expect(sched.roadDataKey(35.1152, 129.0422, 300, 't')).toBe(sched.roadDataKey(35.1152, 129.0422, 300, 't'))
+    expect(sched.roadFetchSpan(300)).toBe(450)
+
     await s.plugin.start()
     await sleep(5)
-    await s.plugin.buildSpec()
-    const p: any = s.plugin
-    const roadCallsBefore = s.roadCalls.length
-    const entryNear = { facility: F1, distanceM: 100, bearingDeg: 90 }
-    expect(sketchSpanForDistance(100)).toBe(400)
-    expect(sketchSpanForDistance(300)).toBe(1000)
-    const entryFar = { facility: F3, distanceM: 300, bearingDeg: 270 }
-    await p.prepareSketch(entryNear, null)
-    expect(await waitFor(() => p.roadLines !== undefined && p.roadCacheKey === p.roadKey(p.centerKeyFor(s.plugin.snapshot().location), 400))).toBe(true)
-    expect(s.roadCalls.length).toBe(roadCallsBefore + 1)
-    expect(s.roadCalls.at(-1)!.spanM).toBe(400)
-    // 같은 중심·같은 span → 캐시 적중(새 요청 없음)
-    await p.prepareSketch(entryNear, null)
+    await s.plugin.handleEvent({ listEvent: { currentSelectItemIndex: 0, eventType: 0 } })
+    await sleep(5)
+    await s.plugin.handleEvent({ sysEvent: { eventType: 0 } })
+    await sleep(20)
+    expect(s.plugin.snapshot().view).toBe('move')
+    expect(s.roadCalls.length).toBe(1)
+    expect(s.roadCalls[0].spanM).toBe(450) // 표시 폭 300m × 1.5 — 넉넉히 받아 재사용
+
+    // heading 회전(0 → 30°, EMA 로 15° 이상) — 약도는 다시 그리지만 도로선 요청은 그대로 1회
+    for (let i = 0; i < 3; i++) {
+      s.fb.loc({ latitude: BASE.lat, longitude: BASE.lon, heading: 30, timestamp: s.nowMs() })
+      await sleep(10)
+    }
+    expect(s.roadCalls.length).toBe(1)
+
+    // 커버리지 안(반경 75m) 이동 — 같은 축척이면 새 요청 없음
+    const p30 = offset(BASE.lat, BASE.lon, 30, 0)
+    s.fb.loc({ latitude: p30[1], longitude: p30[0], heading: 0, timestamp: s.nowMs() })
     await sleep(15)
-    expect(s.roadCalls.length).toBe(roadCallsBefore + 1)
-    // 다른 span(1000) → 같은 중심이라도 다시 받는다
-    await p.prepareSketch(entryFar, null)
-    expect(await waitFor(() => s.roadCalls.length === roadCallsBefore + 2)).toBe(true)
-    expect(s.roadCalls.at(-1)!.spanM).toBe(1000)
-    expect(p.roadKey(p.centerKeyFor(s.plugin.snapshot().location ?? { latitude: BASE.lat, longitude: BASE.lon }), 400)).not.toBe(
-      p.roadKey(p.centerKeyFor({ latitude: BASE.lat, longitude: BASE.lon }), 500),
-    )
+    expect(s.roadCalls.length).toBe(1)
+
+    // 커버리지 밖(150m) 이동 — 새 영역을 받는다
+    const p150 = offset(BASE.lat, BASE.lon, 150, 0)
+    s.fb.loc({ latitude: p150[1], longitude: p150[0], heading: 0, timestamp: s.nowMs() })
+    await sleep(20)
+    expect(s.roadCalls.length).toBe(2)
+
+    // 도로 데이터 키는 heading 변화로 바뀌지 않는다
+    const k1 = sched.roadDataKey(35.1152, 129.0422, 300, 't')
+    const s2 = new RenderScheduler()
+    expect(s2.roadDataKey(35.1152, 129.0422, 300, 't')).toBe(k1)
   })
 
   it('pageEpoch — Abort 이후 늦게 끝난 도로선 응답은 현재 화면 약도를 덮지 않는다', async () => {

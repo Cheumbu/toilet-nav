@@ -1,0 +1,260 @@
+/**
+ * 단일 렌더 스케줄러 정책 (RenderScheduler) — v0.7.0 내비게이션 엔진 5단 분리 ④
+ *
+ * 독립 실행기 3개를 두지 않고 **기존 drainSdkQueue 단일 직렬 실행기 안**에서 티어별 정책만 적용한다.
+ *  - Fast 텍스트: 500~1,000ms · 2/5/10m(정확도 적응 — 표시값 자체는 엔진이 양자화)
+ *  - Medium 다이얼: 1,500ms · 방향 22.5° — 표시 거리 숫자는 텍스트와 같은 스냅샷 값을 공유
+ *  - Slow 약도: 5,000ms · 10~15m · 15~20° 회전 · 고정 축척 단계(300/500/750/1000m) + 15% 히스테리시스
+ *  - **O-1**: 경로 약도 키에 원시 heading 1°·alongM 5m 토큰을 넣지 않는다(정책을 통과한 기준값만).
+ *  - 도로 데이터는 `roadDataKey`(커버리지 기준, heading 제외)로 분리해 heading 변경만으로 재요청 0회.
+ */
+import {
+  DIAL_DIRECTION_STEP_DEG,
+  RENDER_DIAL_MIN_MS,
+  RENDER_FAST_MIN_MS,
+  RENDER_SKETCH_MAX_WAIT_MS,
+  RENDER_SKETCH_MIN_MS,
+  RENDER_SKETCH_MOVE_M,
+  RENDER_SKETCH_ROTATE_DEG,
+  SKETCH_SCALE_HYSTERESIS,
+  SKETCH_SCALE_STEPS_M,
+} from '../config.ts'
+import { haversineM } from '../core/geo.ts'
+
+export interface RenderTierIntervals {
+  fastMs: number
+  dialMs: number
+  sketchMs: number
+  sketchMoveM: number
+  sketchRotateDeg: number
+  sketchMaxWaitMs: number
+}
+
+export const DEFAULT_RENDER_INTERVALS: RenderTierIntervals = {
+  fastMs: RENDER_FAST_MIN_MS,
+  dialMs: RENDER_DIAL_MIN_MS,
+  sketchMs: RENDER_SKETCH_MIN_MS,
+  sketchMoveM: RENDER_SKETCH_MOVE_M,
+  sketchRotateDeg: RENDER_SKETCH_ROTATE_DEG,
+  sketchMaxWaitMs: RENDER_SKETCH_MAX_WAIT_MS,
+}
+
+export interface SketchAnchor {
+  lat: number
+  lon: number
+  headingDeg: number | null
+  spanM: number
+  modal: 'straight' | 'route'
+  facilityId: string
+  routeRevision: number
+  nextStepIndex: number | null
+  offRoute: boolean
+  arrived: boolean
+  roadTag: string
+}
+
+export interface SketchAnchorCandidate extends SketchAnchor {}
+
+export interface RoadCoverage {
+  lat: number
+  lon: number
+  /** 도로를 요청할 때 쓴 화면 표시 폭(m) — 커버리지 판정 기준 */
+  spanM: number
+  /** 실제 bbox 로 요청한 폭(m) — 표시 폭의 1.5배(넉넉히 받아 재사용) */
+  fetchSpanM: number
+  key: string
+  linesTag: string
+}
+
+function angleDelta(a: number | null | undefined, b: number | null | undefined): number {
+  if (a == null || b == null || !Number.isFinite(a) || !Number.isFinite(b)) return 0
+  const d = Math.abs((((b - a) % 360) + 360) % 360)
+  return d > 180 ? 360 - d : d
+}
+
+/** heading 표시 기준이 바뀌었는가(north↔heading 전환만 — 각도 차이는 회전 기준으로 따로 본다) */
+function headingBasisChanged(a: number | null | undefined, b: number | null | undefined): boolean {
+  const an = a != null && Number.isFinite(a)
+  const bn = b != null && Number.isFinite(b)
+  return an !== bn
+}
+
+export class RenderScheduler {
+  readonly intervals: RenderTierIntervals
+  private lastFastAt = -Infinity
+  private lastDialAt = -Infinity
+  private lastSketchAt = -Infinity
+  private sketchPendingSince: number | null = null
+  private lastSentTier: 'dial' | 'sketch' | null = null
+
+  constructor(opts: Partial<RenderTierIntervals> = {}) {
+    this.intervals = { ...DEFAULT_RENDER_INTERVALS, ...opts }
+  }
+
+  reset(): void {
+    this.lastFastAt = -Infinity
+    this.lastDialAt = -Infinity
+    this.lastSketchAt = -Infinity
+    this.sketchPendingSince = null
+  }
+
+  fastDue(nowMs: number): boolean {
+    return nowMs - this.lastFastAt >= this.intervals.fastMs
+  }
+
+  dialDue(nowMs: number): boolean {
+    return nowMs - this.lastDialAt >= this.intervals.dialMs
+  }
+
+  sketchDue(nowMs: number): boolean {
+    return nowMs - this.lastSketchAt >= this.intervals.sketchMs
+  }
+
+  fastWaitMs(nowMs: number): number {
+    return Math.max(0, this.intervals.fastMs - (nowMs - this.lastFastAt))
+  }
+
+  dialWaitMs(nowMs: number): number {
+    return Math.max(0, this.intervals.dialMs - (nowMs - this.lastDialAt))
+  }
+
+  sketchWaitMs(nowMs: number): number {
+    return Math.max(0, this.intervals.sketchMs - (nowMs - this.lastSketchAt))
+  }
+
+  markFastSent(nowMs: number): void {
+    this.lastFastAt = nowMs
+  }
+
+  /** 화면을 새로 구축(rebuild)한 직후 — 이미지 간격 시계를 초기화해 첫 다이얼·약도를 바로 보낸다 */
+  resetImageTimers(): void {
+    this.lastDialAt = -Infinity
+    this.lastSketchAt = -Infinity
+    this.sketchPendingSince = null
+    this.lastSentTier = null
+  }
+
+  markDialSent(nowMs: number): void {
+    this.lastDialAt = nowMs
+    this.lastSentTier = 'dial'
+  }
+
+  markSketchSent(nowMs: number): void {
+    this.lastSketchAt = nowMs
+    this.sketchPendingSince = null
+    this.lastSentTier = 'sketch'
+  }
+
+  noteSketchPending(nowMs: number): void {
+    if (this.sketchPendingSince == null) this.sketchPendingSince = nowMs
+  }
+
+  /** 약도가 최대 대기(15초)를 넘겼는가 — 기아 방지용 우선순위 판단 */
+  sketchStarved(nowMs: number): boolean {
+    return this.sketchPendingSince != null && nowMs - this.sketchPendingSince >= this.intervals.sketchMaxWaitMs
+  }
+
+  /**
+   * 약도 기준점(anchor)을 다시 잡아야 하는가 — Slow 정책(10m · 15° · 축척 경계)을 통과했을 때만.
+   * 같은 프레임에서 alongM 이 2~5m 움직였다는 이유로는 절대 다시 잡지 않는다(O-1).
+   */
+  needsReanchor(prev: SketchAnchor | null, cur: SketchAnchorCandidate): boolean {
+    if (!prev) return true
+    if (prev.modal !== cur.modal || prev.facilityId !== cur.facilityId || prev.routeRevision !== cur.routeRevision) return true
+    if (prev.spanM !== cur.spanM) return true
+    if (prev.roadTag !== cur.roadTag) return true
+    if (prev.arrived !== cur.arrived || prev.offRoute !== cur.offRoute) return true
+    if (cur.modal === 'route' && prev.nextStepIndex !== cur.nextStepIndex) return true
+    if (headingBasisChanged(prev.headingDeg, cur.headingDeg)) return true
+    if (angleDelta(prev.headingDeg, cur.headingDeg) >= this.intervals.sketchRotateDeg) return true
+    if (haversineM(prev.lat, prev.lon, cur.lat, cur.lon) >= this.intervals.sketchMoveM) return true
+    return false
+  }
+
+  /** 직선 약도 고정 축척 단계 — 300/500/750/1000m, 경계 15% 히스테리시스 */
+  stableSpanForDistance(distanceM: number, prevSpan: number | null): number {
+    const d = Number.isFinite(distanceM) && distanceM > 0 ? distanceM : 0
+    const raw = Math.max(SKETCH_SCALE_STEPS_M[0], Math.min(SKETCH_SCALE_STEPS_M[SKETCH_SCALE_STEPS_M.length - 1], d * 4))
+    if (prevSpan != null && Number.isFinite(prevSpan) && prevSpan > 0) {
+      const margin = SKETCH_SCALE_HYSTERESIS * prevSpan
+      if (raw >= prevSpan - margin && raw <= prevSpan + margin) return prevSpan
+    }
+    let best: number = SKETCH_SCALE_STEPS_M[0]
+    let bestDiff = Infinity
+    for (const step of SKETCH_SCALE_STEPS_M) {
+      const diff = Math.abs(step - raw)
+      if (diff < bestDiff - 1e-9) {
+        best = step
+        bestDiff = diff
+      }
+    }
+    return best
+  }
+
+  /** 경로 약도 표시 폭의 15% 히스테리시스 — 경계에서 반복 재생성 방지 */
+  spanWithHysteresis(nextSpan: number, prevSpan: number | null): number {
+    if (prevSpan == null || !Number.isFinite(prevSpan) || prevSpan <= 0) return nextSpan
+    const ratio = Math.abs(nextSpan - prevSpan) / prevSpan
+    return ratio < SKETCH_SCALE_HYSTERESIS ? prevSpan : nextSpan
+  }
+
+  /** 약도 이미지 키 — O-1: 원시 1° heading·5m alongM 없이 정책을 통과한 기준값만으로 만든다 */
+  buildSketchKey(anchor: SketchAnchor): string {
+    const latCell = Math.round(anchor.lat * 1e4)
+    const lonCell = Math.round(anchor.lon * 1e4)
+    const step = this.intervals.sketchRotateDeg || RENDER_SKETCH_ROTATE_DEG
+    const buckets = Math.max(1, Math.round(360 / step))
+    const headingBucket = anchor.headingDeg == null || !Number.isFinite(anchor.headingDeg)
+      ? 'N'
+      : String((Math.round(anchor.headingDeg / step) % buckets + buckets) % buckets)
+    return [
+      anchor.modal,
+      `${latCell}_${lonCell}`,
+      anchor.facilityId,
+      Math.round(anchor.spanM),
+      headingBucket,
+      anchor.routeRevision,
+      anchor.nextStepIndex == null ? '' : anchor.nextStepIndex,
+      anchor.offRoute ? 1 : 0,
+      anchor.arrived ? 1 : 0,
+      anchor.roadTag,
+    ].join('|')
+  }
+
+  /** 도로 데이터 요청 폭 — 화면 표시 폭의 1.5배(넉넉히 받아 이동 중 재사용) */
+  roadFetchSpan(viewSpanM: number): number {
+    return Math.max(300, Math.round((viewSpanM * 1.5) / 50) * 50)
+  }
+
+  /** 도로 데이터 키 — 데이터 출처·커버리지 셀·표시 폭. **heading 은 넣지 않는다**(회전으로 재요청 0회) */
+  roadDataKey(lat: number, lon: number, viewSpanM: number, dataTag: string): string {
+    const cell = Math.max(20, viewSpanM / 4)
+    const ky = 110540
+    const kx = Math.cos((lat * Math.PI) / 180) * 111320
+    return `${dataTag}:${Math.round((lat * ky) / cell)}:${Math.round((lon * kx) / cell)}:${Math.round(viewSpanM)}`
+  }
+
+  /** 기존 도로 데이터가 새 화면 영역을 덮는가 — 커버리지 기준 재사용 판정(셀 경계 흔들림 없이 중심 거리로 판정) */
+  roadCovers(loaded: RoadCoverage | null, lat: number, lon: number, viewSpanM: number, dataTag: string): boolean {
+    if (!loaded) return false
+    if (loaded.spanM !== viewSpanM) return false
+    if (!loaded.key.startsWith(`${dataTag}:`)) return false
+    const reuseRadius = Math.max(0, (loaded.fetchSpanM - viewSpanM) / 2)
+    return haversineM(loaded.lat, loaded.lon, lat, lon) <= reuseRadius
+  }
+
+  /**
+   * 이미지 우선순위 — 다이얼(Medium) 우선, 단 ① 약도가 15초 넘게 밀렸으면 약도 먼저
+   * ② 둘 다 준비됐고 직전에 다이얼을 보냈으면 약도를 번갈아 보낸다(약도 기아 방지·최신 1개 병합).
+   */
+  pickImageFirst(available: { dial: boolean; sketch: boolean }, nowMs: number): 'dial' | 'sketch' | null {
+    if (!available.dial && !available.sketch) return null
+    if (available.sketch && this.sketchStarved(nowMs)) return 'sketch'
+    if (available.dial && available.sketch) return this.lastSentTier === 'dial' ? 'sketch' : 'dial'
+    if (available.dial) return 'dial'
+    if (available.sketch) return 'sketch'
+    return null
+  }
+}
+
+export { DIAL_DIRECTION_STEP_DEG }

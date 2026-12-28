@@ -173,7 +173,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.6.5'
+export const APP_VERSION = '0.7.0'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -258,3 +258,119 @@ export const PRIVACY_POLICY_URL = `${PAGES_DATA_BASE}/privacy.html`
 export const ATTRIBUTION_URL = `${PAGES_DATA_BASE}/attribution.html`
 
 export const APP_LABEL = '공공 화장실 내비'
+
+// --------------------------------------------------------------------------- v0.7.0 내비게이션 엔진 5단 분리
+// ① 위치 입력 관리자 (LocationInputManager) — Push + 상태 머신 적응 폴링 · single-flight
+/** 마지막 푸시가 이 시간 안이면 PUSH_LIVE(폴링 0회) */
+export const LOC_PUSH_LIVE_MS = 2500
+/** 이만큼 푸시 공백이면 PUSH_DEGRADED(백업 폴링 시작) */
+export const LOC_PUSH_DEGRADED_GAP_MS = 3000
+/** 이만큼 푸시 공백(또는 폴링 타임아웃 3연속)이면 PUSH_DEAD(백오프 + 재구독) */
+export const LOC_PUSH_DEAD_MS = 10_000
+/** PUSH_DEGRADED 백업 폴링 간격(ms) */
+export const LOC_POLL_INTERVAL_MS = 2000
+/** getAppLocation 타임아웃(ms) */
+export const LOC_POLL_TIMEOUT_MS = 2000
+/** 외부 가드 타이머 — timeoutMs + 200ms, 만료 시 pollEpoch++ 로 늦은 응답 폐기 */
+export const LOC_POLL_WATCHDOG_MS = 200
+/** PUSH_DEAD 백오프(ms) — 3 → 6 → 12 → 15초 */
+export const LOC_DEAD_BACKOFF_MS = [3000, 6000, 12_000, 15_000] as const
+/** PUSH_DEAD 에서 startAppLocationUpdates 재구독 간격(ms) */
+export const LOC_RESUBSCRIBE_MS = 15_000
+/** 폴링 타임아웃 연속 실패 횟수 — 이만큼이면 PUSH_DEAD */
+export const LOC_DEAD_POLL_FAILURES = 3
+/** 푸시가 다시 살아났다고 볼 연속 신선 푸시 수(2~3) */
+export const LOC_FRESH_PUSH_RECOVER = 2
+/** 정지 추정 시 폴링 간격(ms) — 5~10초 */
+export const LOC_POLL_STATIONARY_MS = 6000
+
+// ② 위치 추정기 (LocationEstimator) — accuracy 게이트 · 적응형 EMA · 이상치 격리 · 이동/정지
+/** 이하 정확도면 good */
+export const EST_ACC_GOOD_M = 8
+/** 이하 정확도면 fair */
+export const EST_ACC_FAIR_M = 15
+/** 이하 정확도면 보수적 반영(poor) — 초과면 갱신 보류 + `~` */
+export const EST_ACC_POOR_M = 25
+/** 초과면 실내 고정(hold) — 위치 고정 + `~` */
+export const EST_ACC_HOLD_M = 50
+/** 데드존: moved < 1.5m && acc > 15m 이면 무시 */
+export const EST_DEADZONE_M = 1.5
+export const EST_DEADZONE_ACC_M = 15
+/** 적응형 EMA α — 정확·이동 0.65~0.80 / 보통 0.40~0.60 / 낮음 0.20~0.35 / 정지 0.10~0.20 / 재초기화 1.00 */
+export const EST_EMA_ALPHA_GOOD_MOVING = 0.72
+export const EST_EMA_ALPHA_FAIR_MOVING = 0.5
+/** accuracy 미제공(unknown) — 0m 로 가정하지 않되 반응성은 정확·이동 대역(0.65)으로 유지 */
+export const EST_EMA_ALPHA_UNKNOWN = 0.65
+export const EST_EMA_ALPHA_LOW = 0.3
+export const EST_EMA_ALPHA_STATIONARY = 0.15
+export const EST_EMA_ALPHA_REINIT = 1.0
+/** 이상치 격리: v > 12 m/s 이고 accuracy > 20m 이면 1회 보류 후 2~3 fix 지지 확인 */
+export const EST_OUTLIER_SPEED_MPS = 12
+export const EST_OUTLIER_ACC_M = 20
+export const EST_OUTLIER_CONFIRM_FIXES = 3
+/** 한 번의 이동이 이보다 크고 속도가 도보 범위면 EMA 없이 따라간다(명확한 실제 이동) */
+export const EST_SNAP_MOVE_M = 15
+/** 이동→정지: 이만큼(5~8초) 유의미한 이동이 없으면 정지 */
+export const EST_STATIONARY_MS = 6000
+export const EST_STATIONARY_MOVE_M = 1.5
+/** 정지→이동: 이만큼 연속 fix 에서 이동이 확인되면 이동 */
+export const EST_STATIONARY_CONFIRM_FIXES = 2
+/** 이 시간 이상 공백 뒤 첫 fix 는 재초기화(α=1.00) */
+export const EST_REINIT_GAP_MS = 20_000
+/** accuracy > 25m 인 일관된 fix 가 이만큼 연속이면 제한적으로 재초기화 */
+export const EST_POOR_REINIT_FIXES = 3
+/** 이 시간(ms) 이상 유효 fix 가 없으면 stale(위치 보정 중 — 이전 거리 유지) */
+export const EST_STALE_MS = 10_000
+
+// ③ 불변 NavigationSnapshot — 표시 양자화 · 히스테리시스
+/** 거리 표시 단위(m): 정확도 적응 — good 100m 미만 2m / 이상 5m, fair 5m, poor·unknown 10m */
+export const NAV_DISPLAY_STEP_NEAR_M = 2
+export const NAV_DISPLAY_STEP_FAR_M = 5
+export const NAV_DISPLAY_STEP_FAIR_M = 5
+export const NAV_DISPLAY_STEP_POOR_M = 10
+export const NAV_DISPLAY_FAR_THRESHOLD_M = 100
+/** 표시 히스테리시스: |est - prev| < step/2 + 0.25*step 이면 유지 */
+export const NAV_DISPLAY_HYSTERESIS_FRAC = 0.25
+/** 늘어나는 방향(후퇴)은 연속 확인 후 반영 */
+export const NAV_GROW_CONFIRM_FIXES = 2
+/** 다음 회전까지 거리 표시 단위(m) — 10m, 최소 10m */
+export const NAV_NEXT_TURN_STEP_M = 10
+export const NAV_NEXT_TURN_MIN_M = 10
+
+// ④ 단일 렌더 스케줄러 3-tier
+/** Fast 텍스트 최소 간격(ms) — 500~1,000 */
+export const RENDER_FAST_MIN_MS = 600
+/** Medium 다이얼 최소 간격(ms) — 1,500 */
+export const RENDER_DIAL_MIN_MS = 1500
+/** Slow 약도 최소 간격(ms) — 5,000 */
+export const RENDER_SKETCH_MIN_MS = 5000
+/** Slow 약도 이동 기준(m) — 10~15 */
+export const RENDER_SKETCH_MOVE_M = 10
+/** Slow 약도 회전 기준(도) — 15~20 */
+export const RENDER_SKETCH_ROTATE_DEG = 15
+/** 약도가 오래 밀리지 않게 하는 최대 대기(ms) — 기아 방지 */
+export const RENDER_SKETCH_MAX_WAIT_MS = 15_000
+/** 직선 약도 고정 축척 단계(m) + 경계 15% 히스테리시스 */
+export const SKETCH_SCALE_STEPS_M = [300, 500, 750, 1000] as const
+export const SKETCH_SCALE_HYSTERESIS = 0.15
+/** 다이얼 방향 구간(도) — 16방향 22.5° */
+export const DIAL_DIRECTION_STEP_DEG = 22.5
+
+// ⑥ RouteTracker · 도착 상태 머신 · 거리 보정
+/** 순방향 탐색 창: 뒤 max(15, 2a) · 앞 max(25, 3Δt + 2a) */
+export const TRACK_WINDOW_BACK_MIN_M = 15
+export const TRACK_WINDOW_FWD_MIN_M = 25
+export const TRACK_WINDOW_FWD_PER_SEC_M = 3
+/** 후퇴: 1~3m 보류 · 3~8m 후속 확인(3 fix) */
+export const TRACK_BACK_HOLD_M = 3
+export const TRACK_BACK_CONFIRM_M = 8
+export const TRACK_BACK_CONFIRM_FIXES = 3
+/** 회전 통과 후보 +4m · 경계 구간 확정 2 fix(10m 이상 넘으면 즉시 통과) */
+export const TRACK_TURN_PASS_CANDIDATE_M = 4
+export const TRACK_TURN_PASS_CONFIRM_FIXES = 2
+export const TRACK_TURN_PASS_CLEAR_M = 10
+/** 도착 상태 머신: 진입 ≤20m(정확도 양호 + 2 fix 일치) · 해제 >32m */
+export const ARRIVE_ENTER_M = 20
+export const ARRIVE_EXIT_M = 32
+export const ARRIVE_CONFIRM_FIXES = 2
+export const ARRIVE_ACC_MAX_M = 25

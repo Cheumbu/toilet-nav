@@ -1,5 +1,7 @@
 # toilet-nav app — Even Hub app (G2 glasses UI + source-only web companion)
 
+> **v0.7.0 Beta** — navigation engine split into 5 stages: `core/location/source.ts` (LocationInputManager: push + adaptive polling state machine, single-flight `getAppLocation`, watchdog), `core/location/estimator.ts` (accuracy gate, adaptive EMA, outlier quarantine, motion), `core/navigation/engine.ts` (immutable `NavigationSnapshot`, display hysteresis), `glasses/render-scheduler.ts` (single 3-tier scheduler: text 600 ms, dial 1,500 ms, sketch 5,000 ms/10 m/15°, O-1 sketch key, coverage road data), and the existing serial `drainSdkQueue` executor; `core/navigation/arrival.ts` + `core/routing/tracker.ts` add the arrival state machine, window projection and distance ratio correction. While a route is being searched the hint shows the double-tap back indicator (5 languages) and double-tap cancels the request.
+>
 > **v0.6.5** — hotfix: live distance while moving. The move screen's remaining distance and dial now tick down as you walk
 > without re-tapping: `routeRenderKey()` buckets distance in 2 m (below 100 m) / 5 m (from 100 m) instead of 10 m, straight
 > mode re-renders texts and the dial on every 2 m/5 m displayed-distance change (sketch/road refetch still on the 8 m /
@@ -243,6 +245,7 @@ app/
 - Actual G2 glyph count per line, line wrapping, and the 999-byte simulator
 - Long-press back from detail and double-tap exit on a real G2 device; `.ehpk` install and the lock-screen test
 - OpenFreeMap tiles/glyphs/sprites CORS and MapLibre WebGL performance on a phone (web companion only)
+- v0.7.0 on device: watch a route (straight and route mode) — the hint shows the double-tap back indicator while a route is searched, double-tap returns to detail and cancels the request; sketch images should no longer arrive every 2–5 m in route mode.
 - v0.6.5 on device: walk while on the move screen without tapping — the remaining distance and dial numbers shrink every 2–3 m in both straight and route mode (with location pushes on, and when pushes pause the 2 s backup poll keeps it moving).
 - v0.6.4 on device: save a key, choose `본인 키로 실제 도보 경로`, close and reopen the plugin — the radio stays on key mode with the key panel open (saved basic stays basic).
 - v0.6.3 on device: re-saving a nearby pin while offline / changing language mid-save (previous pin kept, language buttons disabled

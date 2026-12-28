@@ -189,6 +189,31 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
     variable. `provider`, `consent`, key masking and `dailyCount` were already read live from the store; `phone-road-packs.ts`
     reads `deps.settings.autoLive` live. Regression tests: `app/tests/v064-regression.test.ts`.
 
+9k. **v0.7.0 Beta (navigation engine split into 5 stages)** — `core/location/source.ts` **LocationInputManager**:
+    push + adaptive polling state machine (`PUSH_LIVE` < 2.5 s · `PUSH_DEGRADED` ≥ 3 s, 2 s polls · `PUSH_DEAD` ≥ 10 s or
+    3 poll timeouts, back-off 3→6→12→15 s + `startAppLocationUpdates` resubscribe every 15 s; two fresh pushes return to
+    LIVE), single-flight `getAppLocation` shared by start/resume/move-enter/reroute/poll, watchdog `timeoutMs + 200 ms`
+    with `pollEpoch` invalidation, `setTimeout` after completion (no fixed `setInterval`), no stop on
+    `visibilitychange(hidden)`, full cleanup on leaving the move screen / stopping the plugin.
+    `core/location/estimator.ts` **LocationEstimator**: accuracy gate (>25 m hold + `~`, >50 m indoor hold, missing
+    accuracy stays `unknown` and is never assumed 0 m), dead zone (moved < 1.5 m && acc > 15 m), adaptive EMA
+    (0.65–0.80 / 0.40–0.60 / 0.20–0.35 / 0.10–0.20 / 1.00 re-init incl. 20 s gap and 3 consistent poor fixes), outlier
+    quarantine (v > 12 m/s && acc > 20 m, adopted after 3 supporting fixes), moving/stationary (6 s still, 2 moving fixes
+    to resume). `core/navigation/engine.ts` **NavigationEngine** + `core/navigation/arrival.ts` **ArrivalStateMachine**:
+    one frozen `NavigationSnapshot` for straight and route (displayed distance / remaining / 10 m next-turn, quality,
+    motion, approx, paused, weakGps, locating, arrival), display hysteresis (decrease immediate, increase confirmed
+    2 fixes outside `step/2 + 0.25·step`, never while stationary), `~` applied in both modes, `tracker.update` exactly
+    once per fix. `glasses/render-scheduler.ts` **RenderScheduler**: tiers Fast text 600 ms (2/5/10 m), Medium dial
+    1,500 ms · 22.5° sharing the text's displayed value, Slow sketch 5,000 ms · 10 m · 15° · span steps
+    300/500/750/1000 m + 15 % hysteresis; `sketchKey` (O-1) has no raw 1° heading or alongM/5 tokens; `roadDataKey`
+    excludes heading and is reused by coverage (viewSpan × 1.5); image priority dial → sketch (starved > 15 s) →
+    alternation. `drainSdkQueue` stays the only SDK executor (applied key on success only, retry ≤ 3, `pageEpoch`
+    discard). `core/routing/tracker.ts`: forward projection window + limited global fallback (after ≥ 10 s off-route or
+    > 15 s gap), backtracking 1–3 m held / 3–8 m 3-fix confirm / > 8 m 2-fix, turn-pass candidate +4 m (2 fixes) clear
+    +10 m, approach wording, arrival enter ≤ 20 m + acc ok + route remaining ≤ 32 m (2 fixes) / exit > 32 m, ratio
+    correction `remaining = totalM × (1 − alongM / geometryTotalM)`. Auto-reroute stays OFF. Tests:
+    `v070-location-source` · `v070-estimator` · `v070-navigation-engine` · `v070-render-scheduler` · `v070-regression`.
+
 9j. **v0.6.5 hotfix (live distance while moving)** — `glasses/plugin.ts`: `liveDistanceBucket()` (100 m below: 2 m, from 100 m:
     5 m) replaces the 10 m buckets in `routeRenderKey()` (`turnBucket`, `remainBucket`). Straight mode compares the displayed
     distance bucket + arrival state against `lastRenderedLoc` (`straightLiveChanged`) and re-renders texts and the dial on every
