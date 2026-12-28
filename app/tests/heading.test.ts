@@ -26,8 +26,12 @@ describe('원형 EMA heading 평활 (α=0.3)', () => {
     expect(angularDiffDeg(356, s)).toBeLessThan(1)
   })
 
-  it('0°에서 90°로 한 번 평활하면 atan2(0.3, 0.7) = 약 23.2°', () => {
-    expect(smoothHeading(0, 90)).toBeCloseTo((Math.atan2(0.3, 0.7) * 180) / Math.PI, 6)
+  it('0°에서 90°로 한 번 평활하면 최단각 보간 θ=0+0.3·90 = 27° (v0.8.1 — sin/cos 평균 23.2° 대체)', () => {
+    expect(smoothHeading(0, 90)).toBeCloseTo(27, 6)
+    // v0.8.1 P0 — 정확히 180° 반대에서도 고착하지 않고 최단각으로 돈다(이전 sin/cos 평균은 0°에 고착했다)
+    let h = 0
+    for (let i = 0; i < 20; i++) h = smoothHeading(h, 180)
+    expect(Math.abs(angularDiffDeg(180, h))).toBeLessThan(1)
   })
 
   it('같은 값이 반복되면 고정점', () => {

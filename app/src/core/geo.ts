@@ -133,19 +133,20 @@ export function angularDiffDeg(a: number, b: number): number {
 }
 
 /**
- * 원형 EMA heading 평활 — sin/cos 로 평활한 뒤 atan2 로 되돌린다(0/360 경계에서 끊기지 않는다).
+ * 원형 EMA heading 평활 — **v0.8.1 최단각 선형 보간** θ' = wrap360(θ + α·δ), δ ∈ [-180, 180).
  * prev 가 없으면 next 를 그대로 쓴다. alpha=0.3(새 값 가중치).
+ *
+ * v0.8.0 까지의 sin/cos 성분 평균(atan2)은 α<0.5 에서 정확히 180° 반대 방향일 때
+ * 벡터 합이 0 에 가까워져 이전 각도에 고착했다(α=0.3 · 0°→180° 영구 고착).
+ * 최단각 보간은 180° 모호성만 turn-detector(core/heading)가 2-fix 확인으로 처리한다.
  */
 export function smoothHeading(prev: number | null | undefined, next: number, alpha: number = HEADING_EMA_ALPHA): number {
   if (!Number.isFinite(next)) return prev != null && Number.isFinite(prev) ? normalizeDeg(prev) : 0
   const n = normalizeDeg(next)
   if (prev == null || !Number.isFinite(prev)) return n
   const a = normalizeDeg(prev)
-  const rad = Math.PI / 180
-  const x = (1 - alpha) * Math.cos(a * rad) + alpha * Math.cos(n * rad)
-  const y = (1 - alpha) * Math.sin(a * rad) + alpha * Math.sin(n * rad)
-  if (Math.abs(x) < 1e-9 && Math.abs(y) < 1e-9) return n
-  return normalizeDeg((Math.atan2(y, x) * 180) / Math.PI)
+  const delta = (((n - a + 540) % 360) - 180)
+  return normalizeDeg(a + alpha * delta)
 }
 
 /** 상대 방위 8구간 어휘 키 — 0=바로 앞, 시계 방향 45° 간격 */

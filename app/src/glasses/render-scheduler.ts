@@ -10,6 +10,7 @@
  */
 import {
   DIAL_DIRECTION_STEP_DEG,
+  DIAL_IMAGE_BYTES,
   RENDER_DIAL_MIN_MS,
   RENDER_FAST_MIN_MS,
   RENDER_SKETCH_MAX_WAIT_MS,
@@ -18,8 +19,74 @@ import {
   RENDER_SKETCH_ROTATE_DEG,
   SKETCH_SCALE_HYSTERESIS,
   SKETCH_SCALE_STEPS_M,
+  URGENT_BUDGET_CAPACITY_BYTES,
+  URGENT_BUDGET_PER_MIN_BYTES,
+  URGENT_DIAL_MIN_MS,
 } from '../config.ts'
 import { haversineM } from '../core/geo.ts'
+
+/**
+ * v0.8.1 — 긴급 다이얼 갱신 추가 예산(토큰 버킷): 분당 60KB 충전 · 버스트 32KB.
+ *  - 급회전 스냅·다음 회전 변경·`곧→여기서`·TRACKING↔NORTH·이탈/재탐색 상태 변경에만 쓴다.
+ *  - 약도는 긴급 갱신 없음(5초 유지) — 이 예산은 다이얼(9,504B) 전용이다.
+ *  - 기존 1.5초 예약 전송이 이미 보내는 경우(긴급이 대체)는 소모하지 않는다.
+ */
+export class UrgentImageBudget {
+  private tokens: number
+  private lastRefillAt: number | null = null
+  private readonly capacity: number
+  private readonly refillPerMs: number
+  private spentInWindow: Array<{ at: number; bytes: number }> = []
+
+  constructor(capacityBytes: number = URGENT_BUDGET_CAPACITY_BYTES, refillPerMinBytes: number = URGENT_BUDGET_PER_MIN_BYTES) {
+    this.capacity = Math.max(0, capacityBytes)
+    this.refillPerMs = Math.max(0, refillPerMinBytes) / 60_000
+    this.tokens = this.capacity
+  }
+
+  reset(): void {
+    this.tokens = this.capacity
+    this.lastRefillAt = null
+    this.spentInWindow = []
+  }
+
+  private refill(nowMs: number): void {
+    if (this.lastRefillAt == null) {
+      this.lastRefillAt = nowMs
+      return
+    }
+    const dt = Math.max(0, nowMs - this.lastRefillAt)
+    if (dt > 0) {
+      this.tokens = Math.min(this.capacity, this.tokens + dt * this.refillPerMs)
+      this.lastRefillAt = nowMs
+    }
+  }
+
+  /** 지금 bytes 를 긴급 전송할 수 있는가(소모하지 않음) */
+  canConsume(bytes: number, nowMs: number): boolean {
+    this.refill(nowMs)
+    return this.tokens >= bytes
+  }
+
+  /** 실제로 소모(전송 성공 시) */
+  consume(bytes: number, nowMs: number): boolean {
+    this.refill(nowMs)
+    if (this.tokens < bytes) return false
+    this.tokens -= bytes
+    this.spentInWindow.push({ at: nowMs, bytes })
+    while (this.spentInWindow.length > 0 && this.spentInWindow[0].at < nowMs - 60_000) this.spentInWindow.shift()
+    return true
+  }
+
+  remaining(nowMs: number): number {
+    this.refill(nowMs)
+    return Math.max(0, Math.floor(this.tokens))
+  }
+
+  bytesLastMinute(nowMs: number): number {
+    return this.spentInWindow.filter((e) => e.at >= nowMs - 60_000 && e.at <= nowMs).reduce((s, e) => s + e.bytes, 0)
+  }
+}
 
 export interface RenderTierIntervals {
   fastMs: number
@@ -88,6 +155,7 @@ export class RenderScheduler {
   private lastSketchAt = -Infinity
   private sketchPendingSince: number | null = null
   private lastSentTier: 'dial' | 'sketch' | null = null
+  private urgentBudget = new UrgentImageBudget()
 
   constructor(opts: Partial<RenderTierIntervals> = {}) {
     this.intervals = { ...DEFAULT_RENDER_INTERVALS, ...opts }
@@ -98,6 +166,7 @@ export class RenderScheduler {
     this.lastDialAt = -Infinity
     this.lastSketchAt = -Infinity
     this.sketchPendingSince = null
+    this.urgentBudget.reset()
   }
 
   fastDue(nowMs: number): boolean {
@@ -106,6 +175,35 @@ export class RenderScheduler {
 
   dialDue(nowMs: number): boolean {
     return nowMs - this.lastDialAt >= this.intervals.dialMs
+  }
+
+  /** v0.8.1 — 긴급 다이얼 간격(하한 1,000ms)이 지났는가 */
+  dialUrgentDue(nowMs: number): boolean {
+    return nowMs - this.lastDialAt >= Math.min(this.intervals.dialMs, URGENT_DIAL_MIN_MS)
+  }
+
+  /** v0.8.1 — 긴급 다이얼을 지금 보낼 수 있는가(간격 + 추가 예산). 약도 예산은 없다(5초 유지) */
+  urgentDialReady(nowMs: number): boolean {
+    return this.dialUrgentDue(nowMs) && this.urgentBudget.canConsume(DIAL_IMAGE_BYTES, nowMs)
+  }
+
+  /** 긴급 다이얼을 보내기까지 기다릴 시간(ms) — 간격 하한과 예산 충전 중 더 긴 쪽이 아니라 간격만 본다(예산 부족 시 예약 간격이 보낸다) */
+  dialUrgentWaitMs(nowMs: number): number {
+    const minMs = Math.min(this.intervals.dialMs, URGENT_DIAL_MIN_MS)
+    const waitInterval = Math.max(0, minMs - (nowMs - this.lastDialAt))
+    if (waitInterval > 0) return waitInterval
+    const need = DIAL_IMAGE_BYTES - this.urgentBudget.remaining(nowMs)
+    if (need <= 0) return 0
+    const refillPerMs = URGENT_BUDGET_PER_MIN_BYTES / 60_000
+    return Math.min(this.dialWaitMs(nowMs), refillPerMs > 0 ? Math.ceil(need / refillPerMs) : this.dialWaitMs(nowMs))
+  }
+
+  urgentBudgetRemaining(nowMs: number): number {
+    return this.urgentBudget.remaining(nowMs)
+  }
+
+  urgentBytesLastMinute(nowMs: number): number {
+    return this.urgentBudget.bytesLastMinute(nowMs)
   }
 
   sketchDue(nowMs: number): boolean {
@@ -136,7 +234,11 @@ export class RenderScheduler {
     this.lastSentTier = null
   }
 
-  markDialSent(nowMs: number): void {
+  markDialSent(nowMs: number, urgent = false): void {
+    // v0.8.1 — 긴급 다이얼이 기존 1.5초 예약 간격보다 먼저 나갔을 때만 추가 예산을 소모한다(대체 시 중복 계산 금지)
+    if (urgent && nowMs - this.lastDialAt < this.intervals.dialMs) {
+      this.urgentBudget.consume(DIAL_IMAGE_BYTES, nowMs)
+    }
     this.lastDialAt = nowMs
     this.lastSentTier = 'dial'
   }

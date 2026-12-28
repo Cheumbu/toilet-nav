@@ -170,6 +170,10 @@ export const zhHant: Record<MessageKey, string> = {
   // v0.8.0 — 示意圖頂部反色帶橫幅(偏離路線) · 自動重新規劃上限橫幅(5語言)
   routeBanner: '偏離路線 {dist} · 點按=重新規劃',
   routeBannerLimit: '自動重新規劃 3次 · 點按=重新規劃',
+  // v0.8.1 — 方向取得引導 · 錶盤 `這裡` (5種語言)
+  headingFinding: '正在確定方向',
+  headingWalkHint: '請走幾步',
+  dialHere: '這裡',
   // v0.7.1 #55093 — 示意圖1行圖例
   legendYou: '我的位置',
   legendToilet: '廁所',

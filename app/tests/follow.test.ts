@@ -233,30 +233,47 @@ describe('이동 화면 따라오기 (v0.2.1 → v0.3.0)', () => {
     expect(plugin.snapshot().view).toBe('move')
   })
 
-  it('heading 이 끊기면 즉시 north-up(절대 방위)으로, 복구는 연속 2회 유효 수신 뒤에만', async () => {
+  it('v0.8.1 — heading 이 한 번 끊기면 HOLD 로 잠시 유지하고, HOLD 만료 뒤 NORTH(북쪽 기준), 재획득은 일관 2회 뒤에만', async () => {
+    let nowMs = NOW.getTime()
     const fb = fakeBridge()
-    const { plugin } = makePlugin(fb, [F1])
+    const { plugin } = makePlugin(fb, [F1], { now: () => new Date(nowMs) })
     await plugin.start()
     await openMove(plugin)
     expect(textOf(plugin, 'dirBasis')).toBe('진행 방향')
     expect(plugin.snapshot().headingBasis).toBe('heading')
+    expect(plugin.snapshot().headingMode).toBe('tracking')
 
-    // 1) heading 없는 위치 갱신 → 얼려 두지 않고 바로 north-up
-    fb.loc({ ...B, timestamp: NOW.getTime() })
+    // 1) heading 없는 위치 갱신 1회 — 즉시 north-up 이 아니라 HOLD(최근 방향 유지 · 단일 결측에 NORTH 전환 0회)
+    fb.loc({ ...B, timestamp: nowMs })
     await sleep(12)
+    expect(plugin.snapshot().headingMode).toBe('hold')
+    expect(plugin.snapshot().headingBasis).toBe('heading')
+    expect(textOf(plugin, 'dirBasis')).toBe('진행 방향')
+
+    // 2) HOLD 최대 유지 = clamp(2.2·median(Δt), 4, 7)초 — 이 간격(8초)이면 7초 상한 → NORTH
+    //    절대 8방위 + `방향 잡는 중` / `몇 걸음 걸어 보세요`
+    nowMs += 8000
+    fb.loc({ ...B, timestamp: nowMs })
+    await sleep(12)
+    expect(plugin.snapshot().headingMode).toBe('north')
     expect(plugin.snapshot().headingBasis).toBe('north')
     expect(textOf(plugin, 'dirBasis')).toBe('북쪽 기준')
     expect(dialTextOf(plugin)).toBe('동') // 절대 8방위
+    expect(textOf(plugin, 'dirState')).toContain('방향 잡는 중')
+    expect(textOf(plugin, 'bodyInfo').split('\n')[0]).toBe('몇 걸음 걸어 보세요')
 
-    // 2) 첫 유효 heading 수신 → 아직 복구 전(연속 2회 규칙)
-    fb.loc({ ...B, heading: 90, timestamp: NOW.getTime() })
+    // 3) NORTH 최소 유지 1.5초 뒤 첫 유효 heading → RECOVERING(방향 확인 중 · 아직 north-up)
+    nowMs += 2000
+    fb.loc({ ...B, heading: 90, timestamp: nowMs })
     await sleep(12)
+    expect(plugin.snapshot().headingMode).toBe('recovering')
     expect(plugin.snapshot().headingBasis).toBe('north')
-    expect(textOf(plugin, 'dirBasis')).toBe('북쪽 기준')
 
-    // 3) 두 번째 연속 유효 heading → heading 기준 복구: 목표(동쪽 90°)가 바로 앞
-    fb.loc({ ...B, heading: 90, timestamp: NOW.getTime() })
+    // 4) 두 번째 연속 유효 heading(차 ≤30°) → TRACKING 복구: 목표(동쪽 90°)가 바로 앞
+    nowMs += 1000
+    fb.loc({ ...B, heading: 90, timestamp: nowMs })
     await sleep(12)
+    expect(plugin.snapshot().headingMode).toBe('tracking')
     expect(plugin.snapshot().headingBasis).toBe('heading')
     expect(textOf(plugin, 'dirBasis')).toBe('진행 방향')
     expect(dialTextOf(plugin)).toBe('바로 앞')

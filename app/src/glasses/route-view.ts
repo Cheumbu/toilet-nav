@@ -96,6 +96,8 @@ export interface RouteMoveTexts {
   arrived: boolean
   offRoute: boolean
   statusLine: string
+  /** v0.8.1 — 회전 지점 5m 이내(`here`) — 다이얼 거리 숫자 대신 라벨을 `여기서`(5개 국어)로 바꾼다 */
+  hereNow: boolean
 }
 
 /** v0.5.4 — 재탐색 거절·안내의 종류(기존 경로를 유지한 채 표시) */
@@ -176,12 +178,15 @@ export function buildRouteMoveTexts(args: {
     ? arriveText(l)
     : t(l, 'routeRemaining', { dist: formatDistance(shownRemain, { accuracyM: approxAcc, imperial }), min: etaMinutes(st.etaSec) })
   const attribution = t(l, attributionKey(args.provider))
+  // v0.8.1 — 회전 지점 5m 이내(`여기서 ○○`) 진입 시 다이얼 숫자(최소 10m)를 비우고 라벨을 `여기서`로
+  //  → `10m`↔`여기서 우회전` 모순 제거. 표시 숫자와 행동 단계는 여전히 분리(maneuverPhase 가 결정)
+  const hereNow = !arrived && !offRoute && disp?.maneuverPhase === 'here'
   const dial: DialModel = arrived
     ? { mode: 'target', arrowDeg: 0, distanceText: '' }
     : {
         mode: 'arrow',
         arrowDeg: maneuverArrowDeg(st.nextManeuver),
-        distanceText: offRoute ? '' : formatDistance(Math.max(0, shownTurn), { accuracyM: approxAcc, imperial }),
+        distanceText: offRoute || hereNow ? '' : formatDistance(Math.max(0, shownTurn), { accuracyM: approxAcc, imperial }),
       }
   return {
     dirWord: fitLinePx(offRoute ? t(l, 'routeOffRouteWord') : parts.dir, ROUTE_DIR_WIDTH_PX),
@@ -193,6 +198,7 @@ export function buildRouteMoveTexts(args: {
     arrived,
     offRoute,
     statusLine,
+    hereNow,
   }
 }
 

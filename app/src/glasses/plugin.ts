@@ -92,6 +92,8 @@ import type { ProviderId, RouteResult } from '../core/routing/types.ts'
 import { LocationEstimator, type Estimate } from '../core/location/estimator.ts'
 import { LocationInputManager, type FixReason } from '../core/location/source.ts'
 import { NavigationEngine, type LocationHealth, type NavigationSnapshot } from '../core/navigation/engine.ts'
+import { HeadingEngine } from '../core/heading/engine.ts'
+import type { HeadingMode } from '../core/heading/types.ts'
 import { RenderScheduler, type RenderTierIntervals, type RoadCoverage, type SketchAnchor } from './render-scheduler.ts'
 import { glassesLanguage, resolveLanguage, t, type MessageKey } from '../i18n/index.ts'
 import { isKorea } from '../data/loader.ts'
@@ -152,6 +154,8 @@ export interface AppLocationLike {
   longitude: number
   accuracy?: number
   heading?: number
+  /** v0.8.1 — 속도(m/s). 이동 근거 판단에 쓴다(없으면 헤딩 엔진이 위치 이동으로 판단) */
+  speed?: number
   timestamp?: number | string
 }
 
@@ -508,6 +512,8 @@ interface ImageTask {
   epoch?: number
   /** v0.7.0 — 전송 실패 재시도 횟수(최대 3회) */
   attempts?: number
+  /** v0.8.1 — 중요 회전 이벤트 긴급 다이얼 갱신(하한 1,000ms · 분당 60KB 추가 예산) */
+  urgent?: boolean
 }
 
 export class ToiletGlassesPlugin {
@@ -556,6 +562,10 @@ export class ToiletGlassesPlugin {
   private locationProcessing = false
 
   // heading 상태(v0.3.0) — 원형 EMA + 복구 연속 2회 + 만료 시 즉시 north-up
+  // v0.8.1 — 기본은 HeadingEngine(core/heading)을 쓰고, flags.headingEngineV2=false 롤백 때만 이 필드를 쓴다
+  private heading = new HeadingEngine()
+  /** v0.8.1 — 중요 회전 이벤트로 긴급 다이얼 갱신이 요청됐는가(다이얼 전송 시 해제) */
+  private dialUrgentPending = false
   private headingSmoothed: number | null = null
   private headingActive = false
   private headingValidRun = 0
@@ -698,6 +708,7 @@ export class ToiletGlassesPlugin {
     this.moveLocationPollMs = Math.max(0, deps.moveLocationPollMs ?? MOVE_LOCATION_POLL_MS)
     this.moveLocationStaleMs = Math.max(0, deps.moveLocationStaleMs ?? MOVE_LOCATION_STALE_MS)
     this.flags = { ...DEFAULT_FEATURE_FLAGS, ...(deps.flags ?? {}) }
+    this.heading = new HeadingEngine({ displacementEnabled: this.flags.headingDisplacement === true })
     this.searchRadiusM = this.radiusM
     this.routingSettings = deps.routingSettings ?? new RoutingSettingsStore(null, { now: () => this.now() })
     this.routingManager = deps.routingManager ?? new RoutingManager({ settings: this.routingSettings, now: () => this.now() })
@@ -748,6 +759,10 @@ export class ToiletGlassesPlugin {
       region: this.region, expanded: this.expanded, searchRadiusM: this.searchRadiusM,
       heading: this.currentHeading(),
       headingBasis: this.currentHeading() != null ? 'heading' : 'north',
+      // v0.8.1 — 방향 엔진 상태·신뢰도·긴급 다이얼 예약
+      headingMode: this.flags.headingEngineV2 ? this.heading.mode : null,
+      headingConfidence: this.flags.headingEngineV2 ? Math.round(this.heading.confidence * 100) / 100 : 0,
+      dialUrgentPending: this.dialUrgentPending,
       dialMode: this.dialModel?.mode ?? null,
       arrowIndex16: this.prevArrowIndex,
       moveStartDistanceM: this.moveStartDistanceM,
@@ -1003,13 +1018,42 @@ export class ToiletGlassesPlugin {
   }
 
   /**
-   * heading 상태 갱신(v0.3.0) — 위치 갱신마다(거리와 무관하게) 먼저 부른다.
-   *  - 신선한 heading 이 없으면 얼려 두지 않고 즉시 비운다(north-up).
-   *  - 있으면 원형 EMA(α=0.3)로 평활.
-   *  - 끊겼다가 다시 들어오면 연속 2회 유효 수신 뒤에만 heading 기준으로 복구.
-   *  - 최초 수신은 바로 사용.
+   * v0.8.1 — 방향 상태 갱신: 위치 추정기 결과(motion·quality)와 원시 fix 를 HeadingEngine 에 넘긴다.
+   *  - 최단각 보간(α≤0.55) · turn-detector 2-fix 스냅 · 상태 머신(TRACKING/HOLD/NORTH/RECOVERING).
+   *  - 스냅·방향 기준(▲↔◎) 전환은 긴급 다이얼 갱신 대상(하한 1,000ms)으로 표시한다.
+   *  - flags.headingEngineV2=false 이면 v0.8.0 원형 EMA 경로로 롤백한다.
    */
-  private updateHeading(loc: AppLocationLike | null): void {
+  private updateHeading(loc: AppLocationLike | null, est: Estimate | null, nowMs: number = this.now().getTime()): void {
+    if (!loc) return
+    if (!this.flags.headingEngineV2) {
+      this.updateHeadingLegacy(loc)
+      return
+    }
+    const prevMode = this.heading.mode
+    const prevShown = this.heading.headingDeg != null
+    const snap = this.heading.update(
+      {
+        lat: loc.latitude,
+        lon: loc.longitude,
+        heading: typeof loc.heading === 'number' && Number.isFinite(loc.heading) ? loc.heading : null,
+        speed: typeof loc.speed === 'number' && Number.isFinite(loc.speed) ? loc.speed : null,
+        accuracy:
+          est?.accuracy ??
+          (typeof loc.accuracy === 'number' && Number.isFinite(loc.accuracy) && loc.accuracy > 0 ? loc.accuracy : null),
+        timestamp: loc.timestamp ?? null,
+        motion: est?.motion ?? 'unknown',
+        quality: est?.quality ?? 'unknown',
+      },
+      nowMs,
+    )
+    const shown = snap.headingDeg != null
+    if (snap.snapped || shown !== prevShown || (prevMode === 'north' && snap.mode === 'tracking')) {
+      this.dialUrgentPending = true
+    }
+  }
+
+  /** v0.8.0 이하 롤백 경로 — 원형 EMA(α=0.3) + 복구 연속 2회 + 만료 즉시 north-up */
+  private updateHeadingLegacy(loc: AppLocationLike | null): void {
     const raw = this.freshHeadingOf(loc)
     if (raw == null) {
       if (this.headingActive) this.headingLost = true
@@ -1042,12 +1086,15 @@ export class ToiletGlassesPlugin {
     }
   }
 
-  /** 화면에 쓸 heading 스냅샷(smoothed, 신선할 때만 · headingUp 플래그 · 만료 30초) — 없으면 null(north-up) */
+  /** 화면에 쓸 heading 스냅샷 — v0.8.1 은 엔진의 표시 방향(NORTH/RECOVERING 이면 null → north-up) */
   private currentHeading(): number | null {
     if (!this.flags.headingUp) return null
-    if (!this.headingActive || this.headingSmoothed == null) return null
-    if (!headingIsFresh(this.location, this.now().getTime())) return null
-    return this.headingSmoothed
+    if (!this.flags.headingEngineV2) {
+      if (!this.headingActive || this.headingSmoothed == null) return null
+      if (!headingIsFresh(this.location, this.now().getTime())) return null
+      return this.headingSmoothed
+    }
+    return this.heading.headingDeg
   }
 
   private noteLocationFix(loc: AppLocationLike): void {
@@ -1352,11 +1399,11 @@ export class ToiletGlassesPlugin {
   private applyFixState(loc: AppLocationLike, nowMs: number): Estimate | null {
     if (!loc || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)) return null
     this.noteLocationFix(loc)
-    // heading 상태는 거리와 무관하게 매 위치 갱신마다 먼저 갱신한다(평활·복구·만료)
-    this.updateHeading(loc)
     const est = this.estimator.ingest(loc, nowMs)
     if (!est) return null
     this.lastEstimate = est
+    // v0.8.1 — heading 엔진은 추정기 상태(motion·quality)를 함께 받는다(신뢰도·정지 판정) — 거리와 무관하게 매 fix
+    this.updateHeading(loc, est, nowMs)
     this.location = { ...loc, latitude: est.lat, longitude: est.lon, accuracy: est.accuracy ?? undefined }
     return est
   }
@@ -1376,6 +1423,15 @@ export class ToiletGlassesPlugin {
    * 정상적인 백업 폴링이 계속 새 fix 를 주고 있으면 공백이 짧아 경고하지 않는다.
    */
   private onSourceTick(nowMs: number): void {
+    // v0.8.1 — 새 fix 없이 시간만 지나도 HOLD 만료·정지 15초 해제를 반영한다(방향 잡는 중 ↔ 진행 방향)
+    if (this.flags.headingEngineV2 && this.flags.headingUp) {
+      const prevShown = this.heading.headingDeg != null
+      const tick = this.heading.tick(nowMs)
+      if (tick) {
+        if ((tick.headingDeg != null) !== prevShown) this.dialUrgentPending = true
+        if (this.view === 'move' && this.created) void this.renderPage()
+      }
+    }
     if (this.view !== 'move' || !this.navSnapshot) return
     const gap = this.lastLocationFixAt > 0 ? nowMs - this.lastLocationFixAt : 0
     let next: LocationHealth
@@ -1485,6 +1541,11 @@ export class ToiletGlassesPlugin {
     const est = this.lastEstimate ?? this.syntheticEstimate(loc)
     const direct = haversineM(loc.latitude, loc.longitude, f.lat, f.lon)
     const heading = this.currentHeading()
+    const headingMode = this.flags.headingEngineV2 ? this.heading.mode : null
+    const headingConfidence = this.flags.headingEngineV2 ? this.heading.confidence : 0
+    const prevSnap = this.navSnapshot
+    const prevOffRoute = this.routeState?.offRoute ?? false
+    const prevLimit = this.autoGuard.limitReached
     let snap: NavigationSnapshot
     if (this.moveMode === 'route' && this.routeTracker) {
       // v0.8.0 — 정지·위치 보정 중에는 이탈 타이머를 새로 올리지 않는다(실내 고정 >50m 는 추정기 accuracy 로 판단)
@@ -1502,17 +1563,24 @@ export class ToiletGlassesPlugin {
         state: st,
         directDistanceM: direct,
         headingDeg: heading,
+        headingMode,
+        headingConfidence,
         nowMs,
         routeRevision: this.routeRevision,
         provider: this.routeResult?.provider ?? null,
       })
       this.navSnapshot = snap
       this.updateSketchForSnapshot(snap, opts)
+      // v0.8.1 — 중요 회전 이벤트(다음 회전 변경 · `곧→여기서` · 이탈/재탐색 상태 변경)는 긴급 다이얼 갱신
+      if (prevSnap && prevSnap.nextStepIndex !== snap.nextStepIndex) this.dialUrgentPending = true
+      if (prevSnap && prevSnap.maneuverPhase !== snap.maneuverPhase && snap.maneuverPhase === 'here') this.dialUrgentPending = true
+      if (prevOffRoute !== (this.routeState?.offRoute ?? false)) this.dialUrgentPending = true
+      if (prevLimit !== this.autoGuard.limitReached) this.dialUrgentPending = true
       // v0.8.0 — 옵트인 자동 재탐색(기본 OFF → 이 호출은 아무 API 도 부르지 않는다)
       this.maybeAutoReroute(nowMs, st, snap)
       return
     }
-    snap = this.engine.updateStraight({ est, directDistanceM: direct, headingDeg: heading, nowMs })
+    snap = this.engine.updateStraight({ est, directDistanceM: direct, headingDeg: heading, headingMode, headingConfidence, nowMs })
     this.navSnapshot = snap
     this.updateSketchForSnapshot(snap, opts)
   }
@@ -2442,7 +2510,16 @@ export class ToiletGlassesPlugin {
   }
 
   // ------------------------------------------------------------------------- page build
-  /** v0.7.0 — 이동 화면 상태 문구 덮어쓰기: 위치 보정 중 > 위치 갱신 지연 > 위치 확인 중 > 위치 복구 > 위치 약함 > 잠시 멈춤 */
+  /** v0.8.1 — 방향을 아직 잡지 못한 상태(NORTH/RECOVERING)에서만 행동 유도 문구를 보인다 */
+  private headingGuidanceActive(snap: NavigationSnapshot | null): boolean {
+    if (!this.flags.headingUp || !this.flags.headingEngineV2) return false
+    if (this.view !== 'move') return false
+    if (snap && snap.arrival === 'arrived') return false
+    const m: HeadingMode = this.heading.mode
+    return m === 'north' || m === 'recovering'
+  }
+
+  /** v0.7.0 — 이동 화면 상태 문구 덮어쓰기: 위치 보정보정 중 > 위치 갱신 지연 > 위치 확인 중 > 위치 복구 > 위치 약함 > 방향 잡는 중(v0.8.1) > 잠시 멈춤 */
   private moveStatusOverride(snap: NavigationSnapshot | null): string | null {
     if (!snap) return null
     const l = this.langOf()
@@ -2451,6 +2528,8 @@ export class ToiletGlassesPlugin {
     if (snap.locationHealth === 'checking') return t(l, 'locChecking')
     if (snap.locationHealth === 'recovered') return t(l, 'locRecovered')
     if (snap.weakGps) return t(l, 'weakGps')
+    // v0.8.1 — 방향 없음/재획득 중: `방향 잡는 중` + (572px 줄) `몇 걸음 걸어 보세요`
+    if (this.headingGuidanceActive(snap)) return t(l, 'headingFinding')
     if (snap.paused) return t(l, 'paused')
     return null
   }
@@ -2661,7 +2740,7 @@ export class ToiletGlassesPlugin {
       stateLines = rt.dirState.split('\n').slice(0, 2)
       dirBasis = rt.dirBasis
       infoLines = rt.bodyInfo.split('\n')
-      dialLabel = rt.arrived ? '' : fitLinePx(t(l, 'dialLabelTurn'), DIAL_WIDTH)
+      dialLabel = rt.arrived ? '' : fitLinePx(t(l, rt.hereNow ? 'dialHere' : 'dialLabelTurn'), DIAL_WIDTH)
       // v0.7.1 #55093 — 약도 하단 1줄 범례(실제 그려진 기호: heading-up 이면 ▲, north-up 이면 ◎)
       const legend = fitLinePx(mapLegendText(this.lang, { arrow: this.sketch?.headingDeg != null, route: true }), 572)
       if (infoLines.length >= 2) infoLines[1] = fitLinePx(`${infoLines[1]} · ${legend}`, 572)
@@ -2669,6 +2748,10 @@ export class ToiletGlassesPlugin {
       // v0.5.4 UX-08·09 — 재탐색 거절·안내 한 줄을 bodyInfo 3번째 줄에 표시
       const notice = this.currentRouteNoticeLine()
       if (notice) infoLines = [infoLines[0] ?? '', infoLines[1] ?? '', notice]
+      // v0.8.1 — 방향 없음/재획득 중이면 3번째 줄에 행동 유도(`몇 걸음 걸어 보세요` · 572px)
+      else if (this.headingGuidanceActive(snap) && this.routeStatus !== 'requesting') {
+        infoLines = [infoLines[0] ?? '', infoLines[1] ?? '', fitLinePx(t(l, 'headingWalkHint'), 572)]
+      }
       // v0.7.1 F-01 — 재탐색 요청 중 더블탭은 요청만 취소하고 상세로 간다(기존 경로 유지)
       if (this.routeStatus === 'requesting') hint = fitLinePx(t(l, 'hintMoveRerouting'), 572)
       else if (this.routeState?.arrived) hint = fitLinePx(t(l, 'hintMoveArrived'), 572)
@@ -2710,6 +2793,17 @@ export class ToiletGlassesPlugin {
         stateLines = straightBadgeStateLines(this.lang, badgeStatus)
         hint = fitLinePx(t(l, 'hintMoveRouteStart'), 572) // 직선·키 있음: 탭: 경로 탐색
       }
+    }
+    // v0.8.1 — 방향 없음/재획득 중이면 직선 화면 첫 본문 줄을 행동 유도(`몇 걸음 걸어 보세요`)로 바꿔
+    //  `방향 잡는 중`(dirState 156px)과 함께 행동을 안내한다(우선순위 상태 문구가 있을 때는 그대로)
+    if (
+      !routeActive &&
+      this.headingGuidanceActive(this.navSnapshot) &&
+      this.routeStatus !== 'requesting' &&
+      this.routeStatus !== 'fallback' &&
+      this.moveStatusOverride(this.navSnapshot) === t(l, 'headingFinding')
+    ) {
+      infoLines[0] = fitLinePx(t(l, 'headingWalkHint'), 572)
     }
     // v0.7.1 F-09 — 다이얼 라벨(132px 폭)을 다이얼 아래(y=117)에 가운데 정렬로 놓는다
     const labelW = dialLabel ? Math.min(DIAL_WIDTH, textWidthPx(dialLabel)) : 0
@@ -2951,8 +3045,16 @@ export class ToiletGlassesPlugin {
     }
     if (other) ready.push(other)
     if (dial) {
-      if (this.scheduler.dialDue(nowMs)) ready.push(dial)
-      else waitMs = waitMs == null ? this.scheduler.dialWaitMs(nowMs) : Math.min(waitMs, this.scheduler.dialWaitMs(nowMs))
+      // v0.8.1 — 중요 회전 이벤트로 표시된 다이얼은 하한 1,000ms + 추가 예산(분당 60KB·버스트 32KB) 안에서 예약 간격보다 먼저 보낸다
+      const urgentReady = dial.urgent === true && this.scheduler.urgentDialReady(nowMs)
+      if (urgentReady || this.scheduler.dialDue(nowMs)) ready.push(dial)
+      else {
+        const w =
+          dial.urgent === true && this.scheduler.dialUrgentDue(nowMs)
+            ? this.scheduler.dialUrgentWaitMs(nowMs)
+            : this.scheduler.dialWaitMs(nowMs)
+        waitMs = waitMs == null ? w : Math.min(waitMs, w)
+      }
     }
     if (sketch) {
       if (this.scheduler.sketchDue(nowMs)) {
@@ -2986,8 +3088,10 @@ export class ToiletGlassesPlugin {
       this.pushedImageKeys.set(task.id, task.key)
       this.lastImagePushAt.set(task.id, nowMs)
       // v0.7.0 — 성공한 key 만 applied 로 기록(실패 시 dirty 유지)
-      if (task.id === CID.dial) this.scheduler.markDialSent(nowMs)
-      else if (task.id === CID.sketch) this.scheduler.markSketchSent(nowMs)
+      if (task.id === CID.dial) {
+        this.scheduler.markDialSent(nowMs, task.urgent === true)
+        if (task.urgent === true) this.dialUrgentPending = false
+      } else if (task.id === CID.sketch) this.scheduler.markSketchSent(nowMs)
     } catch (e) {
       /* 이미지 전송 실패 — 텍스트로 계속 동작, 최대 3회 제한 재시도 */
       this.recordError('updateImageRawData', e)
@@ -3040,6 +3144,7 @@ export class ToiletGlassesPlugin {
       this.pendingImages.clear()
       // v0.7.0 — 새 화면 구축 직후 이미지 간격 시계 초기화(첫 다이얼·약도는 바로), 글자 간격은 지금부터
       this.scheduler.resetImageTimers()
+      this.dialUrgentPending = false
       this.scheduler.markFastSent(this.now().getTime())
       this.lockFor()
       if (epoch !== this.renderEpoch) return false // 새 요청이 dirty 로 이어서 적용한다
@@ -3152,7 +3257,7 @@ export class ToiletGlassesPlugin {
       if (im.name === 'dial' && this.dialModel) {
         const model: DialModel = { ...this.dialModel }
         const key = this.dialImageKey(im.w, im.h) ?? `${im.w}x${im.h}|${dialModelKey(model)}|${this.flags.largeArrow ? 'B' : 'L'}`
-        this.queueImage({ id: im.id, name: im.name, key, raw: () => dialRawBytes(model, im.w, im.h), epoch })
+        this.queueImage({ id: im.id, name: im.name, key, raw: () => dialRawBytes(model, im.w, im.h), epoch, urgent: this.dialUrgentPending })
       } else if (im.name === 'sketch' && this.sketch) {
         const model = this.sketch
         const key = this.sketchImageKey(im)

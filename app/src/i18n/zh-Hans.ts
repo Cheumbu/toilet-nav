@@ -170,6 +170,10 @@ export const zhHans: Record<MessageKey, string> = {
   // v0.8.0 — 示意图顶部反色带横幅(偏离路线) · 自动重新规划上限横幅(5语言)
   routeBanner: '偏离路线 {dist} · 点按=重新规划',
   routeBannerLimit: '自动重新规划 3次 · 点按=重新规划',
+  // v0.8.1 — 方向获取引导 · 表盘 `这里` (5种语言)
+  headingFinding: '正在确定方向',
+  headingWalkHint: '请走几步',
+  dialHere: '这里',
   // v0.7.1 #55093 — 示意图1行图例
   legendYou: '我的位置',
   legendToilet: '厕所',

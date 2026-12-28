@@ -28,6 +28,7 @@ import {
   EST_STALE_MS,
 } from '../../config.ts'
 import type { FixQuality, Estimate, MotionState } from '../location/estimator.ts'
+import type { HeadingMode } from '../heading/types.ts'
 import type { TrackerState, TrackPoint } from '../routing/tracker.ts'
 import type { ManeuverType } from '../routing/types.ts'
 import { ArrivalStateMachine, type ArrivalPhase } from './arrival.ts'
@@ -56,6 +57,9 @@ export interface NavigationSnapshot {
   readonly nextTurnM: number | null
   readonly etaSec: number | null
   readonly headingDeg: number | null
+  /** v0.8.1 — 방향 엔진 상태(TRACKING/HOLD/NORTH/RECOVERING) · 신뢰도 0..1. 안 넘기면 null·0 */
+  readonly headingMode: HeadingMode | null
+  readonly headingConfidence: number
   readonly maneuver: string | null
   readonly nextStepIndex: number | null
   /** v0.7.1 F-10 — 행동 단계(`here`=여기서 ○○, `imminent`=곧, `approach`) — 직선 모드 null */
@@ -211,6 +215,9 @@ export interface StraightSnapshotArgs {
   directDistanceM: number
   headingDeg: number | null
   nowMs: number
+  /** v0.8.1 — 방향 엔진 상태·신뢰도(선택) */
+  headingMode?: HeadingMode | null
+  headingConfidence?: number | null
 }
 
 export interface RouteSnapshotArgs {
@@ -221,6 +228,9 @@ export interface RouteSnapshotArgs {
   nowMs: number
   routeRevision: number
   provider?: string | null
+  /** v0.8.1 — 방향 엔진 상태·신뢰도(선택) */
+  headingMode?: HeadingMode | null
+  headingConfidence?: number | null
 }
 
 export interface NavigationEngineOpts {
@@ -339,6 +349,8 @@ export class NavigationEngine {
       nextTurnM: null,
       etaSec: null,
       headingDeg: args.headingDeg,
+      headingMode: args.headingMode ?? null,
+      headingConfidence: typeof args.headingConfidence === 'number' && Number.isFinite(args.headingConfidence) ? args.headingConfidence : 0,
       maneuver: null,
       nextStepIndex: null,
       maneuverPhase: null,
@@ -396,6 +408,8 @@ export class NavigationEngine {
       nextTurnM: state.distanceToNextStepM,
       etaSec: state.etaSec,
       headingDeg: args.headingDeg,
+      headingMode: args.headingMode ?? null,
+      headingConfidence: typeof args.headingConfidence === 'number' && Number.isFinite(args.headingConfidence) ? args.headingConfidence : 0,
       maneuver: state.nextManeuver,
       nextStepIndex: state.nextStepIndex,
       maneuverPhase,

@@ -262,7 +262,7 @@ describe('v0.7.1 F-10 — `여기서 ○○` 행동 단계(신뢰 fix·신선·�
     }
   }
 
-  it('회전 5m 이내 + good accuracy → maneuverPhase `here` → `여기서 우회전`(다이얼은 10m 그대로) · poor/unknown 은 here 아님', () => {
+  it('회전 5m 이내 + good accuracy → maneuverPhase `here` → `여기서 우회전` · v0.8.1 다이얼 숫자는 비우고 라벨 `여기서` · poor/unknown 은 here 아님', () => {
     const route = turnRoute({ origin: [BASE.lon, BASE.lat], destination: [F1.lon, F1.lat] })
     const tracker = RouteTracker.fromRoute(route)
     const eng = new NavigationEngine({ staleMs: 10_000 })
@@ -280,7 +280,9 @@ describe('v0.7.1 F-10 — `여기서 ○○` 행동 단계(신뢰 fix·신선·�
     })
     expect(rt.dirWord).toBe('여기서 우회전')
     expect(rt.dirDist).toBe('')
-    expect(rt.dial.distanceText).toBe('10m') // 표시 숫자는 최소 10m — 행동 단계와 분리
+    // v0.8.1 — `10m`↔`여기서 우회전` 모순 제거: here 면 다이얼 거리 숫자를 비우고 라벨을 `여기서`로 바꾼다
+    expect(rt.dial.distanceText).toBe('')
+    expect(rt.hereNow).toBe(true)
     // 표시·문자열 156px 예산
     for (const lang of SUPPORTED_LANGUAGES) {
       const r = buildRouteMoveTexts({ lang, state: st, headingFresh: true, provider: 'ors', status: 'active', display: { nextTurnM: 10, maneuverPhase: 'here' } })

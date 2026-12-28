@@ -165,8 +165,8 @@ describe('v0.5.2 회전 재요청 금지 · 요청 세대·취소', () => {
     expect(plugin.snapshot().sketchMode).toBe('roads')
     expect(calls).toBe(1)
     const sketchStart = fb.calls.image.filter((x: any) => x.containerID === CID.sketch).length
-    // heading 0 → 30° (EMA α=0.3 — 세 번 갱신하면 15° 이상 오른다)
-    for (let i = 0; i < 3; i++) {
+    // heading 0 → 30° (v0.8.1 적응 필터 — 15~45° 는 τ=1.2s · Δt clamp 0.25s → α≈0.188, 4번 갱신이면 15° 이상 오른다)
+    for (let i = 0; i < 4; i++) {
       fb.loc({ ...B, heading: 30, timestamp: NOW.getTime() })
       await sleep(10)
     }

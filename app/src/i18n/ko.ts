@@ -170,6 +170,10 @@ export const ko: Record<MessageKey, string> = {
   // v0.8.0 — 약도 상단 반전 띠 배너(경로 이탈) · 자동 재탐색 3회 상한 강등 배너(5개 국어)
   routeBanner: '경로 이탈 {dist} · 탭=재탐색',
   routeBannerLimit: '자동 재탐색 3회 완료 · 탭=재탐색',
+  // v0.8.1 — 방향 획득 안내 · 다이얼 `여기서` (5개 국어)
+  headingFinding: '방향 잡는 중',
+  headingWalkHint: '몇 걸음 걸어 보세요',
+  dialHere: '여기서',
   // v0.7.1 #55093 — 약도 1줄 범례(기호는 실제 렌더 기호와 일치: ▲ heading-up 진행 방향 · ◎ north-up)
   legendYou: '나',
   legendToilet: '화장실',

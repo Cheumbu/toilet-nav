@@ -248,6 +248,24 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
     `PluginDiag` adds `autoRerouteCount`, `manualRerouteCount`, `offRouteEvents`. Tests: `app/tests/v080-reroute.test.ts`
     (31 tests) · `phone-routing-settings.test.ts` (auto toggle) · updated hint expectations.
 
+9n. **v0.8.1 Beta navigation-grade heading engine** — `core/heading/`: `circular-math.ts` (`shortestAngle` δ∈[-180,180) ·
+    `circularLerp` θ'=wrap360(θ+α·δ) — replaces the sin/cos average that locked on an exact 180° reversal; `core/geo.ts`
+    `smoothHeading` now uses the same shortest-angle step) · `adaptive-filter.ts` (τ 2.5 / 1.2 / 0.7 s by |δ|; α =
+    clamp(1−exp(−Δt/τ), 0.10, 0.55); Δt 0.25–5.0 s) · `turn-detector.ts` (error ≥ 45° candidates, 2 consistent observations
+    spread ≤ 20° within 5 s → snap α=1; |δ| ≥ 165° held on first observation; low-confidence ≥ 45° jumps rejected) ·
+    `confidence.ts` (accuracy × motion/speed; unknown accuracy = 0.5) · `displacement.ts` (default OFF `headingDisplacement`:
+    acc ≤ 15/20 m · Δt 0.8–8 s · speed ≥ 0.7 m/s · moved ≥ max(12, 2√(a₁²+a₂²)) · time-weighted regression 3–6 fixes · reset
+    on ≥ 45° turn) · `state-machine.ts` (`holdTimeoutMs = clamp(2.2·median(Δt), 4, 7)` s · NORTH min hold 1.5 s · 15 s
+    stationary release · RECOVERING needs 2 consistent trusted fixes ≤ 30°) · `engine.ts` (`HeadingEngine.update(fix, nowMs)`
+    → immutable `HeadingUpdate`; `tick(nowMs)` applies time-only expiry). `glasses/plugin.ts`: `updateHeading` delegates to
+    the engine (rollback flag `headingEngineV2=false` → `updateHeadingLegacy`), `currentHeading()` returns null in
+    NORTH/RECOVERING, `NavigationSnapshot.headingMode/headingConfidence` added, direction guidance `방향 잡는 중` /
+    `몇 걸음 걸어 보세요` (5 languages · 156/572 px) while NORTH/RECOVERING; `route-view.ts` `hereNow` clears the dial number
+    inside 5 m and the dial label becomes `여기서` (5 languages · 132 px). `glasses/render-scheduler.ts`: `UrgentImageBudget`
+    (capacity 32,000 B · refill 60,000 B/min · dial 9,504 B) · `dialUrgentDue` (min 1,000 ms) · `urgentDialReady` ·
+    `markDialSent(now, urgent)` consumes the budget only when the urgent dial beats the 1,500 ms tier; sketch stays 5,000 ms.
+    Tests: `app/tests/v081-heading.test.ts` (38).
+
 9j. **v0.6.5 hotfix (live distance while moving)** — `glasses/plugin.ts`: `liveDistanceBucket()` (100 m below: 2 m, from 100 m:
     5 m) replaces the 10 m buckets in `routeRenderKey()` (`turnBucket`, `remainBucket`). Straight mode compares the displayed
     distance bucket + arrival state against `lastRenderedLoc` (`straightLiveChanged`) and re-renders texts and the dial on every

@@ -168,6 +168,10 @@ export const en = {
   // v0.8.0 — inverted top band banner (off route) · auto-reroute limit demotion banner (5 languages)
   routeBanner: 'Off route {dist} · Tap=reroute',
   routeBannerLimit: 'Auto reroute 3/3 · Tap=reroute',
+  // v0.8.1 — direction-acquisition guidance · dial `Here` (5 languages)
+  headingFinding: 'Finding direction',
+  headingWalkHint: 'Walk a few steps',
+  dialHere: 'Here',
   // v0.7.1 #55093 — 약도 1줄 범례(기호는 실제 렌더 기호와 일치: ▲ heading-up 진행 방향 · ◎ north-up)
   legendYou: 'You',
   legendToilet: 'Toilet',

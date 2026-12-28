@@ -161,8 +161,18 @@ export interface FeatureFlags {
   headingUp: boolean
   /** 실측 폭 줄바꿈·위계(textColor) 레이아웃. false → v0.2.1 26단위 가드 */
   measuredTextLayout: boolean
+  /** v0.8.1 — 내비급 방향·헤딩 엔진(core/heading). false → v0.8.0 원형 EMA(v0.3.0) 경로로 롤백 */
+  headingEngineV2: boolean
+  /** v0.8.1 — 보수적 변위 벡터 heading 보조(기본 OFF · ≥12m 누적 변위 + acc/speed 게이트) */
+  headingDisplacement: boolean
 }
-export const DEFAULT_FEATURE_FLAGS: FeatureFlags = { largeArrow: true, headingUp: true, measuredTextLayout: true }
+export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
+  largeArrow: true,
+  headingUp: true,
+  measuredTextLayout: true,
+  headingEngineV2: true,
+  headingDisplacement: false,
+}
 
 /** Arrival thresholds — never claims "at the entrance"; shows "Arrived · look around" */
 export const ARRIVE_CONFIRM_M = 20
@@ -173,7 +183,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.8.0'
+export const APP_VERSION = '0.8.1'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -213,6 +223,50 @@ export const MOVE_LOCATION_POLL_TIMEOUT_MS = 2000
 
 /** A route older than this is treated as stale and the arrow falls back to north-up (absolute). */
 export const HEADING_MAX_AGE_MS = 30_000
+
+// --------------------------------------------------------------------------- v0.8.1 내비급 방향·헤딩 엔진(core/heading)
+/** 최단각 보간 — θ' = wrap360(θ + α·δ), δ ∈ [-180, 180) */
+/** τ 시간상수(초): 직진 |δ|<15° / 일반 15~45° / 급회전 ≥45° */
+export const HEADING_TAU_STRAIGHT_S = 2.5
+export const HEADING_TAU_TURN_S = 1.2
+export const HEADING_TAU_SHARP_S = 0.7
+/** α = clamp(1 − exp(−Δt/τ), 0.10, 0.55) · Δt clamp 0.25~5.0 s */
+export const HEADING_ALPHA_MIN = 0.1
+export const HEADING_ALPHA_MAX = 0.55
+export const HEADING_DT_MIN_S = 0.25
+export const HEADING_DT_MAX_S = 5.0
+/** Turn-detector: 오차 ≥45° 관측이 2 fix 일치(확산 ≤20° · 5초 내)하면 스냅. |δ|≥165° 는 첫 관측에서 방향을 움직이지 않는다 */
+export const HEADING_TURN_THRESHOLD_DEG = 45
+export const HEADING_TURN_SPREAD_MAX_DEG = 20
+export const HEADING_TURN_MAX_AGE_MS = 5000
+export const HEADING_AMBIGUOUS_REVERSAL_DEG = 165
+/** 신뢰 fix 기준 — confidence ≥0.65(accuracy ≤15m · poor/hold 제외)만 급회전 스냅·일관 복구에 쓴다 */
+export const HEADING_RELIABLE_CONFIDENCE = 0.65
+export const HEADING_ACC_TRUST_M = 15
+/** HOLD 최대 유지 = clamp(2.2·median(Δt), 4, 7)초 */
+export const HEADING_HOLD_DT_FACTOR = 2.2
+export const HEADING_HOLD_MIN_MS = 4000
+export const HEADING_HOLD_MAX_MS = 7000
+/** NORTH 최소 유지 1.5초(◎↔▲ 깜빡임 방지) · 정지 확정 후 15초 방향 해제 */
+export const HEADING_NORTH_MIN_HOLD_MS = 1500
+export const HEADING_STATIONARY_RELEASE_MS = 15_000
+/** RECOVERING: 일관 신뢰 fix 2회(차 ≤30°) → TRACKING (횟수는 위 HEADING_RECOVER_FIXES 와 같다) */
+export const HEADING_RECOVER_DELTA_MAX_DEG = 30
+/** 정지 중 같은 옛 course 반복 무효 판정 허용 오차(도) */
+export const HEADING_STALE_COURSE_EPS_DEG = 2
+/** 보수적 변위 벡터 fallback 게이트(기본 OFF) — 3m 변위 금지 */
+export const HEADING_DISP_ACC_CUR_MAX_M = 15
+export const HEADING_DISP_ACC_PREV_MAX_M = 20
+export const HEADING_DISP_DT_MIN_S = 0.8
+export const HEADING_DISP_DT_MAX_S = 8
+export const HEADING_DISP_SPEED_MIN_MPS = 0.7
+export const HEADING_DISP_MOVE_MIN_M = 12
+export const HEADING_DISP_WINDOW = 6
+/** v0.8.1 긴급 다이얼 갱신 — 중요 회전 이벤트 한정 하한 1,000ms · 추가 예산 분당 60KB · 버스트 32KB (약도는 5초 유지) */
+export const URGENT_DIAL_MIN_MS = 1000
+export const URGENT_BUDGET_CAPACITY_BYTES = 32_000
+export const URGENT_BUDGET_PER_MIN_BYTES = 60_000
+export const DIAL_IMAGE_BYTES = 9_504
 
 // --------------------------------------------------------------------------- v0.4.0 BYOK 도보 경로
 /** API 요청 타임아웃(ms) */

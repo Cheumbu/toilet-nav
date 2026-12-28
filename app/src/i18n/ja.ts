@@ -170,6 +170,10 @@ export const ja: Record<MessageKey, string> = {
   // v0.8.0 — 略図上部の反転帯バナー(経路逸脱) · 自動再検索の上限制限バナー(5言語)
   routeBanner: '経路逸脱 {dist} · タップ=再検索',
   routeBannerLimit: '自動再検索 3回完了 · タップ=再検索',
+  // v0.8.1 — 方向取得ガイド · ダイヤル `ここ` (5言語)
+  headingFinding: '方向確認中',
+  headingWalkHint: '数歩歩いてください',
+  dialHere: 'ここ',
   // v0.7.1 #55093 — 略図1行凡例
   legendYou: '現在地',
   legendToilet: 'トイレ',
