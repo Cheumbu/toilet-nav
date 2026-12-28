@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.8.0] — 2026-12-28 (data `2026.12.27.4`, unchanged) — Beta: semi-automatic off-route reroute (A안 inverted top band banner + local return dotted line + `N` compass lowered) + opt-in automatic reroute with a triple safety guard. No Public submission; the `Privacy and terms` public phone number stays blank; gesture contract v1 (B+) unchanged; saved ORS/TMAP keys, language and OFM defaults unchanged.
+
+### Off-route state machine
+1. **Entry (semi-automatic banner)** — `RouteTracker` confirms `offRoute` only from a trusted fix (accuracy ≤ 15 m; missing / poor / hold excluded) sitting ≥ 30 m from the route for 10 s continuously, and reports `offRouteDistanceM` (true shortest distance by global projection) plus `nearestPoint` (closest point on the route). **Release (hysteresis)** — `offRoute` clears only after **2 consecutive fixes ≤ 20 m** (20–30 m keeps the state). While `paused` (stationary), indoor-fixed (accuracy > 50 m) or `locating`, no new off-route timer starts. `NavigationSnapshot` carries `offRouteDistanceM` · `nearestPoint` (0 · null in straight mode).
+
+### A안 top inverted band banner (288×144 sketch)
+2. **Inverted band** — while off route the sketch draws a 100 %-wide bright band (value 15, y=0..23) with **black 0-pixel text** from a generated 16 px bitmap font (`scripts/gen_banner_font.py` → `glasses/banner-font.generated.ts`, 140 glyphs: printable ASCII + the CJK used by the 5 banner strings). G2 text containers have no background fill, so the band and glyphs are drawn inside the 4-bit sketch image itself. Texts (5 languages): `경로 이탈 40m · 탭=재탐색` (`routeBanner`) and the limit demotion `자동 재탐색 3회 완료 · 탭=재탐색` (`routeBannerLimit`); the distance is quantised (5 m below 100 m, 10 m above) so the sketch does not churn.
+3. **`N` compass lowered automatically** — with the banner up the circular `N` badge moves from (266,22) to (266,38) (below the band); the `[WC]` badge and the self marker are clamped below the band so neither the band nor the compass covers them.
+4. **Local return dotted line (0 API calls)** — while off route a brightness-15 dotted line connects self → `nearestPoint` so the walker can step back onto the original route without any reroute.
+5. **Tap 1 = reroute · Double-tap = back** — a single tap while the banner is up runs the existing `requestWalkingRoute` flow (same `tripEpoch` / `settingsRevision` / `consentRevision` guards); the old route stays on screen while rerouting with `재탐색 중 · 더블탭: 상세 (경로 유지)`. Double-tap remains "back to details, route kept".
+
+### Opt-in automatic reroute (default OFF) + triple safety guard
+6. **Phone toggle** — routing settings gain `자동 재탐색` (default **OFF**, `tn.routing.v1.autoReroute`); saved/restored, bumps `settingsRevision`; disabled without a key/consent and ignored when BYOK is unavailable (`basic` mode, consent withdrawn, key deleted).
+7. **Triple safety guard** (`AutoRerouteGuard`, `core/routing/auto-reroute.ts`) — ① stricter off-route condition **≥ 35 m · 10 s** with a trusted fix, not paused/indoor/locating; ② **30 s minimum cooldown** from the last auto attempt (and the manager's 30 s request interval — an auto attempt is not burned while it holds); ③ **max 3 per trip** (`tripEpoch`), after which auto calls stop and the banner falls back to semi-automatic (`자동 재탐색 3회 완료 · 탭=재탐색`). Auto requests use a separate manager budget (`reason: 'auto'`) and never consume the 3 manual reroutes; the auto counter increments only when a request is actually sent.
+8. **Diagnostics** — `autoRerouteCount`, `manualRerouteCount`, `offRouteEvents` added to `PluginDiag` (and exposed on the plugin snapshot). With the toggle OFF no automatic API call is ever made (proven by regression tests).
+9. **Move-screen hints — double-tap guidance (#55511)** — `hintMoveRoute` (`탭: 재탐색 · 더블탭: 상세 (경로 유지)`), `hintMoveRouteStart` (`탭: 경로 탐색 · 더블탭: 상세`), `hintMove`, `hintMoveRetry`, `routeTmapAbroadHint` now say where double-tap goes (`상세`/`뒤로` — never exit); all move-screen hints in 5 languages, ≤ 572 px, no truncation.
+10. **Version alignment `0.8.0`** — app.json · package.json · package-lock.json · config.ts (`APP_VERSION`) · ci.yml label · README.md · README.ko.md · app/README.md · docs/ARCHITECTURE.md · docs/DEPLOYMENT.md · docs/EVEN_HUB_SUBMISSION_CHECKLIST.md · site/index.html · CHANGELOG.md; new `app/tests/v080-reroute.test.ts` (31 tests) and updated hint/off-route expectations. Test suite: 60 vitest files / 822 tests.
+
+### Tests & build
+- `tsc --noEmit` 0 errors; `vitest run` 822/822 passed twice in a row; `vite build` + `build:web` OK; Python `unittest` 62/62; `verify_layer_separation.py` OK; `audit_public_repo.py` 0 hits.
+- `.ehpk` `build/toilet-nav-v0.8.0.ehpk` built with `scripts/build_ehpk.sh` (size and SHA-256 recorded in the release report).
+- Even Hub: `com.cheumbu.toiletnav` build 0.8.0 uploaded → promoted to Beta (0.7.1 moves to Private builds, the author's testing group stays Active); Store listing description refreshed for v0.8.0 Beta (save only — not submitted for Public review, public phone number left blank).
+
 ## [0.7.1] — 2026-12-28 (data `2026.12.27.4`, unchanged) — Beta: stability patch from the 3rd 4-person usability audit (P1 + agreed items). No Public submission; the `Privacy and terms` public phone number stays blank by the owner's decision. No automatic reroute (v0.8.0 deferred), no blanket raise of dial update frequency, OFM live-map default ON/OFF unchanged, gesture contract v1 (B+) unchanged, saved ORS/TMAP keys and language unchanged.
 
 ### P1 / agreed fixes

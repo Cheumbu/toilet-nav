@@ -215,7 +215,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     await toMove(s.plugin)
     let spec = s.plugin.buildSpec()
     expect(textOf(spec, 'dirState')).toBe('이동 중')
-    expect(textOf(spec, 'hintMove')).toBe('탭: 키 안내')
+    expect(textOf(spec, 'hintMove')).toBe('탭: 키 안내 · 더블탭: 상세')
     expect(s.plugin.snapshot().routingAvailable).toBe(false)
 
     // v0.5.1 — 단독 롱프레스(9)는 기록만: 호출도 상태 변경도 없다
@@ -233,7 +233,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     expect(s.plugin.snapshot().routeStatus).toBe('fallback')
     expect(s.plugin.snapshot().routeFallbackKind).toBe('no_key')
     expect(textOf(spec, 'dirState')).toBe('폰에서 키 설정\n직선 방향으로 전환')
-    expect(textOf(spec, 'hintMove')).toBe('탭: 키 안내') // 키 없는 사용자: 기본 모드 그대로
+    expect(textOf(spec, 'hintMove')).toBe('탭: 키 안내 · 더블탭: 상세') // 키 없는 사용자: 기본 모드 그대로
     expectValidPage(s.plugin)
   })
 
@@ -252,7 +252,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     const spec = s.plugin.buildSpec()
     expect(s.plugin.snapshot().routingAvailable).toBe(true)
     expect(textOf(spec, 'dirState')).toBe('직선 방향\n이동 중')
-    expect(textOf(spec, 'hintMove')).toBe('탭: 경로 탐색')
+    expect(textOf(spec, 'hintMove')).toBe('탭: 경로 탐색 · 더블탭: 상세')
     expectValidPage(s.plugin)
   })
 
@@ -305,7 +305,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     const info = textOf(spec, 'bodyInfo').split('\n')
     expect(info[0]).toBe('남은 120m · 약 2분')
     expect(info[1]).toBe('ORS · OSM 도보경로 · ▲ 나 · [WC] 화장실 · 굵은 선=경로')
-    expect(textOf(spec, 'hintMove')).toBe('탭: 재탐색')
+    expect(textOf(spec, 'hintMove')).toBe('탭: 재탐색 · 더블탭: 상세 (경로 유지)')
     // 다이얼: 다음 회전(우회전 90°) + 50m
     const dialModel = (s2.plugin as any).dialModel
     expect(dialModel).toMatchObject({ mode: 'arrow', arrowDeg: 90, distanceText: '50m' })
@@ -385,16 +385,21 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     await toMove(s.plugin)
     await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     expect(s.calls).toHaveLength(1)
-    // 경로에서 북쪽 45m 떨어진 지점
-    const off = offset(BASE.lat, BASE.lon, 10, 45)
+    // 경로에서 북쪽 45m 떨어진 지점 — v0.8.0: 걷는 중(정지 아님) 이탈만 10초 뒤 확정된다
+    const offNow = (i: number) => offset(BASE.lat, BASE.lon, 10, 40 + i * 2.5)
     s.advance(1000)
-    s.fb.loc({ latitude: off[1], longitude: off[0], heading: 0, timestamp: s.nowMs() })
+    const o0 = offNow(0)
+    s.fb.loc({ latitude: o0[1], longitude: o0[0], heading: 0, timestamp: s.nowMs() })
     await sleep(15)
     expect(s.plugin.snapshot().routeOffRoute).toBe(false)
     expect(textOf(s.plugin.buildSpec(), 'dirState')).toBe('경로 탐색\n경로 추적')
-    s.advance(10_000)
-    s.fb.loc({ latitude: off[1], longitude: off[0] + 1e-6, heading: 0, timestamp: s.nowMs() })
-    await sleep(15)
+    // 1초 간격으로 2.5m씩 걸으며 경로 밖 40m+ 이탈 유지 → 10초 지속
+    for (let i = 1; i <= 11; i++) {
+      s.advance(1000)
+      const p = offNow(i)
+      s.fb.loc({ latitude: p[1], longitude: p[0], heading: 0, timestamp: s.nowMs() })
+      await sleep(12)
+    }
     expect(s.plugin.snapshot().routeOffRoute).toBe(true)
     expect(textOf(s.plugin.buildSpec(), 'dirState')).toBe('경로 탐색\n경로 이탈 · 재탐색')
     expect(s.calls).toHaveLength(1) // 자동 재탐색 없음
@@ -406,7 +411,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     const res = await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     expect(res).toBe('routed')
     expect(s.calls).toHaveLength(2)
-    expect(s.calls[1].req.origin[1]).toBeCloseTo(off[1], 5) // 현재 위치 기준
+    expect(s.calls[1].req.origin[1]).toBeCloseTo(offNow(11)[1], 3) // 현재 위치 기준
     expect(s.plugin.snapshot().routeOffRoute).toBe(false)
     expectValidPage(s.plugin)
   })
@@ -435,7 +440,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     for (let i = 1; i <= 3; i++) {
       // 35m 씩 이동(캐시 25m 밖) + 31초 뒤 수동 재탐색(탭)
       const p = offset(BASE.lat, BASE.lon, 35 * i, 0)
-      s.fb.loc({ latitude: p[1], longitude: p[0], heading: 90, timestamp: s.nowMs() })
+      s.fb.loc({ latitude: p[1], longitude: p[0], heading: 0, timestamp: s.nowMs() })
       await sleep(12)
       s.advance(31_000)
       const res = await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
@@ -525,7 +530,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     const info = textOf(spec, 'bodyInfo').split('\n')
     expect(info[0]).toBe('운영시간상 열림') // 직선 모드 하단 정보 그대로
     expect(info.at(-1)).toBe('약도 · 안내 아님 · ▲ 나 · [WC] 화장실')
-    expect(textOf(spec, 'hintMove')).toBe('탭: 재시도')
+    expect(textOf(spec, 'hintMove')).toBe('탭: 재시도 · 더블탭: 상세')
     expect(s.plugin.snapshot().dialMode).toBe('arrow')
     expectValidPage(s.plugin)
 
@@ -624,7 +629,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     expect(textOf(spec, 'dirDist')).toBe('In 50m')
     expect(textOf(spec, 'dirState')).toBe('Find route\nTracking route')
     expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM walk route · ▲ You · [WC] Toilet · Bold=Route')
-    expect(textOf(spec, 'hintMove')).toBe('Tap: reroute')
+    expect(textOf(spec, 'hintMove')).toBe('Tap: reroute · Double-tap: details (route kept)')
     expectValidPage(en.plugin)
 
     const ja = await setup({ lang: 'ja' })
@@ -635,7 +640,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     expect(textOf(spec, 'dirDist')).toBe('50m先')
     expect(textOf(spec, 'dirState')).toBe('ルート検索\nルート追跡')
     expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM 徒歩ルート · ▲ 現在地 · [WC] トイレ · 太線=経路')
-    expect(textOf(spec, 'hintMove')).toBe('タップ: 再検索')
+    expect(textOf(spec, 'hintMove')).toBe('タップ: 再検索 · ダブルタップ: 詳細 (経路維持)')
     expectValidPage(ja.plugin)
   })
 
@@ -667,7 +672,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     expect(s.plugin.snapshot().routeFallbackKind).toBe('tmap_abroad')
     let spec = s.plugin.buildSpec()
     expect(textOf(spec, 'dirState')).toBe('TMAP 한국 전용\n직선 방향으로 전환')
-    expect(textOf(spec, 'hintMove')).toBe('ORS 선택 또는 직선 방향')
+    expect(textOf(spec, 'hintMove')).toBe('ORS 선택 또는 직선 방향 · 더블탭: 상세')
     expect(textOf(spec, 'bodyInfo')).toContain('도로 약도 없음 · 직선 안내')
     expect(s.plugin.snapshot().sketchMode).toBe('dots')
     expectValidPage(s.plugin)

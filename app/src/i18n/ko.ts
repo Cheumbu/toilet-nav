@@ -11,7 +11,7 @@ export const ko: Record<MessageKey, string> = {
   noNearbyAllSub: '탭: 다시 시도 · 더블탭: 종료',
   hintList: '탭: 열기 · 더블탭: 종료',
   hintDetail: '탭: 이동 · 더블탭: 뒤로',
-  hintMove: '탭: 키 안내',
+  hintMove: '탭: 키 안내 · 더블탭: 상세',
   hintLoading: '더블탭: 종료',
   loading: '불러오는 중…',
   // v0.5.2 로딩 화면 안내 2줄 — 어절 단위 줄바꿈, 가운데 정렬(확정 문구)
@@ -147,13 +147,13 @@ export const ko: Record<MessageKey, string> = {
   routeFbDailyCap: '오늘 호출 제한',
   routeFbManualLimit: '재탐색 한도 초과',
   routeFbTmapAbroad: 'TMAP 한국 전용',
-  routeTmapAbroadHint: 'ORS 선택 또는 직선 방향',
-  hintMoveRoute: '탭: 재탐색',
-  hintMoveRouteStart: '탭: 경로 탐색',
+  routeTmapAbroadHint: 'ORS 선택 또는 직선 방향 · 더블탭: 상세',
+  hintMoveRoute: '탭: 재탐색 · 더블탭: 상세 (경로 유지)',
+  hintMoveRouteStart: '탭: 경로 탐색 · 더블탭: 상세',
   hintMoveRequesting: '경로 요청 중 · 더블탭: 뒤로',
   hintMoveRerouting: '재탐색 중 · 더블탭: 상세 (경로 유지)',
   hintMoveArrived: '도착 · 더블탭: 상세',
-  hintMoveRetry: '탭: 재시도',
+  hintMoveRetry: '탭: 재시도 · 더블탭: 상세',
   // v0.7.0 — 위치 입력·추정 상태 문구(5개 국어)
   locating: '위치 보정 중',
   weakGps: '위치 약함',
@@ -167,6 +167,9 @@ export const ko: Record<MessageKey, string> = {
   dialLabelDest: '목적지까지',
   routeCheck: '경로 확인',
   nearWord: '곧 도착',
+  // v0.8.0 — 약도 상단 반전 띠 배너(경로 이탈) · 자동 재탐색 3회 상한 강등 배너(5개 국어)
+  routeBanner: '경로 이탈 {dist} · 탭=재탐색',
+  routeBannerLimit: '자동 재탐색 3회 완료 · 탭=재탐색',
   // v0.7.1 #55093 — 약도 1줄 범례(기호는 실제 렌더 기호와 일치: ▲ heading-up 진행 방향 · ◎ north-up)
   legendYou: '나',
   legendToilet: '화장실',

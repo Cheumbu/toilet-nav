@@ -345,12 +345,12 @@ describe('제스처 계약 v1 — 플러그인 화면 전이(탭·더블탭·롱
     const s = await setup()
     await toMove(s.plugin)
     expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:경로 탐색', '3:직선 재탐색'])
-    expect(hintText(s.plugin.buildSpec())).toBe('탭: 경로 탐색')
+    expect(hintText(s.plugin.buildSpec())).toBe('탭: 경로 탐색 · 더블탭: 상세')
     expect(await tap(s.plugin)).toBe('routed')
     expect(s.calls).toHaveLength(1)
     expect(s.plugin.snapshot().moveMode).toBe('route')
     expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:경로 재탐색', '3:직선으로 전환'])
-    expect(hintText(s.plugin.buildSpec())).toBe('탭: 재탐색')
+    expect(hintText(s.plugin.buildSpec())).toBe('탭: 재탐색 · 더블탭: 상세 (경로 유지)')
 
     // 30초 쿨다운 + 35m 이동(캐시 밖) 뒤 탭 = 수동 재탐색(여정당 3회 제한 유지)
     const moved = offset(BASE.lat, BASE.lon, 35, 0)
@@ -436,7 +436,7 @@ describe('제스처 계약 v1 — 플러그인 화면 전이(탭·더블탭·롱
     expect(s.plugin.snapshot().routeStatus).toBe('fallback')
     let spec = s.plugin.buildSpec()
     expect(menuOf(spec)).toEqual(['1:재시도', '2:직선 유지'])
-    expect(hintText(spec)).toBe('탭: 재시도')
+    expect(hintText(spec)).toBe('탭: 재시도 · 더블탭: 상세')
     expectValidPayload(spec)
 
     // 메뉴 `직선 유지` — 실패 안내를 닫고 직선 방향 안내로 복귀(API 호출 0)
@@ -447,7 +447,7 @@ describe('제스처 계약 v1 — 플러그인 화면 전이(탭·더블탭·롱
     expect(s.calls).toHaveLength(callsBefore)
     spec = s.plugin.buildSpec()
     expect(menuOf(spec)).toEqual(['1:상세로', '2:경로 탐색', '3:직선 재탐색'])
-    expect(hintText(spec)).toBe('탭: 경로 탐색')
+    expect(hintText(spec)).toBe('탭: 경로 탐색 · 더블탭: 상세')
   })
 
   it('롱프레스(9·10)·스크롤(1·2)·IMU(8)는 기록만 하고 아무 행동도 하지 않는다', async () => {
@@ -566,7 +566,7 @@ describe('제스처 계약 v1 — 메뉴 항목별 행동', () => {
     const s = await setup({ key: null })
     await toMove(s.plugin)
     expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:직선 재탐색', '3:키 설정 안내'])
-    expect(hintText(s.plugin.buildSpec())).toBe('탭: 키 안내')
+    expect(hintText(s.plugin.buildSpec())).toBe('탭: 키 안내 · 더블탭: 상세')
     expectValidPayload(s.plugin.buildSpec())
 
     expect(await menu(s.plugin, 2)).toBe('updated')
@@ -626,7 +626,7 @@ describe('제스처 계약 v1 — 메뉴 항목별 행동', () => {
     expect(s.plugin.snapshot().routeStatus).toBe('idle')
     expect(s.calls).toHaveLength(2)
     expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:경로 탐색', '3:직선 재탐색'])
-    expect(hintText(s.plugin.buildSpec())).toBe('탭: 경로 탐색')
+    expect(hintText(s.plugin.buildSpec())).toBe('탭: 경로 탐색 · 더블탭: 상세')
   })
 
   it('이동(길 따라·도착) 메뉴 [1 직선으로 전환] → 직선 안내 복귀, 도착 상태 초기화', async () => {
@@ -817,10 +817,10 @@ describe('제스처 계약 v1 — 종료 대화상자·수명 가드·menuObject
       list: '탭: 열기 · 더블탭: 종료',
       detail: '탭: 이동 · 더블탭: 뒤로',
       message: '탭: 다시 시도 · 더블탭: 종료',
-      straightNoKey: '탭: 키 안내',
-      straightKey: '탭: 경로 탐색',
+      straightNoKey: '탭: 키 안내 · 더블탭: 상세',
+      straightKey: '탭: 경로 탐색 · 더블탭: 상세',
       routing: '경로 요청 중 · 더블탭: 뒤로', // v0.7.0 — 탐색 중 더블탭 뒤로가기 표시
-      route: '탭: 재탐색',
+      route: '탭: 재탐색 · 더블탭: 상세 (경로 유지)',
     }
     for (const lang of ['ko', 'en', 'ja'] as const) {
       // 로딩

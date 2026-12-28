@@ -163,6 +163,10 @@ export interface SketchModel {
   reason?: string
   /** v0.4.0 도보 경로 모드 — 실제 경로 폴리라인(지나온/남은) 합성용 */
   route?: SketchRouteOverlay
+  /** v0.8.0 A안 — 상단 반전 띠 배너 문구(있으면 약도 y=0..23 에 밝은 띠+검정 픽셀 글자로 그린다) */
+  banner?: string | null
+  /** v0.8.0 — 이탈 중 원래 경로의 가장 가까운 점(화면 px) — self → 이 점으로 로컬 복귀 점선(API 0회) */
+  returnPoint?: [number, number] | null
 }
 
 export interface SketchOpts {
@@ -279,6 +283,8 @@ export interface RouteSketchOpts {
   headingDeg?: number | null
   tracker: RouteTracker
   state: TrackerState
+  /** v0.8.0 — 상단 반전 띠 배너 문구(이탈 중일 때 안경 플러그인이 i18n 으로 만든다) */
+  banner?: string | null
 }
 
 /** 도보 경로 약도 모델 — 간선도로(희미하게) + 지나온/남은 경로 + 다음 회전 지점 + ◎/◆ */
@@ -342,6 +348,9 @@ export function buildRouteSketchModel(opts: RouteSketchOpts): SketchModel {
   if (opts.state.nextStep?.location) {
     nextTurn = proj(opts.state.nextStep.location[1], opts.state.nextStep.location[0])
   }
+  // v0.8.0 — 이탈 중이면 원래 경로의 가장 가까운 점(nearestPoint)을 화면 좌표로 옮긴다(로컬 복귀 점선 끝)
+  const returnPoint: [number, number] | null =
+    opts.state.offRoute && opts.state.nearestPoint ? proj(opts.state.nearestPoint.lat, opts.state.nearestPoint.lon) : null
   const mode: SketchModel['mode'] = lines.length > 0 ? 'roads' : 'dots'
   return {
     mode,
@@ -355,6 +364,8 @@ export function buildRouteSketchModel(opts: RouteSketchOpts): SketchModel {
     headingDeg: hasHeading ? normalizeDeg(opts.headingDeg as number) : null,
     northDeg: hasHeading ? normalizeDeg(-(opts.headingDeg as number)) : 0,
     route: { passed: toPx(passedPts), ahead: toPx(aheadPts), nextTurn },
+    banner: opts.banner ?? null,
+    returnPoint,
     reason: mode === 'dots' ? (hasLines ? 'no-lines-in-view' : 'roads-unavailable') : undefined,
   }
 }

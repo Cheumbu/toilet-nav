@@ -11,7 +11,7 @@ export const ja: Record<MessageKey, string> = {
   noNearbyAllSub: 'タップ: 再試行 · ダブルタップ: 終了',
   hintList: 'タップ: 開く · ダブルタップ: 終了',
   hintDetail: 'タップ: 移動 · ダブルタップ: 戻る',
-  hintMove: 'タップ: キー案内',
+  hintMove: 'タップ: キー案内 · ダブルタップ: 詳細',
   hintLoading: 'ダブルタップ: 終了',
   loading: '読み込み中…',
   // v0.5.2 ローディング画面案内 2行 — 語単位改行・中央揃え(確定文言)
@@ -147,13 +147,13 @@ export const ja: Record<MessageKey, string> = {
   routeFbDailyCap: '本日の上限',
   routeFbManualLimit: '再検索の上限',
   routeFbTmapAbroad: 'TMAP韓国専用',
-  routeTmapAbroadHint: 'ORS選択または直線案内',
-  hintMoveRoute: 'タップ: 再検索',
-  hintMoveRouteStart: 'タップ: ルート検索',
+  routeTmapAbroadHint: 'ORS選択または直線案内 · ダブルタップ: 詳細',
+  hintMoveRoute: 'タップ: 再検索 · ダブルタップ: 詳細 (経路維持)',
+  hintMoveRouteStart: 'タップ: ルート検索 · ダブルタップ: 詳細',
   hintMoveRequesting: 'ルート取得中 · ダブルタップ: 戻る',
   hintMoveRerouting: '再検索中 · ダブルタップ: 詳細 (経路維持)',
   hintMoveArrived: '到着 · ダブルタップ: 詳細',
-  hintMoveRetry: 'タップ: 再試行',
+  hintMoveRetry: 'タップ: 再試行 · ダブルタップ: 詳細',
   // v0.7.0 — 位置入力・推定の状態文言(5言語)
   locating: '位置補正中…',
   weakGps: '位置情報が弱い',
@@ -167,6 +167,9 @@ export const ja: Record<MessageKey, string> = {
   dialLabelDest: '目的地まで',
   routeCheck: '経路確認',
   nearWord: 'まもなく到着',
+  // v0.8.0 — 略図上部の反転帯バナー(経路逸脱) · 自動再検索の上限制限バナー(5言語)
+  routeBanner: '経路逸脱 {dist} · タップ=再検索',
+  routeBannerLimit: '自動再検索 3回完了 · タップ=再検索',
   // v0.7.1 #55093 — 略図1行凡例
   legendYou: '現在地',
   legendToilet: 'トイレ',

@@ -14,8 +14,9 @@
  *  - 화면 밖 시설은 경계 방향에 [WC] 뱃지 · 도로 데이터 없음 → 점 약도 fallback
  *  - 결과는 4-bit 팩: 픽셀 2개를 한 바이트(상위 니블=앞 픽셀, 하위 니블=뒤 픽셀) → 288×144/2 = 20,736B
  */
-import { SKETCH_HEIGHT, SKETCH_WIDTH } from '../config.ts'
+import { COMPASS_CY_OFFROUTE, SKETCH_BANNER_H, SKETCH_HEIGHT, SKETCH_WIDTH } from '../config.ts'
 import type { SketchModel } from '../core/roads.ts'
+import { BANNER_FONT, BANNER_FONT_HEIGHT } from './banner-font.generated.ts'
 
 export const SKETCH_LEVELS: Record<number, number> = {
   1: 11, 2: 11, 3: 10, 4: 8, 5: 7,
@@ -373,11 +374,69 @@ function cutChevrons(px: Uint8Array, w: number, h: number, pts: Array<[number, n
 /** 우상단 원형 `N` 나침반 뱃지 — 중심 (266,22) · 반지름 13px (v0.7.1 #55221·#55226) */
 export const COMPASS_CX = 266
 export const COMPASS_CY = 22
+/** v0.8.0 A안 — 상단 반전 띠 배너가 떠 있을 때 나침반을 배너 아래로 자동 이동(y=38) */
+export const COMPASS_CY_BANNER = COMPASS_CY_OFFROUTE
 export const COMPASS_R = 13
 export const COMPASS_RING_V = 9
 export const COMPASS_NEEDLE_V = 15
 export const COMPASS_TAIL_V = 6
 const N_FONT5 = ['10001', '11001', '10101', '10011', '10001']
+
+// --------------------------------------------------------------------------- v0.8.0 A안 상단 반전 띠 배너
+/** 배너 띠 높이(px) — 약도 y=0..23 100% 폭, 밝기 15 배경 + 검정 0 픽셀 글자 */
+export const BANNER_H = SKETCH_BANNER_H
+export const BANNER_PAD_X = 3
+export const BANNER_BG_V = 15
+export const BANNER_TEXT_V = 0
+/** 배너가 떠 있을 때 표식([WC]·self)을 배너 아래로 내려 그리는 최소 중심 y */
+export const BANNER_MARKER_MIN_CY = BANNER_H + 9
+
+/** 배너 문구의 비트맵 글자 폭(px) — 글리프 advance 합(공백 포함) */
+export function bannerTextWidthPx(text: string): number {
+  let w = 0
+  for (const ch of String(text ?? '')) {
+    const g = BANNER_FONT[ch]
+    w += g ? g.w : 6
+  }
+  return w
+}
+
+/**
+ * v0.8.0 A안 — 상단 반전 띠 배너: y=0..23 100% 폭을 밝기 15 로 채우고,
+ * 문구를 `banner-font.generated.ts` 의 4-bit 비트맵 글리프로 **검정 0 픽셀** 로 그린다.
+ * (G2 텍스트 컨테이너는 배경 채우기가 없고 글자 밝기만 0..4 라 반전 띠를 그릴 수 없다 —
+ *  약도 이미지 안에 띠와 글자를 함께 그려야 밝은 배경 + 검은 글씨가 실제로 보인다.)
+ */
+export function drawBannerBand(px: Uint8Array, w: number, h: number, text: string): void {
+  const bh = Math.min(BANNER_H, h)
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < w; x++) px[y * w + x] = BANNER_BG_V
+  }
+  const s = String(text ?? '').trim()
+  if (!s) return
+  const tw = bannerTextWidthPx(s)
+  let x = Math.max(BANNER_PAD_X, Math.floor((w - tw) / 2))
+  const y0 = Math.max(0, Math.floor((bh - BANNER_FONT_HEIGHT) / 2))
+  for (const ch of s) {
+    const g = BANNER_FONT[ch]
+    if (!g) {
+      x += 6
+      continue
+    }
+    for (let r = 0; r < g.rows.length; r++) {
+      const yi = y0 + r
+      if (yi < 0 || yi >= bh) continue
+      const row = g.rows[r]
+      for (let c = 0; c < g.w && c < row.length; c++) {
+        if (row.charCodeAt(c) === 49) {
+          const xi = x + c
+          if (xi >= 0 && xi < w) px[yi * w + xi] = BANNER_TEXT_V
+        }
+      }
+    }
+    x += g.w
+  }
+}
 
 /**
  * v0.7.1 #55221·#55226 — 기존 얇은 화살표를 대신하는 우상단 원형 `N` 나침반 뱃지.
@@ -517,14 +576,30 @@ export function renderSketchGray4(model: SketchModel, width = SKETCH_WIDTH, heig
     // 도보 경로 모드에서는 실제 경로선이 있으므로 직선 점선 참고선을 그리지 않는다
     if (!route) drawDotted(px, width, height, cx, cy, tx, ty, 8, 6)
   }
+  const bannerText = typeof model.banner === 'string' && model.banner.trim().length > 0 ? model.banner.trim() : null
+  // v0.8.0 — 이탈 중 로컬 복귀 점선(API 호출 0회): self → 원래 경로의 가장 가까운 점(밝기 15 점선)
+  if (model.returnPoint && model.self) {
+    const rx = model.returnPoint[0]
+    const ry = model.returnPoint[1]
+    // 복귀점이 배너 영역 위면 배너를 덮지 않도록 아래로 내린다
+    const safeY = bannerText ? Math.max(ry, BANNER_MARKER_MIN_CY) : ry
+    drawDotted(px, width, height, model.self[0], model.self[1], rx, safeY, 15, 6)
+  }
+  // v0.8.0 A안 — 상단 반전 띠 배너(y=0..23)를 도로·경로 위에 덮어 그린다
+  if (bannerText) drawBannerBand(px, width, height, bannerText)
   // v0.7.1 #55221·#55226 — 우상단 원형 `N` 나침반 뱃지(기존 중심 화살표 폐기) · northDeg 로 실제 북쪽 회전 반영.
-  // 점선·도로 위에, 마커([WC] 뱃지·내 위치) 아래 순서로 그려 목적지가 이 영역에 당겨져도 마커가 가려지지 않게 한다.
-  drawCompassBadge(px, width, height, COMPASS_CX, COMPASS_CY, model.northDeg ?? 0)
+  // v0.8.0 — 배너가 떠 있으면 배너 아래(COMPASS_CY_BANNER=38)로 자동 이동해 절대 가려지지 않는다.
+  // 점선·도로·배너 위에, 마커([WC] 뱃지·내 위치) 아래 순서로 그려 목적지가 이 영역에 당겨져도 마커가 가리지 않게 한다.
+  drawCompassBadge(px, width, height, COMPASS_CX, bannerText ? COMPASS_CY_BANNER : COMPASS_CY, model.northDeg ?? 0)
+  if (bannerText && ty != null && ty < BANNER_MARKER_MIN_CY) ty = BANNER_MARKER_MIN_CY
   if (model.self) {
     // 도보 경로 모드는 내 위치가 화면 중심이 아닐 수 있다 — 모델 좌표를 그대로 그린다.
     // v0.7.1 #55093 — heading-up(fresh heading)이면 채워진 화살촉 ▲, north-up 이면 이중 링+중심점 ◎ (1px 검정 헤일로)
+    // v0.8.0 — 배너가 떠 있으면 표식이 배너를 뚫지 않도록 배너 아래로 내려 그린다
+    const sx = model.self[0]
+    const sy = bannerText ? Math.max(model.self[1], BANNER_MARKER_MIN_CY) : model.self[1]
     const headingUp = model.headingDeg != null && Number.isFinite(model.headingDeg)
-    drawPixelsWithHalo(px, width, height, selfMarkerPixels(model.self[0], model.self[1], headingUp, 15))
+    drawPixelsWithHalo(px, width, height, selfMarkerPixels(sx, sy, headingUp, 15))
   }
   if (tx != null && ty != null) drawWcBadge(px, width, height, tx, ty)
   return px

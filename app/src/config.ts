@@ -173,7 +173,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.7.1'
+export const APP_VERSION = '0.8.0'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -354,6 +354,21 @@ export const MANEUVER_HERE_MAX_ACC_M = 15
 /** v0.7.1 F-12 — 경로 이탈 확정(30m · 10s) 전 최소 방어: 신뢰 fix 로 이탈 의심이 이만큼 지속되면 `경로 확인` */
 export const ROUTE_SUSPECT_HOLD_MS = 4000
 export const ROUTE_SUSPECT_ACC_MAX_M = 15
+
+// --------------------------------------------------------------------------- v0.8.0 경로 이탈 반자동 배너 · 옵트인 자동 재탐색 3중 안전장치
+/** 반자동 배너 진입에 쓰는 신뢰 fix 기준(accuracy ≤ 15m · unknown·poor·hold 제외) */
+export const ROUTE_OFFROUTE_ACC_MAX_M = 15
+/** 복귀(해제) 히스테리시스: 경로에서 이만큼(m) 이하인 fix 가 연속 2번이면 offRoute 해제 */
+export const ROUTE_OFFROUTE_RELEASE_M = 20
+export const ROUTE_OFFROUTE_RELEASE_FIXES = 2
+/** 옵트인 자동 재탐색 3중 안전장치 — ① 이탈 조건 강화(35m 이상 · 10초 연속) ② 최소 30초 쿨다운 ③ 이동당 최대 3회 */
+export const ROUTE_AUTO_OFFROUTE_M = 35
+export const ROUTE_AUTO_OFFROUTE_HOLD_MS = 10_000
+export const ROUTE_AUTO_COOLDOWN_MS = 30_000
+export const ROUTE_AUTO_MAX_PER_TRIP = 3
+/** v0.8.0 A안 — 약도 상단 반전 띠 배너 높이(px, y=0..23) · 배너가 떠 있을 때 우상단 `N` 나침반 중심 y(px) */
+export const SKETCH_BANNER_H = 24
+export const COMPASS_CY_OFFROUTE = 38
 
 // ④ 단일 렌더 스케줄러 3-tier
 /** Fast 텍스트 최소 간격(ms) — 500~1,000 */

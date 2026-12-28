@@ -80,10 +80,11 @@ import {
 import { createPluginDiag, errorText, osEventLabel, type PluginDiag } from '../diag.ts'
 import { diagText } from '../diag-i18n.ts'
 import type { DisplayFacility } from '../core/dedupe.ts'
-import { arrivalState, bearingDeg, haversineM, headingIsFresh, smoothHeading } from '../core/geo.ts'
+import { arrivalState, bearingDeg, formatDistance, haversineM, headingIsFresh, smoothHeading } from '../core/geo.ts'
 import { sortByDistance, type NearbyFacility } from '../core/pack.ts'
 import { buildRouteSketchModel, buildSketchModel, routeSketchSpanForDistance, sketchSpanForDistance, type RoadLine, type SketchModel } from '../core/roads.ts'
 import { RoutingManager } from '../core/routing/manager.ts'
+import { AutoRerouteGuard } from '../core/routing/auto-reroute.ts'
 import { redactSecrets } from '../core/routing/redact.ts'
 import { RoutingSettingsStore } from '../core/routing/settings.ts'
 import { RouteTracker, type TrackerState } from '../core/routing/tracker.ts'
@@ -659,6 +660,10 @@ export class ToiletGlassesPlugin {
   private routeResult: RouteResult | null = null
   private routeTracker: RouteTracker | null = null
   private routeState: TrackerState | null = null
+  /** v0.8.0 — 옵트인 자동 재탐색 3중 안전장치 정책(기본 OFF → 'disabled' 만 반환) */
+  private autoGuard = new AutoRerouteGuard()
+  /** v0.8.0 — 직전 fix 의 offRoute 상태(이탈 확정 이벤트 전이 카운터용) */
+  private prevRouteOffRoute = false
   private routeFallbackKind: string | null = null
   private routeFallbackAt = 0
   /** v0.5.4 BUG-15 — 도보 경로 요청 소유권(늦은 결과·늦은 finally 차단) */
@@ -783,6 +788,16 @@ export class ToiletGlassesPlugin {
       locationHealth: this.navSnapshot?.locationHealth ?? 'live',
       maneuverPhase: this.navSnapshot?.maneuverPhase ?? null,
       offRouteSuspect: this.navSnapshot?.offRouteSuspect ?? false,
+      // v0.8.0 — 이탈 배너 · 옵트인 자동 재탐색 3중 안전장치 관찰용
+      routeOffRouteDistanceM: this.routeState?.offRouteDistanceM ?? 0,
+      routeNearestPoint: this.routeState?.nearestPoint ?? null,
+      routeBanner: this.offRouteBannerText(),
+      autoRerouteSetting: this.routingSettings.autoReroute === true,
+      autoRerouteActive: this.autoRerouteActive(),
+      autoRerouteCount: this.diag.autoRerouteCount,
+      manualRerouteCount: this.diag.manualRerouteCount,
+      offRouteEvents: this.diag.offRouteEvents,
+      autoLimitReached: this.autoRerouteActive() && this.autoGuard.limitReached,
       keyHelpAt: this.keyHelpAt,
       bleFixesLastMin: this.bleFixesLastMin(),
       streamBackoffSec: Math.round(this.source.stats().backoffMs / 100) / 10,
@@ -1472,10 +1487,15 @@ export class ToiletGlassesPlugin {
     const heading = this.currentHeading()
     let snap: NavigationSnapshot
     if (this.moveMode === 'route' && this.routeTracker) {
+      // v0.8.0 — 정지·위치 보정 중에는 이탈 타이머를 새로 올리지 않는다(실내 고정 >50m 는 추정기 accuracy 로 판단)
       const st = this.routeTracker.update(
         { lat: loc.latitude, lon: loc.longitude, accuracy: est.accuracy ?? undefined },
         nowMs,
+        { paused: est.motion === 'stationary', locating: this.engine.locationHealth === 'locating' },
       )
+      // v0.8.0 — 진단: 경로 이탈 확정 전이(false→true) 횟수
+      if (st.offRoute && !this.prevRouteOffRoute) this.diag.offRouteEvents++
+      this.prevRouteOffRoute = st.offRoute
       this.routeState = st
       snap = this.engine.updateRoute({
         est,
@@ -1486,11 +1506,60 @@ export class ToiletGlassesPlugin {
         routeRevision: this.routeRevision,
         provider: this.routeResult?.provider ?? null,
       })
-    } else {
-      snap = this.engine.updateStraight({ est, directDistanceM: direct, headingDeg: heading, nowMs })
+      this.navSnapshot = snap
+      this.updateSketchForSnapshot(snap, opts)
+      // v0.8.0 — 옵트인 자동 재탐색(기본 OFF → 이 호출은 아무 API 도 부르지 않는다)
+      this.maybeAutoReroute(nowMs, st, snap)
+      return
     }
+    snap = this.engine.updateStraight({ est, directDistanceM: direct, headingDeg: heading, nowMs })
     this.navSnapshot = snap
     this.updateSketchForSnapshot(snap, opts)
+  }
+
+  /**
+   * v0.8.0 — 옵트인 자동 재탐색 판정(3중 안전장치). 설정 OFF·키 없음·동의 철회 상태에서는
+   * AutoRerouteGuard 가 'disabled' 만 돌려주므로 외부 API 호출이 절대 생기지 않는다.
+   */
+  private maybeAutoReroute(nowMs: number, st: TrackerState, snap: NavigationSnapshot): void {
+    const routeActive = this.view === 'move' && this.routeActive() && this.routeStatus === 'active'
+    const trustedFix = snap.quality === 'good' || snap.quality === 'fair'
+    const verdict = this.autoGuard.evaluate({
+      nowMs,
+      tripEpoch: this.tripEpoch,
+      enabled: this.autoRerouteActive(),
+      routeActive,
+      arrived: st.arrived,
+      offRoute: st.offRoute,
+      offRouteDistanceM: st.offRouteDistanceM ?? 0,
+      trustedFix,
+      paused: snap.paused,
+      locating: snap.locating,
+      managerCooldown: this.routingManager.cooldownRemainingMs(nowMs) > 0,
+    })
+    if (verdict !== 'eligible') return
+    this.autoGuard.noteAttempt(nowMs)
+    void this.requestWalkingRoute('auto').catch((e) => this.recordError('autoReroute', e))
+  }
+
+  /** v0.8.0 — 자동 재탐색이 사실상 유효한가: 설정 ON + BYOK 키·동의·경로 모드(routingAvailable) */
+  private autoRerouteActive(): boolean {
+    return this.routingSettings.autoReroute === true && this.routingAvailable()
+  }
+
+  /**
+   * v0.8.0 A안 — 이탈 중 상단 반전 띠 배너 문구(없으면 null).
+   *  · 반자동: `경로 이탈 40m · 탭=재탐색` (거리는 100m 미만 5m · 이상 10m 단위로 양자화)
+   *  · 자동 재탐색 3회 상한 도달 뒤 반자동 강등: `자동 재탐색 3회 완료 · 탭=재탐색`
+   */
+  private offRouteBannerText(): string | null {
+    if (this.view !== 'move' || !this.routeActive() || !this.routeState?.offRoute) return null
+    const l = this.langOf()
+    if (this.autoRerouteActive() && this.autoGuard.limitReached) return t(l, 'routeBannerLimit')
+    const raw = this.routeState.offRouteDistanceM ?? 0
+    const q = !Number.isFinite(raw) || raw <= 0 ? 0 : raw < 100 ? Math.max(5, Math.round(raw / 5) * 5) : Math.round(raw / 10) * 10
+    const dist = formatDistance(q, { accuracyM: 0, imperial: this.deps.imperial === true })
+    return t(l, 'routeBanner', { dist })
   }
 
   /** 이동 화면에서 화면에 보일 내용(글자·다이얼·약도)이 바뀌었을 때만 렌더를 요청한다 */
@@ -1658,6 +1727,8 @@ export class ToiletGlassesPlugin {
       offRoute: isRoute ? this.routeState?.offRoute ?? false : false,
       arrived: snap.arrival === 'arrived',
       roadTag,
+      // v0.8.0 — 상단 반전 띠 배너 문구(이탈 중일 때만). 거리 양자화로 문구가 매 fix 바뀌지 않는다
+      bannerText: isRoute ? this.offRouteBannerText() ?? undefined : undefined,
     }
     const anchorChanged = opts.forceAnchor || this.scheduler.needsReanchor(this.sketchAnchor, candidate)
     if (anchorChanged) {
@@ -1684,6 +1755,7 @@ export class ToiletGlassesPlugin {
         headingDeg: anchor.headingDeg,
         tracker: this.routeTracker,
         state: this.routeState,
+        banner: anchor.bannerText ?? null,
       })
     } else {
       this.sketch = buildSketchModel({
@@ -1776,6 +1848,7 @@ export class ToiletGlassesPlugin {
     this.routeFallbackKind = null
     this.routeFallbackAt = 0
     this.pendingRequest = null
+    this.prevRouteOffRoute = false
     this.clearRouteNotice()
   }
 
@@ -1785,6 +1858,7 @@ export class ToiletGlassesPlugin {
    */
   private endTrip(): void {
     this.tripEpoch++
+    this.autoGuard.syncTrip(this.tripEpoch)
     this.tripFacilityId = null
     this.routeRequestSeq++
     this.pendingRequest = null
@@ -1817,6 +1891,7 @@ export class ToiletGlassesPlugin {
     this.pageEpoch++
     if (!sameTrip) {
       this.tripEpoch++
+      this.autoGuard.syncTrip(this.tripEpoch)
       this.tripFacilityId = entry.facility.id
       this.resetRouteState()
       this.routeRevision++
@@ -1925,13 +2000,13 @@ export class ToiletGlassesPlugin {
    * 기존 경로가 없을 때만 직선 폴백으로 내려간다. 요청 소유권(navEpoch + requestId)을 검사해
    * 화면을 떠났다가 같은 시설로 되돌아와도 늦은 결과·늦은 finally 가 새 요청 상태를 건드리지 못한다.
    */
-  async requestWalkingRoute(reason: 'initial' | 'reroute' = 'initial'): Promise<PluginEventResult> {
+  async requestWalkingRoute(reason: 'initial' | 'reroute' | 'auto' = 'initial'): Promise<PluginEventResult> {
     if (this.view !== 'move' || !this.selectedFacility) return 'ignored'
     if (this.routeStatus === 'requesting') return 'ignored'
     // v0.7.1 F-01 — 재탐색 출발지 갱신 중 이동 세션이 바뀌거나 화면을 떠낮 수 있다
     const tripEpochBefore = this.tripEpoch
-    // v0.6.5 — 재탐색은 최신 위치로 출발지를 계산한다(실패/null 이면 기존 위치 유지)
-    if (reason === 'reroute') {
+    // v0.6.5 — 재탐색(수동·v0.8.0 자동)은 최신 위치로 출발지를 계산한다(실패/null 이면 기존 위치 유지)
+    if (reason !== 'initial') {
       await this.refreshLocationFromBridge('reroute', MOVE_LOCATION_POLL_TIMEOUT_MS)
       // await 동안 화면을 떠났거나 다른 요청이 시작됐을 수 있다(TS 내로잉을 피해 다시 확인)
       const statusAfter: string = this.routeStatus
@@ -1984,7 +2059,7 @@ export class ToiletGlassesPlugin {
       return rejectOrFail('tmap_abroad', 'tmap_abroad')
     }
 
-    const reqReason: 'initial' | 'reroute' = reason === 'reroute' && wasRoute ? 'reroute' : 'initial'
+    const reqReason: 'initial' | 'reroute' | 'auto' = reason !== 'initial' && wasRoute ? reason : 'initial'
     // v0.5.1 — 요청 취소(메뉴 `요청 취소`) 때 되돌릴 직전 상태를 기억한다.
     this.routeStatusBeforeRequest = wasRoute ? 'active' : previousStatus === 'fallback' ? 'fallback' : 'idle'
     // v0.7.1 F-05 — 요청 생명주기와 설정·동의 생명주기 분리: 보낼 때의 검증 키를 기록한다
@@ -1993,6 +2068,10 @@ export class ToiletGlassesPlugin {
     const providerAtRequest = this.routingSettings.provider
     this.pendingRequest = { id: requestId, navEpoch, tripEpoch, settingsRevision, consentRevision, provider: providerAtRequest }
     this.routeStatus = 'requesting'
+    // v0.8.0 — 진단 카운터: 실제로 요청을 보낸 수동·자동 재탐색 횟수
+    if (reason === 'auto') this.diag.autoRerouteCount++
+    else if (reason === 'reroute') this.diag.manualRerouteCount++
+    this.publishDiag()
     await this.renderPage()
     const outcome = await this.routingManager.requestRoute(
       {

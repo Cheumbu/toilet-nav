@@ -11,7 +11,7 @@ export const zhHant: Record<MessageKey, string> = {
   noNearbyAllSub: '點按: 重試 · 雙擊: 結束',
   hintList: '點按: 開啟 · 雙擊: 結束',
   hintDetail: '點按: 移動 · 雙擊: 返回',
-  hintMove: '點按: 金鑰說明',
+  hintMove: '點按: 金鑰說明 · 雙擊: 詳情',
   hintLoading: '雙擊: 結束',
   loading: '載入中…',
   // v0.5.2 載入畫面提示 2 行 — 按詞換行、置中（確定文案）
@@ -147,13 +147,13 @@ export const zhHant: Record<MessageKey, string> = {
   routeFbDailyCap: '今日次數已用完',
   routeFbManualLimit: '重搜次數已用完',
   routeFbTmapAbroad: 'TMAP僅限韓國',
-  routeTmapAbroadHint: '選擇ORS或直線',
-  hintMoveRoute: '點按: 重新搜尋',
-  hintMoveRouteStart: '點按: 搜尋路線',
+  routeTmapAbroadHint: '選擇ORS或直線 · 雙擊: 詳情',
+  hintMoveRoute: '點按: 重新搜尋 · 雙擊: 詳情 (保留路線)',
+  hintMoveRouteStart: '點按: 搜尋路線 · 雙擊: 詳情',
   hintMoveRequesting: '正在請求路線 · 雙擊: 返回',
   hintMoveRerouting: '重新請求中 · 雙擊: 詳情 (保留路線)',
   hintMoveArrived: '已抵達 · 雙擊: 詳情',
-  hintMoveRetry: '點按: 重試',
+  hintMoveRetry: '點按: 重試 · 雙擊: 詳情',
   // v0.7.0 — 位置輸入·估計狀態文案(5種語言)
   locating: '定位中…',
   weakGps: '定位弱',
@@ -167,6 +167,9 @@ export const zhHant: Record<MessageKey, string> = {
   dialLabelDest: '距目的地',
   routeCheck: '確認路線',
   nearWord: '即將抵達',
+  // v0.8.0 — 示意圖頂部反色帶橫幅(偏離路線) · 自動重新規劃上限橫幅(5語言)
+  routeBanner: '偏離路線 {dist} · 點按=重新規劃',
+  routeBannerLimit: '自動重新規劃 3次 · 點按=重新規劃',
   // v0.7.1 #55093 — 示意圖1行圖例
   legendYou: '我的位置',
   legendToilet: '廁所',

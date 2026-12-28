@@ -168,7 +168,7 @@ describe('도보 경로 로컬 추적기 (v0.4.0)', () => {
     expect(st.distanceToNextStepM).toBeCloseTo(25, 0)
   })
 
-  it('이탈 감지 — 경로에서 30m 밖이 10초 지속될 때만 offRoute, 돌아오면 즉시 해제', () => {
+  it('이탈 감지 — 경로에서 30m 밖이 10초 지속될 때만 offRoute, 20m 이하 연속 2 fix 에 해제(v0.8.0 히스테리시스)', () => {
     const tracker = RouteTracker.fromRoute(mainRoute())
     const off = { lat: M.lat(10, 40), lon: M.lon(10, 40), accuracy: 10 } // 북쪽 40m 이탈
     const a = tracker.update(off, 1000)
@@ -180,10 +180,17 @@ describe('도보 경로 로컬 추적기 (v0.4.0)', () => {
     expect(b.offRouteForMs).toBe(9500)
     const c = tracker.update(off, 11_000)
     expect(c.offRoute).toBe(true) // 10초 지속
-    const back = tracker.update({ lat: BASE.lat, lon: BASE.lon, accuracy: 10 }, 12_000)
-    expect(back.offRoute).toBe(false)
-    expect(back.offRouteForMs).toBe(0)
-    expect(back.crossTrackM).toBeLessThan(1)
+    expect(c.offRouteDistanceM).toBeCloseTo(40, 0) // 실제 경로 최단점까지 거리
+    expect(c.nearestPoint).not.toBeNull()
+    // 복귀(해제) — 20m 이하가 연속 2 fix 는 되어야 풀린다(first fix 은 아직 true)
+    const back1 = tracker.update({ lat: BASE.lat, lon: BASE.lon, accuracy: 10 }, 12_000)
+    expect(back1.offRoute).toBe(true)
+    expect(back1.crossTrackM).toBeLessThan(1)
+    const back2 = tracker.update({ lat: BASE.lat, lon: BASE.lon, accuracy: 10 }, 13_000)
+    expect(back2.offRoute).toBe(false)
+    expect(back2.offRouteForMs).toBe(0)
+    expect(back2.offRouteDistanceM).toBe(0)
+    expect(back2.nearestPoint).toBeNull()
   })
 
   it('경로에서 30m 안이면 계속 이동해도 이탈이 아니다', () => {

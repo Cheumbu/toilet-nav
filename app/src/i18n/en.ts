@@ -9,7 +9,7 @@ export const en = {
   noNearbyAllSub: 'Tap: retry · Double-tap: exit',
   hintList: 'Tap: open · Double-tap: exit',
   hintDetail: 'Tap: move · Double-tap: back',
-  hintMove: 'Tap: key help',
+  hintMove: 'Tap: key help · Double-tap: details',
   hintLoading: 'Double-tap: exit',
   loading: 'Loading…',
   // v0.5.2 로딩 화면 안내 2줄 — 어절(단어) 단위 줄바꿈, 가운데 정렬(확정 문구)
@@ -145,13 +145,13 @@ export const en = {
   routeFbDailyCap: 'Daily limit',
   routeFbManualLimit: 'Reroute limit',
   routeFbTmapAbroad: 'TMAP Korea only',
-  routeTmapAbroadHint: 'Choose ORS or straight guide',
-  hintMoveRoute: 'Tap: reroute',
-  hintMoveRouteStart: 'Tap: find route',
+  routeTmapAbroadHint: 'Choose ORS or straight guide · Double-tap: details',
+  hintMoveRoute: 'Tap: reroute · Double-tap: details (route kept)',
+  hintMoveRouteStart: 'Tap: find route · Double-tap: details',
   hintMoveRequesting: 'Routing… · Double-tap: back',
   hintMoveRerouting: 'Rerouting… · Double-tap: details (route kept)',
   hintMoveArrived: 'Arrived · Double-tap: details',
-  hintMoveRetry: 'Tap: retry',
+  hintMoveRetry: 'Tap: retry · Double-tap: details',
   // v0.7.0 — 위치 입력·추정 상태 문구(5개 국어)
   locating: 'Locating…',
   weakGps: 'Weak GPS',
@@ -165,6 +165,9 @@ export const en = {
   dialLabelDest: 'To destination',
   routeCheck: 'Check route',
   nearWord: 'Almost there',
+  // v0.8.0 — inverted top band banner (off route) · auto-reroute limit demotion banner (5 languages)
+  routeBanner: 'Off route {dist} · Tap=reroute',
+  routeBannerLimit: 'Auto reroute 3/3 · Tap=reroute',
   // v0.7.1 #55093 — 약도 1줄 범례(기호는 실제 렌더 기호와 일치: ▲ heading-up 진행 방향 · ◎ north-up)
   legendYou: 'You',
   legendToilet: 'Toilet',

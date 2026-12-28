@@ -24,6 +24,8 @@ export const ROUTING_STORAGE_KEYS = {
   daily: 'tn.routing.v1.daily',
   /** v0.6.3 — 도보 경로 모드: 'basic'(직선 안내 전용 · 외부 호출 0회) | 'key'(본인 키로 실제 경로) */
   mode: 'tn.routing.v1.mode',
+  /** v0.8.0 — 옵트인 자동 재탐색(기본 OFF · '1' 일 때만 ON) */
+  autoReroute: 'tn.routing.v1.autoReroute',
 } as const
 
 /** v0.6.3 — 도보 경로 모드. 'basic' 이면 키가 있어도 외부 도보 경로 API 를 부르지 않는다. */
@@ -55,6 +57,8 @@ export interface RoutingSettingsSnapshot {
   consent: boolean
   /** v0.6.3 — 저장된 도보 경로 모드 */
   mode: RoutingMode
+  /** v0.8.0 — 옵트인 자동 재탐색(기본 false = OFF) */
+  autoReroute: boolean
   dailyDate: string
   dailyCount: number
   dailyCap: number
@@ -93,6 +97,7 @@ export class RoutingSettingsStore {
     maskedKey: { ors: '', tmap: '' },
     consent: false,
     mode: 'basic',
+    autoReroute: false,
     dailyDate: '',
     dailyCount: 0,
     dailyCap: ROUTE_DAILY_CAP,
@@ -172,6 +177,7 @@ export class RoutingSettingsStore {
     const tmapKey = (await this.read(ROUTING_STORAGE_KEYS.key('tmap'))).trim()
     const consentRaw = (await this.read(ROUTING_STORAGE_KEYS.consent)).trim()
     const modeRaw = parseRoutingMode(await this.read(ROUTING_STORAGE_KEYS.mode))
+    const autoRerouteRaw = (await this.read(ROUTING_STORAGE_KEYS.autoReroute)).trim()
     const dailyRaw = await this.read(ROUTING_STORAGE_KEYS.daily)
     let dailyDate = ''
     let dailyCount = 0
@@ -200,6 +206,7 @@ export class RoutingSettingsStore {
       maskedKey: { ors: maskKey(orsKey), tmap: maskKey(tmapKey) },
       consent: consentRaw === '1' || consentRaw.startsWith('2'),
       mode,
+      autoReroute: autoRerouteRaw === '1',
       dailyDate,
       dailyCount,
       dailyCap: ROUTE_DAILY_CAP,
@@ -216,6 +223,25 @@ export class RoutingSettingsStore {
   /** v0.6.3 — 현재 도보 경로 모드 */
   get mode(): RoutingMode {
     return this.state.mode
+  }
+
+  /** v0.8.0 — 옵트인 자동 재탐색 설정(기본 false = OFF). 실제 동작은 routingAvailable() 과 함께 판단한다 */
+  get autoReroute(): boolean {
+    return this.state.autoReroute
+  }
+
+  /**
+   * v0.8.0 — 자동 재탐색 토글 저장. 기본값은 false(저장값이 '1' 일 때만 ON).
+   * 저장에 성공하면 settingsRevision 을 올려 진행 중 요청의 늦은 응답 검증에 반영한다.
+   */
+  async setAutoReroute(on: boolean): Promise<boolean> {
+    const next = on === true
+    const ok = await this.write(ROUTING_STORAGE_KEYS.autoReroute, next ? '1' : '')
+    if (ok) {
+      this.state.autoReroute = next
+      this._revision++
+    }
+    return ok
   }
 
   /** v0.6.3 — 도보 경로 모드 저장('basic' 이면 키가 있어도 외부 호출 0회) */

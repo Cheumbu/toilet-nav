@@ -3,7 +3,7 @@
 [한국어 README](README.ko.md) · Source: `https://github.com/Cheumbu/toilet-nav` · Site: `https://cheumbu.github.io/toilet-nav/`
 
 > **Unofficial community project.** Not affiliated with or endorsed by Even Realities, OpenStreetMap, Seoul Metropolitan Government,
-> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.7.1 Beta, data `2026.12.27.4`) — public repository and Pages, plus Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 / v0.5.1 / v0.5.2 / v0.5.3 / v0.5.4 / v0.6.0 (private), v0.6.1, v0.6.2, v0.6.3, v0.6.4, v0.6.5, v0.7.0 and **v0.7.1 promoted to Beta** (not submitted for Public review) for testing on the author's own glasses.**
+> HeiGIT / openrouteservice, SK open API or any data provider. **Worldwide build (v0.8.0 Beta, data `2026.12.27.4`) — public repository and Pages, plus Even Hub builds v0.2.0 / v0.2.1 / v0.3.0 / v0.4.0 / v0.4.1 / v0.4.2 / v0.5.0 / v0.5.1 / v0.5.2 / v0.5.3 / v0.5.4 / v0.6.0 (private), v0.6.1, v0.6.2, v0.6.3, v0.6.4, v0.6.5, v0.7.0, v0.7.1 and **v0.8.0 promoted to Beta** (not submitted for Public review) for testing on the author's own glasses.**
 >
 > **Feedback:** [5-language beta feedback form](https://docs.google.com/forms/d/e/1FAIpQLSdlbQx_zLJhudVB3uTfB-gL2teoAdJ1F7zybMHW9gkx9XXLQw/viewform) (no login — 한국어 · English · 日本語 · 简体中文 · 繁體中文) · [GitHub Issues](https://github.com/Cheumbu/toilet-nav/issues/new/choose) (bug report · toilet data issue · feature suggestion). Please do not enter personal information or API keys.
 
@@ -13,7 +13,7 @@ No account, no ads, and **in the default mode (no API key) your exact location i
 The optional **walking-directions mode is BYOK** (bring your own key): if you save your own ORS/HeiGIT or TMAP key, start and end coordinates go
 **directly from your phone to that provider only when you start a route** — no developer server, no bundled key, no shared free routing server.
 
-## What it does (v0.7.1 Beta — 3rd 4-person usability audit stability patch · v0.7.0 Beta — navigation engine split into 5 stages · v0.6.5 hotfix — live distance updates while walking · v0.6.4 hotfix — saved walking-route mode survives a plugin restart · v0.6.3 stability patch — 4-person feature audit P0 ×7 + core P1/UX · v0.6.2 G2 build · save roads around your current location worldwide · phone UI overhaul · 5 languages · feedback links · worldwide 212 regions · cache & storage redesign · overseas road sketch (live z13 · offline packs · local pins) · loading screen 1안 · two-line turn guidance · gesture contract v1 + BYOK walking directions)
+## What it does (v0.8.0 Beta — semi-automatic off-route reroute: inverted top band banner · local return dotted line · `N` compass lowered · opt-in automatic reroute with a triple safety guard · double-tap hint guidance · v0.7.1 Beta — 3rd 4-person usability audit stability patch · v0.7.0 Beta — navigation engine split into 5 stages · v0.6.5 hotfix — live distance updates while walking · v0.6.4 hotfix — saved walking-route mode survives a plugin restart · v0.6.3 stability patch — 4-person feature audit P0 ×7 + core P1/UX · v0.6.2 G2 build · save roads around your current location worldwide · phone UI overhaul · 5 languages · feedback links · worldwide 212 regions · cache & storage redesign · overseas road sketch (live z13 · offline packs · local pins) · loading screen 1안 · two-line turn guidance · gesture contract v1 + BYOK walking directions)
 
 1. **Nearest public toilets first** — sorted from the phone's location in any of the 212 covered regions. Opening status is *hours-based*:
    derived from each facility's published schedule in its own timezone — *Hours-based open* / *Hours-based closed* /
@@ -155,6 +155,25 @@ The optional **walking-directions mode is BYOK** (bring your own key): if you sa
     2–22 px): 2-pass casing (8/6/5) + dark surface (2/1, clean junctions) + dashed centre line (5) on wide majors; route
     `ahead` = black halo + 15 · 3 px with black direction chevrons every 27 px; passed 7 · 2 px; circular `N` compass badge
     at top-right (266,22) r=13 rotating with `northDeg` replaces the thin north arrow.
+21. **Off-route semi-automatic reroute (A안) + opt-in automatic reroute guard (v0.8.0 Beta)** — no Public submission, public
+    phone number left blank, gesture contract v1 (B+) unchanged, automatic reroute stays **OFF by default**.
+    ① **Off-route state machine** — a trusted fix (accuracy ≤ 15 m) ≥ 30 m outside the route for 10 s continuously sets
+    `offRoute`; it clears only after 2 consecutive fixes ≤ 20 m (hysteresis; 20–30 m keeps it). No timer starts while
+    `paused`, indoor-fixed (> 50 m) or `locating`. The tracker reports `offRouteDistanceM` (true shortest distance) and
+    `nearestPoint`. ② **A안 inverted top band banner** — a bright (15) 100 %-wide band at the top of the 288×144 sketch
+    (y=0..23) with **black 0-pixel text** from a generated bitmap font (`scripts/gen_banner_font.py` →
+    `glasses/banner-font.generated.ts`) in 5 languages: `경로 이탈 40m · 탭=재탐색`, and after the auto limit
+    `자동 재탐색 3회 완료 · 탭=재탐색`. The circular `N` compass automatically drops to (266,38) below the band, and the
+    `[WC]` badge and self marker are clamped below it. ③ **Local return dotted line** — a brightness-15 dotted line from self
+    to the nearest point on the route (0 API calls). ④ **Tap = reroute · Double-tap = details (route kept)** — the tap runs
+    the existing `requestWalkingRoute` flow with the same race guards and keeps the old route on screen (`재탐색 중 · 더블탭:
+    상세 (경로 유지)`). ⑤ **Opt-in automatic reroute (default OFF)** — a phone toggle `자동 재탐색`
+    (`tn.routing.v1.autoReroute`) with a triple safety guard: ≥ 35 m · 10 s with a trusted fix and not paused/indoor/
+    locating · 30 s minimum cooldown · max 3 per trip (`tripEpoch`), then auto calls stop and the banner falls back to
+    semi-automatic. Auto requests use a separate budget from the 3 manual reroutes, are ignored without a key/consent, and
+    make **0 automatic API calls** when the toggle is OFF. ⑥ **Diagnostics** — `autoRerouteCount`, `manualRerouteCount`,
+    `offRouteEvents`. ⑦ **Double-tap hint guidance (#55511)** — every move-screen hint states what double-tap does
+    (`상세`/`뒤로`), 5 languages, ≤ 572 px.
 
 ## Architecture
 
@@ -269,7 +288,7 @@ the list, detail and sketch. The G2 build does not include MapLibre or request `
   errors) — the app then says “No toilets within 1.5 km”. Hong Kong/Macau facilities are stored in the `cn` region packs (no
   separate `hk`/`mo` code). TMAP walking routes are Korea only (ORS works worldwide).
 - **Not yet verified on hardware:** Even Hub WebView location bridge, 4-bit sketch upload, G2 glyph wrapping, lock-screen
-  behaviour and `.ehpk` install. **v0.7.1 on-device check open:** location delay intermediate guidance (`위치 갱신 지연` · `위치 확인 중` · `위치 복구`), `여기서 ○○` transition, dial label (132 px), poor 10 m step · stationary distance freeze, `동의 철회` · key-setting banner · conditional loading notice · map legibility (▲/◎ · `[WC]` · road width/casing/centre line · chevrons · `N` compass badge · 5-language legend). **v0.7.0 on-device check open:** push→poll transition while routing, 2 m feel · stationary hold · `잠시 멈춤`, route-mode sketch re-send frequency (O-1), arrival boundary round trips, 0 leaks after leaving/stopping the move screen. **v0.6.5 on-device check open:** walk with the move screen open without tapping — the remaining distance and dial numbers
+  behaviour and `.ehpk` install. **v0.8.0 on-device check open:** inverted top band banner pixel text (5 languages) on the G2 sketch image, `N` compass lowered to y=38, local return dotted line, opt-in auto reroute (35 m · 10 s → 30 s cooldown → 3 per trip → semi-auto banner), phone `자동 재탐색` toggle, and the double-tap hint wording on the move screen. **v0.7.1 on-device check open:** location delay intermediate guidance (`위치 갱신 지연` · `위치 확인 중` · `위치 복구`), `여기서 ○○` transition, dial label (132 px), poor 10 m step · stationary distance freeze, `동의 철회` · key-setting banner · conditional loading notice · map legibility (▲/◎ · `[WC]` · road width/casing/centre line · chevrons · `N` compass badge · 5-language legend). **v0.7.0 on-device check open:** push→poll transition while routing, 2 m feel · stationary hold · `잠시 멈춤`, route-mode sketch re-send frequency (O-1), arrival boundary round trips, 0 leaks after leaving/stopping the move screen. **v0.6.5 on-device check open:** walk with the move screen open without tapping — the remaining distance and dial numbers
   shrink every 2–3 m in straight and route mode (also when location pushes pause, via the 2 s backup poll).
   **v0.6.4 on-device check open:** save a key, pick `본인 키로 실제 도보 경로`, close and reopen the plugin — the radio stays on
   `본인 키로 실제 도보 경로` with the key panel open (and stays `기본 직선 안내` when that was the saved choice).

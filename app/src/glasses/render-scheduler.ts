@@ -51,6 +51,8 @@ export interface SketchAnchor {
   offRoute: boolean
   arrived: boolean
   roadTag: string
+  /** v0.8.0 — 상단 반전 띠 배너 문구(없으면 미표시). 바뀌면 약도를 다시 기준한다 */
+  bannerText?: string
 }
 
 export interface SketchAnchorCandidate extends SketchAnchor {}
@@ -164,6 +166,7 @@ export class RenderScheduler {
     if (prev.spanM !== cur.spanM) return true
     if (prev.roadTag !== cur.roadTag) return true
     if (prev.arrived !== cur.arrived || prev.offRoute !== cur.offRoute) return true
+    if ((prev.bannerText ?? '') !== (cur.bannerText ?? '')) return true
     if (cur.modal === 'route' && prev.nextStepIndex !== cur.nextStepIndex) return true
     if (headingBasisChanged(prev.headingDeg, cur.headingDeg)) return true
     if (angleDelta(prev.headingDeg, cur.headingDeg) >= this.intervals.sketchRotateDeg) return true
@@ -218,6 +221,8 @@ export class RenderScheduler {
       anchor.offRoute ? 1 : 0,
       anchor.arrived ? 1 : 0,
       anchor.roadTag,
+      // v0.8.0 — 배너 문구가 있을 때만 덱붙인다(기존 10토큰 키 유지)
+      ...(anchor.bannerText ? [anchor.bannerText] : []),
     ].join('|')
   }
 

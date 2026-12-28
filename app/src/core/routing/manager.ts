@@ -10,6 +10,7 @@
  *  - 좌표·키는 저장하지 않는다(설정 저장소에는 날짜·횟수만).
  */
 import {
+  ROUTE_AUTO_MAX_PER_TRIP,
   ROUTE_CACHE_ORIGIN_RADIUS_M,
   ROUTE_CACHE_TTL_MS,
   ROUTE_DAILY_CAP,
@@ -54,6 +55,8 @@ export interface RoutingManagerDeps {
   dailyCap?: number
   minIntervalMs?: number
   maxManualReroutes?: number
+  /** v0.8.0 — 옵트인 자동 재탐색 이동당 상한(기본 3). 수동 재탐색 예산과 별도로 센다 */
+  maxAutoReroutes?: number
   cacheTtlMs?: number
   cacheOriginRadiusM?: number
   /** 오프라인 판정(기본 navigator.onLine === false) */
@@ -99,6 +102,7 @@ export class RoutingManager {
   private dailyCap: number
   private minIntervalMs: number
   private maxManualReroutes: number
+  private maxAutoReroutes: number
   private cacheTtlMs: number
   private cacheOriginRadiusM: number
   private onlineFn: () => boolean
@@ -110,6 +114,7 @@ export class RoutingManager {
   private cache: CacheEntry | null = null
   private tripDestinationId: string | null = null
   private manualReroutes = 0
+  private autoReroutes = 0
 
   constructor(deps: RoutingManagerDeps) {
     this.settings = deps.settings
@@ -132,6 +137,7 @@ export class RoutingManager {
     this.dailyCap = deps.dailyCap ?? ROUTE_DAILY_CAP
     this.minIntervalMs = deps.minIntervalMs ?? ROUTE_MIN_INTERVAL_MS
     this.maxManualReroutes = deps.maxManualReroutes ?? ROUTE_MAX_MANUAL_REROUTES
+    this.maxAutoReroutes = deps.maxAutoReroutes ?? ROUTE_AUTO_MAX_PER_TRIP
     this.cacheTtlMs = deps.cacheTtlMs ?? ROUTE_CACHE_TTL_MS
     this.cacheOriginRadiusM = deps.cacheOriginRadiusM ?? ROUTE_CACHE_ORIGIN_RADIUS_M
     this.onlineFn = deps.online ?? defaultOnline
@@ -146,8 +152,19 @@ export class RoutingManager {
     return this.inFlight
   }
 
+  /** v0.8.0 — 지금 요청하면 최소 간격(30초)에 걸리는가 — 남은 쿨다운(ms), 없으면 0 */
+  cooldownRemainingMs(nowMs: number = this.now().getTime()): number {
+    if (this.lastRequestAt == null) return 0
+    return Math.max(0, this.minIntervalMs - (nowMs - this.lastRequestAt))
+  }
+
   manualReroutesUsed(): number {
     return this.manualReroutes
+  }
+
+  /** v0.8.0 — 이번 이동에서 자동 재탐색으로 보낸 횟수(수동 예산과 별도) */
+  autoReroutesUsed(): number {
+    return this.autoReroutes
   }
 
   cachedRoute(): RouteResult | null {
@@ -159,6 +176,7 @@ export class RoutingManager {
     if (this.tripDestinationId !== destinationId) {
       this.tripDestinationId = destinationId
       this.manualReroutes = 0
+      this.autoReroutes = 0
     }
     this.cancelRoute()
   }
@@ -166,6 +184,7 @@ export class RoutingManager {
   endTrip(): void {
     this.tripDestinationId = null
     this.manualReroutes = 0
+    this.autoReroutes = 0
     this.cancelRoute()
   }
 
@@ -204,7 +223,7 @@ export class RoutingManager {
    * 도보 경로 1회 요청. 실패 자동 재시도·다른 provider 전환 없음.
    * 반환 kind 가 'busy' | 'cooldown' | 'manual_limit' | 'cancelled' 인 것은 호출 없이 거절한 경우다.
    */
-  async requestRoute(input: RouteInput, opts: { reason?: 'initial' | 'reroute' } = {}): Promise<RouteOutcome> {
+  async requestRoute(input: RouteInput, opts: { reason?: 'initial' | 'reroute' | 'auto' } = {}): Promise<RouteOutcome> {
     const requestId = this.activeRequestId + 1
     if (this.inFlight) return { ok: false, kind: 'busy', requestId: this.activeRequestId }
     const reason = opts.reason ?? 'initial'
@@ -212,9 +231,14 @@ export class RoutingManager {
     if (this.tripDestinationId !== input.destinationId) {
       this.tripDestinationId = input.destinationId
       this.manualReroutes = 0
+      this.autoReroutes = 0
     }
     // v0.5.4 BUG-06 — 수동 재탐색 횟수는 **실제 API 요청을 보낼 때만** 차감한다(사전 검사만 먼저)
     if (reason === 'reroute' && this.manualReroutes >= this.maxManualReroutes) {
+      return { ok: false, kind: 'manual_limit', requestId: this.activeRequestId }
+    }
+    // v0.8.0 — 자동 재탐색은 수동 예산을 쓰지 않는다(별도 상한). 상한 도달 시 안전하게 거절만 한다
+    if (reason === 'auto' && this.autoReroutes >= this.maxAutoReroutes) {
       return { ok: false, kind: 'manual_limit', requestId: this.activeRequestId }
     }
 
@@ -237,8 +261,9 @@ export class RoutingManager {
       return { ok: false, kind: 'cooldown', requestId: this.activeRequestId, retryAfterMs }
     }
 
-    // 여기서부터는 실제 요청 — 수동 재탐색이면 여기서 1회 차감한다
+    // 여기서부터는 실제 요청 — 수동 재탐색이면 수동 예산, 자동이면 자동 예산을 1회 차감한다
     if (reason === 'reroute') this.manualReroutes++
+    if (reason === 'auto') this.autoReroutes++
     this.inFlight = true
     const rid = ++this.activeRequestId
     this.lastRequestAt = nowMs

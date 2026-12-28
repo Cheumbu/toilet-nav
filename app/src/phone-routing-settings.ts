@@ -85,6 +85,9 @@ interface PhoneText {
   withdrawFail: string
   /** v0.7.1 F-08 고지 정합 — 기본 직선 안내가 `경로 API 0회`일 뿐 `네트워크 0회`가 아님을 명확히 */
   networkNote: string
+  /** v0.8.0 — 옵트인 자동 재탐색 토글(기본 OFF) 라벨·설명 */
+  autoTitle: string
+  autoDesc: string
 }
 
 const TEXT: Record<Lang, PhoneText> = {
@@ -136,6 +139,8 @@ const TEXT: Record<Lang, PhoneText> = {
     withdrawOk: '좌표 전송 동의를 철회했어요. 이제 경로 서비스로 좌표를 보내지 않아요.',
     withdrawFail: '철회하지 못했어요. 다시 시도해 주세요.',
     networkNote: '기본 직선 안내는 도보 경로 API(ORS/TMAP)를 부르지 않지만, 주변 화장실·지도 타일·도로 데이터는 네트워크로 받아요.',
+    autoTitle: '자동 재탐색',
+    autoDesc: '켜면 경로를 크게 벗어났을 때 키로 새 길을 자동으로 찾습니다. 30초 간격·이동당 최대 3회.',
   },
   en: {
     title: 'Walking directions (optional)',
@@ -185,6 +190,8 @@ const TEXT: Record<Lang, PhoneText> = {
     withdrawOk: 'Coordinate transfer consent withdrawn. The routing service will no longer receive your coordinates.',
     withdrawFail: 'Could not withdraw. Please try again.',
     networkNote: 'The basic straight-line guide makes no walking-route API (ORS/TMAP) calls, but nearby toilets, map tiles and road data are still fetched over the network.',
+    autoTitle: 'Auto reroute',
+    autoDesc: 'When on, finds a new route with your key if you go far off course. 30 s apart · up to 3 per trip.',
   },
   ja: {
     title: '徒歩ルート（任意）',
@@ -234,6 +241,8 @@ const TEXT: Record<Lang, PhoneText> = {
     withdrawOk: '座標送信の同意を取り消しました。ルートサービスに座標を送信しません。',
     withdrawFail: '取り消せませんでした。もう一度お試しください。',
     networkNote: '基本の直線案内は徒歩ルートAPI（ORS/TMAP）を使いませんが、周辺トイレ・地図タイル・道路データはネットワークから取得します。',
+    autoTitle: '自動再検索',
+    autoDesc: 'オンにすると経路を大きく外れたときキーで新しい道を自動で探します。30秒間隔・移動ごとに最大3回。',
   },
   // v0.6.1 — 简体中文
   'zh-Hans': {
@@ -284,6 +293,8 @@ const TEXT: Record<Lang, PhoneText> = {
     withdrawOk: '已撤回坐标发送同意。不会再向路线服务发送坐标。',
     withdrawFail: '撤回失败。请重试。',
     networkNote: '默认直线指引不会调用步行路线 API (ORS/TMAP)，但附近厕所、地图瓦片和道路数据仍会通过网络获取。',
+    autoTitle: '自动重新规划',
+    autoDesc: '开启后，大幅偏离路线时用密钥自动寻找新路线。间隔30秒·每次移动最多3次。',
   },
   // v0.6.1 — 繁體中文
   'zh-Hant': {
@@ -334,8 +345,13 @@ const TEXT: Record<Lang, PhoneText> = {
     withdrawOk: '已撤回座標傳送同意。不會再向路線服務傳送座標。',
     withdrawFail: '撤回失敗。請再試一次。',
     networkNote: '預設直線指引不會呼叫步行路線 API（ORS/TMAP），但附近廁所、地圖圖磚與道路資料仍會透過網路取得。',
+    autoTitle: '自動重新規劃',
+    autoDesc: '開啟後，大幅偏離路線時用金鑰自動尋找新路線。間隔30秒·每次移動最多3次。',
   },
 }
+
+/** v0.8.0 — 5개 국어 라벨·설명(자동 재탐색 토글 포함)을 테스트가 검사할 수 있게 내보낸다 */
+export const PHONE_ROUTING_TEXT = TEXT
 
 function fillTemplate(tpl: string, params: Record<string, string | number>): string {
   let out = tpl
@@ -440,6 +456,15 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
   const consentNote = el('p', 'tn-routing-note', T.consentNote)
   step2.append(h2, keySavedBanner, keyInput, keyNote, consentLabel, consentNote)
 
+  // v0.8.0 — 옵트인 자동 재탐색 토글(기본 OFF · 키·동의가 있어야 켤 수 있다)
+  const autoWrap = el('div', 'tn-routing-auto')
+  const autoLabel = el('label', 'tn-routing-auto-option')
+  const autoBox = el('input', 'tn-routing-auto-box')
+  autoBox.type = 'checkbox'
+  autoLabel.append(autoBox, el('span', 'tn-routing-auto-title', ` ${T.autoTitle}`))
+  const autoDesc = el('p', 'tn-routing-note tn-routing-auto-desc', T.autoDesc)
+  autoWrap.append(autoLabel, autoDesc)
+
   // ③ 테스트 · 저장 · 삭제 + 상태 + 사용량
   const step3 = el('div', 'tn-routing-step')
   const h3 = el('div', 'tn-routing-step-title', T.step3)
@@ -462,7 +487,7 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
   const attributionNote = el('p', 'tn-routing-note', T.attributionNote)
   step3.append(h3, actions, status, savedLine, usageLine, attributionNote)
 
-  keyPanel.append(step1, step2, step3)
+  keyPanel.append(step1, step2, autoWrap, step3)
   root.append(title, summaryBadge, lead, networkNote, modeSwitch, keyPanel)
   container.appendChild(root)
 
@@ -519,6 +544,9 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
     saveBtn.disabled = busy
     delBtn.disabled = busy || !hasKey
     withdrawBtn.disabled = busy || !deps.settings.hasConsent()
+    // v0.8.0 — 자동 재탐색 토글: 기본 OFF · 키·동의가 없으면 비활성(키 없이·동의 철회 시 자동 호출 없음)
+    autoBox.checked = deps.settings.autoReroute === true
+    autoBox.disabled = busy || !hasKey || !deps.settings.hasConsent()
   }
 
   function onProviderChange(provider: ProviderId): void {
@@ -641,6 +669,18 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
     void deps.settings.withdrawConsent().then((ok) => {
       busy = false
       setStatus(ok ? T.withdrawOk : T.withdrawFail, ok ? 'ok' : 'error')
+      refresh()
+      deps.onChanged?.()
+    })
+  })
+
+  autoBox.addEventListener('change', () => {
+    if (busy || autoBox.disabled) return
+    const next = autoBox.checked === true
+    const saving = deps.settings.setAutoReroute(next)
+    refresh()
+    void saving.then((ok) => {
+      if (!ok) setStatus(T.saveFail, 'error')
       refresh()
       deps.onChanged?.()
     })

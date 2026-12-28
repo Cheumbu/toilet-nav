@@ -38,6 +38,10 @@ export interface PluginDiag {
   bleFixesLastMin?: number
   /** v0.7.1 F-14 — 안경에서 키/동의 부족으로 경로 탐색이 막힌 시각(ms epoch) — 폰 화면 키 설정 배너 연결 */
   keyHelpAt?: number | null
+  /** v0.8.0 — 자동 재탐색 시도 횟수(옵트인 ON 일 때만 0 초과) · 수동 재탐색 시도 횟수 · 경로 이탈 확정 이벤트 횟수 */
+  autoRerouteCount: number
+  manualRerouteCount: number
+  offRouteEvents: number
   data: 'pending' | 'ok' | 'empty' | 'error' | 'skipped'
   dataFacilities: number
   dataDetail: string
@@ -69,6 +73,9 @@ export function createPluginDiag(): PluginDiag {
     locationResubscribes: 0,
     bleFixesLastMin: 0,
     keyHelpAt: null,
+    autoRerouteCount: 0,
+    manualRerouteCount: 0,
+    offRouteEvents: 0,
     data: 'pending',
     dataFacilities: 0,
     dataDetail: '',

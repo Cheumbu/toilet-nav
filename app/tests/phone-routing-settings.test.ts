@@ -522,3 +522,65 @@ describe('v0.4.2 키 저장 상태 시인성 — 요약 배지 · 라디오 태�
     }
   })
 })
+
+describe('v0.8.0 폰 설정 — 자동 재탐색 토글(옵트인 · 기본 OFF)', () => {
+  let origDocument: any
+  beforeEach(() => {
+    origDocument = (globalThis as any).document
+    ;(globalThis as any).document = {
+      createElement: (tag: string) => new FakeEl(tag),
+      body: new FakeEl('body'),
+    }
+  })
+  afterEach(() => {
+    ;(globalThis as any).document = origDocument
+  })
+
+  it('기본 OFF · 키 없음 → 체크 안 됨 · 비활성 + 라벨·설명(30초 간격·최대 3회)', async () => {
+    const s = await setup('ko')
+    const box = s.container.byClass('tn-routing-auto-box')!
+    expect(box).toBeTruthy()
+    expect(box.type).toBe('checkbox')
+    expect(box.checked).toBe(false)
+    expect(box.disabled).toBe(true) // 키·동의 없음 → 켤 수 없다
+    expect(s.container.byClass('tn-routing-auto-title')!.textContent).toContain('자동 재탐색')
+    const desc = s.container.byClass('tn-routing-auto-desc')!.textContent
+    expect(desc).toContain('경로를 크게 벗어났을 때')
+    expect(desc).toContain('30초 간격')
+    expect(desc).toContain('최대 3회')
+  })
+
+  it('키 저장 + 동의 뒤 켜면 저장소 autoReroute=true · settingsRevision 증가 · onChanged 호출, 끄면 false', async () => {
+    const store = new RoutingSettingsStore(createMemoryRoutingStorage(), { now: () => new Date('2026-12-27T16:10:00+09:00') })
+    await store.load()
+    await store.setKey('ors', 'eyKEYTOGGLE1234567')
+    await store.setConsent()
+    const manager = new RoutingManager({ settings: store, now: () => new Date('2026-12-27T16:10:00+09:00') })
+    let changed = 0
+    const container = new FakeEl('div')
+    mountPhoneRoutingSettings(container as unknown as HTMLElement, {
+      settings: store, manager, lang: 'ko', onChanged: () => { changed++ },
+    })
+    const box = container.byClass('tn-routing-auto-box')!
+    expect(box.checked).toBe(false) // 기본 OFF
+    expect(box.disabled).toBe(false) // 키·동의 있음
+    const rev0 = store.revision
+    box.checked = true
+    box.fire('change')
+    await sleep(10)
+    expect(store.autoReroute).toBe(true)
+    expect(store.revision).toBe(rev0 + 1)
+    expect(changed).toBe(1)
+    expect(box.checked).toBe(true)
+    box.checked = false
+    box.fire('change')
+    await sleep(10)
+    expect(store.autoReroute).toBe(false)
+    expect(changed).toBe(2)
+    // 동의 철회 → 토글 비활성(자동 재탐색 무시)
+    await store.withdrawConsent()
+    ;(container as any).find((e: FakeEl) => e.className === 'tn-routing-btn tn-routing-withdraw')?.click()
+    await sleep(10)
+    expect(box.disabled).toBe(true)
+  })
+})

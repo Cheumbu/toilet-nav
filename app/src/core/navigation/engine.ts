@@ -28,7 +28,7 @@ import {
   EST_STALE_MS,
 } from '../../config.ts'
 import type { FixQuality, Estimate, MotionState } from '../location/estimator.ts'
-import type { TrackerState } from '../routing/tracker.ts'
+import type { TrackerState, TrackPoint } from '../routing/tracker.ts'
 import type { ManeuverType } from '../routing/types.ts'
 import { ArrivalStateMachine, type ArrivalPhase } from './arrival.ts'
 
@@ -64,6 +64,9 @@ export interface NavigationSnapshot {
   readonly offRoute: boolean
   /** v0.7.1 F-12 — 이탈 확정 전 의심 상태(신뢰 fix 로 30m 밖 4초 지속) */
   readonly offRouteSuspect: boolean
+  /** v0.8.0 — 이탈 중 실제 경로 최단점까지 거리(m) · 복귀점 좌표(이탈이 아니면 0 · null) */
+  readonly offRouteDistanceM: number
+  readonly nearestPoint: TrackPoint | null
   readonly routeRevision: number
   /** 표시 거리 — 직선: 목적지까지, 경로: 남은 거리 */
   readonly displayedDistanceM: number
@@ -342,6 +345,8 @@ export class NavigationEngine {
       arrival: phase,
       offRoute: false,
       offRouteSuspect: false,
+      offRouteDistanceM: 0,
+      nearestPoint: null,
       routeRevision: 0,
       displayedDistanceM: disp.shownM,
       displayedRemainingM: null,
@@ -397,6 +402,8 @@ export class NavigationEngine {
       arrival: phase,
       offRoute: state.offRoute,
       offRouteSuspect: state.offRouteSuspect === true,
+      offRouteDistanceM: state.offRoute && state.offRouteDistanceM != null && Number.isFinite(state.offRouteDistanceM) ? Math.max(0, state.offRouteDistanceM) : 0,
+      nearestPoint: state.offRoute && state.nearestPoint ? { ...state.nearestPoint } : null,
       routeRevision: args.routeRevision,
       displayedDistanceM: rem.shownM,
       displayedRemainingM: rem.shownM,
