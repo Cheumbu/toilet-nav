@@ -282,6 +282,21 @@
       .tn-feedback-info-link:hover { color: var(--tn-accent-strong); }
       .tn-feedback-info-link:active { background-color: var(--tn-btn-bg-active); }
 
+      /* v0.9.0 폰 설정 `방향` 섹션(나침반 방향 사용 opt-in 토글 · 기본 OFF · 축소안 A) — 고대비 다크(--tn-* 토큰만) · 44px 터치 */
+      .tn-heading { margin: 18px 0 6px; padding: 12px 12px 8px; border: 1px solid var(--tn-border-strong); border-radius: 12px; background-color: var(--tn-card); color: var(--tn-fg); font-size: 14px; }
+      .tn-heading-title { font-size: 16px; margin: 0 0 6px; color: var(--tn-fg); }
+      .tn-heading-toggle-row { padding: 8px 0 4px; border-top: 1px solid var(--tn-border); }
+      .tn-heading-toggle-label { display: flex; gap: 8px; align-items: center; min-height: 44px; padding: 8px 10px; border: 1px solid var(--tn-border-strong); border-radius: 10px; background-color: var(--tn-card-alt); color: var(--tn-fg); font-size: 13.5px; font-weight: 600; }
+      .tn-heading-toggle { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--tn-accent); }
+      .tn-heading-toggle-text { flex: 1; min-width: 0; color: var(--tn-fg); }
+      .tn-heading-desc { font-size: 12.5px; color: var(--tn-fg); margin: 8px 0 4px; }
+      .tn-heading-note { font-size: 12px; color: var(--tn-muted); margin: 4px 0; }
+      .tn-heading-status { font-size: 13px; min-height: 1.3em; margin: 4px 0; color: var(--tn-fg); }
+      .tn-heading-fallback { font-size: 12.5px; font-weight: 600; color: var(--tn-warn); margin: 6px 0 0; }
+      .tn-heading-fallback[hidden] { display: none; }
+      .tn-heading-calibration { font-size: 12.5px; font-weight: 700; padding: 8px 10px; margin: 6px 0 0; border: 1px solid var(--tn-warn-border); border-radius: 8px; background-color: var(--tn-warn-bg); color: var(--tn-warn); }
+      .tn-heading-calibration[hidden] { display: none; }
+
       /* v0.8.2 센서 프로브 카드 — 진단 상세 안 · 고대비 다크(--tn-* 토큰만) · 44px 터치 */
       .tn-probe { margin: 12px 0 4px; padding: 10px 11px; border: 1px solid var(--tn-border-strong); border-radius: 10px; background-color: var(--tn-card-alt); color: var(--tn-fg); }
       .tn-probe-title { font-size: 14px; margin: 0 0 4px; color: var(--tn-fg); }

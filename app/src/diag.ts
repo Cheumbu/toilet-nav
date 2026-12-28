@@ -42,6 +42,28 @@ export interface PluginDiag {
   autoRerouteCount: number
   manualRerouteCount: number
   offRouteEvents: number
+  /** v0.9.0 — 폰 나침반 융합(축소안 A) 진단 카운터 — 메모리에서만(원시 heading·자세 시계열 저장 0) */
+  compassEnabled: boolean
+  compassSensorState: string
+  compassSituation: string
+  compassPoseState: string
+  /** 센서 어댑터(`deviceorientationabsolute`)가 받은 이벤트 수 */
+  compassEventsReceived: number
+  /** 절대 방향으로 수용된 수 */
+  compassEventsAccepted: number
+  /** `abs` 거부 수(`absolute !== true` · alpha 비유한) */
+  compassEventsRejected: number
+  /** 다운샘플로 버린 수 */
+  compassEventsDownsampled: number
+  compassListenerCount: number
+  /** 간섭 쿨다운 진입 누적 횟수 */
+  compassCooldownCount: number
+  compassInterferenceUntilMs: number | null
+  /** 자세 fallback(주머니·가방·화면 꺼짐) 누적 횟수 */
+  compassPoseFallbackCount: number
+  compassCalibrationHint: boolean
+  /** 나침반 관측 주입 개정(locationSeq 와 별도) */
+  compassHeadingRevision: number
   data: 'pending' | 'ok' | 'empty' | 'error' | 'skipped'
   dataFacilities: number
   dataDetail: string
@@ -76,6 +98,20 @@ export function createPluginDiag(): PluginDiag {
     autoRerouteCount: 0,
     manualRerouteCount: 0,
     offRouteEvents: 0,
+    compassEnabled: false,
+    compassSensorState: 'idle',
+    compassSituation: 'off',
+    compassPoseState: 'unknown',
+    compassEventsReceived: 0,
+    compassEventsAccepted: 0,
+    compassEventsRejected: 0,
+    compassEventsDownsampled: 0,
+    compassListenerCount: 0,
+    compassCooldownCount: 0,
+    compassInterferenceUntilMs: null,
+    compassPoseFallbackCount: 0,
+    compassCalibrationHint: false,
+    compassHeadingRevision: 0,
     data: 'pending',
     dataFacilities: 0,
     dataDetail: '',

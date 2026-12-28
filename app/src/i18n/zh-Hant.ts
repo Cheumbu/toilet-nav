@@ -61,6 +61,8 @@ export const zhHant: Record<MessageKey, string> = {
   moveAction: '移動',
   basisNorth: '北向上',
   basisHeading: '行進方向',
+  // v0.9.0 — 僅手機指南針(STOPPED·手持)方向基準顯示(156px)
+  basisCompass: '手機指南針',
   moveBasisNorth: '箭頭: 北向上',
   moveBasisHeading: '箭頭: 行進方向',
   arriveConfirm: '已抵達 · 環顧四周',

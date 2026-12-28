@@ -9,7 +9,9 @@
  *  - 브리지가 없거나 부팅 중 예외가 나도 폰 화면에 그대로 보인다(빈 화면 없음).
  */
 import { waitForEvenAppBridge } from '@evenrealities/even_hub_sdk'
-import { APP_VERSION } from './config.ts'
+import { APP_VERSION, DEFAULT_FEATURE_FLAGS } from './config.ts'
+import { CompassSettingsStore } from './core/heading/compass-settings.ts'
+import { createCompassSensor, isCompassTerminalState, type CompassSensor } from './companion/compass-sensor.ts'
 import { prefersImperial } from './core/geo.ts'
 import { RoadSettingsStore } from './core/roads-settings.ts'
 import { RoutingManager } from './core/routing/manager.ts'
@@ -88,6 +90,9 @@ export async function bootG2(): Promise<void> {
   const routingManager = new RoutingManager({ settings: routingSettings })
   // v0.5.2 — 해외 실시간 도로 설정(자동 받기 토글) · 휴대폰 오프라인 도로 팩 저장소(별도 IndexedDB 50 MiB) · 데이터 로더
   const roadSettings = new RoadSettingsStore(null)
+  // v0.9.0 — 폰 나침반 opt-in 설정(기본 OFF) · Android deviceorientationabsolute 단독 어댑터
+  const compassSettings = new CompassSettingsStore(null)
+  const compassSensorRef: { current: CompassSensor | null } = { current: null }
   const offlineRoads = createOfflineRoadPackStore()
   const loader = new ToiletDataLoader({ cache: createLayerCache(), offlineStore: offlineRoads })
   const uiLang = typeof navigator !== 'undefined' ? navigator.language : 'en'
@@ -114,6 +119,18 @@ export async function bootG2(): Promise<void> {
     langPref,
     onLanguageChange: (pref) => {
       void changeLanguage(pref, true)
+    },
+    // v0.9.0 — 폰 설정 `방향` 섹션(나침반 방향 사용 · opt-in 기본 OFF)
+    heading: {
+      settings: compassSettings,
+      lang: effectiveLang,
+      available: DEFAULT_FEATURE_FLAGS.compassFusionV1 === true,
+      onToggle: (enabled) => setCompassToggle(enabled),
+      getStatus: () =>
+        pluginRef.current?.compassUiStatus() ?? {
+          sensorState: compassSensorRef.current?.state ?? 'idle',
+          calibrationHint: false,
+        },
     },
     routing: {
       settings: routingSettings,
@@ -151,6 +168,51 @@ export async function bootG2(): Promise<void> {
       onChanged: () => diagRef.current?.refreshRoadPacks(),
     },
   })
+
+  /** v0.9.0 — 나침반 센서 어댑터(지연 생성 — 생성만으로는 리스너 0 · 권한 요청 0) */
+  const ensureCompassSensor = (): CompassSensor => {
+    if (compassSensorRef.current) return compassSensorRef.current
+    const sensor = createCompassSensor({
+      onSample: (sample) => {
+        pluginRef.current?.onCompassSample(sample)
+        pluginRef.current?.setCompassSensorStats(sensor.stats)
+      },
+      onState: (state) => {
+        pluginRef.current?.onCompassSensorState(state)
+        pluginRef.current?.setCompassSensorStats(sensor.stats)
+        // 거부·미지원·iOS·비보안 컨텍스트 → 토글을 ON으로 남기지 않는다(자동 재요청 0회)
+        if (isCompassTerminalState(state) && compassSettings.enabled) {
+          void compassSettings.setEnabled(false)
+          pluginRef.current?.setCompassEnabled(false)
+        }
+        diagRef.current?.refreshHeading()
+      },
+    })
+    compassSensorRef.current = sensor
+    return sensor
+  }
+
+  /** v0.9.0 — 토글 제스처 핸들러: 설정 저장 + 플러그인 반영 + 센서 start/stop(동기 · 권한 요청 API 호출 0) */
+  const setCompassToggle = (enabled: boolean): void => {
+    const on = enabled === true && DEFAULT_FEATURE_FLAGS.compassFusionV1 === true
+    void compassSettings.setEnabled(on)
+    pluginRef.current?.setCompassEnabled(on)
+    const sensor = ensureCompassSensor()
+    if (on) {
+      const st = sensor.start()
+      pluginRef.current?.onCompassSensorState(st)
+      pluginRef.current?.setCompassSensorStats(sensor.stats)
+      if (isCompassTerminalState(st)) {
+        void compassSettings.setEnabled(false)
+        pluginRef.current?.setCompassEnabled(false)
+      }
+    } else {
+      sensor.stop()
+      pluginRef.current?.onCompassSensorState(sensor.state)
+      pluginRef.current?.setCompassSensorStats(sensor.stats)
+    }
+    diagRef.current?.refreshHeading()
+  }
 
   /** 폰 화면 전체를 현재 언어로 다시 그린다(진단·도보 경로 설정·오프라인 도로 팩·피드백 링크·오류 안내) */
   const remountDiag = (): void => {
@@ -209,6 +271,7 @@ export async function bootG2(): Promise<void> {
   // Even Hub host-backed localStorage 에 붙여 저장된 키·동의·사용량·도로 설정을 읽는다(키는 기기에만).
   routingSettings.attachStorage(bridge as unknown as { setLocalStorage?(k: string, v: string): Promise<boolean>; getLocalStorage?(k: string): Promise<string> })
   roadSettings.attachStorage(bridge as unknown as { setLocalStorage?(k: string, v: string): Promise<boolean>; getLocalStorage?(k: string): Promise<string> })
+  compassSettings.attachStorage(bridge as unknown as { setLocalStorage?(k: string, v: string): Promise<boolean>; getLocalStorage?(k: string): Promise<string> })
   // v0.6.1 — 브리지 확보 뒤 저장된 언어 선택을 읽어 우선 적용(없거나 'auto' 면 시스템 로케일 유지)
   langStoreDeps.bridge = bridge as unknown as typeof langStoreDeps.bridge
   try {
@@ -236,8 +299,15 @@ export async function bootG2(): Promise<void> {
     state.bootErrors.push(`roads-settings: ${errorText(e)}`)
     publish()
   }
+  try {
+    await compassSettings.load()
+  } catch (e) {
+    state.bootErrors.push(`compass-settings: ${errorText(e)}`)
+    publish()
+  }
   diagRef.current?.refreshRouting()
   diagRef.current?.refreshRoadPacks()
+  diagRef.current?.refreshHeading()
 
   try {
     const langTag = uiLang
@@ -297,6 +367,19 @@ export async function bootG2(): Promise<void> {
       })
     }
     await plugin.start()
+    // v0.9.0 — 저장된 opt-in(기본 OFF)이 ON 일 때만 시작(권한 요청 API 호출 없음 · 실패 시 조용히 GPS-only)
+    if (compassSettings.enabled) {
+      const sensor = ensureCompassSensor()
+      pluginRef.current?.setCompassEnabled(true)
+      const st = sensor.start()
+      pluginRef.current?.onCompassSensorState(st)
+      pluginRef.current?.setCompassSensorStats(sensor.stats)
+      if (isCompassTerminalState(st)) {
+        void compassSettings.setEnabled(false)
+        pluginRef.current?.setCompassEnabled(false)
+      }
+      diagRef.current?.refreshHeading()
+    }
   } catch (e) {
     state.bootErrors.push(`boot: ${errorText(e)}`)
     publish()

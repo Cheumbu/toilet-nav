@@ -21,6 +21,12 @@ import { DisplacementHeading } from './displacement.ts'
 import { HeadingModeTracker, holdTimeoutMs, medianOf } from './state-machine.ts'
 import { TurnDetector } from './turn-detector.ts'
 import {
+  COMPASS_ALPHA_MAX,
+  COMPASS_ALPHA_MIN,
+  COMPASS_TAU_SHARP_S,
+  COMPASS_TAU_STRAIGHT_S,
+  COMPASS_TAU_TURN_S,
+  COMPASS_VALID_MS,
   HEADING_AMBIGUOUS_REVERSAL_DEG,
   HEADING_NORTH_MIN_HOLD_MS,
   HEADING_RECOVER_DELTA_MAX_DEG,
@@ -29,7 +35,15 @@ import {
   HEADING_STATIONARY_RELEASE_MS,
   HEADING_TURN_THRESHOLD_DEG,
 } from '../../config.ts'
-import type { HeadingFix, HeadingMode, HeadingSource, HeadingUpdate } from './types.ts'
+import type { CompassObservation, HeadingFix, HeadingMode, HeadingSource, HeadingUpdate } from './types.ts'
+
+/** v0.9.0 — 나침반 관측용 필터 계수(α = clamp(1 − exp(−Δt/τ), 0.1, 0.6)) — 정지 중 회전을 2초 안에 따라간다 */
+function compassAlpha(dtMs: number, errorDeg: number): number {
+  if (!(dtMs > 0)) return 0
+  const tau = errorDeg >= HEADING_TURN_THRESHOLD_DEG ? COMPASS_TAU_SHARP_S : errorDeg >= 15 ? COMPASS_TAU_TURN_S : COMPASS_TAU_STRAIGHT_S
+  const a = 1 - Math.exp(-dtMs / 1000 / tau)
+  return Math.max(COMPASS_ALPHA_MIN, Math.min(COMPASS_ALPHA_MAX, a))
+}
 
 export interface HeadingEngineOptions {
   /** 보수적 변위 벡터 fallback(기본 OFF) */
@@ -62,6 +76,12 @@ export class HeadingEngine {
   private lastStepAt: number | null = null
   private fixSeq = 0
   private revision = 0
+  /** v0.9.0 — 나침반 관측 주입 개정(위치 fixSeq 와 분리). 나침반 관측 1건마다 +1 */
+  private headingRevision = 0
+  /** v0.9.0 — 나침반 관측 유효 기간 끝(ms). 이 시각 전에는 정지 15초 NORTH 해제를 유예한다 */
+  private compassValidUntil = -Infinity
+  /** v0.9.0 — 마지막 나침반 관측의 source(gnss→compass 전환 감지용) */
+  private lastCompassSource: HeadingSource | null = null
   private readonly displacementEnabled: boolean
   private readonly stationaryMs: number
   private readonly reinitGapMs: number
@@ -95,7 +115,20 @@ export class HeadingEngine {
     this.lastStepAt = null
     this.fixSeq = 0
     this.revision = 0
+    this.headingRevision = 0
+    this.compassValidUntil = -Infinity
+    this.lastCompassSource = null
     this.lastUpdate = null
+  }
+
+  /** v0.9.0 — 나침반 관측 주입 개정(locationSeq 대신 별도 headingRevision) */
+  get compassHeadingRevision(): number {
+    return this.headingRevision
+  }
+
+  /** v0.9.0 — 이 시각에 나침반 관측이 유효한가(유효 동안 정지 15초 NORTH 해제를 유예) */
+  compassActiveAt(nowMs: number): boolean {
+    return nowMs < this.compassValidUntil
   }
 
   get mode(): HeadingMode {
@@ -183,6 +216,7 @@ export class HeadingEngine {
       headingModeSince: Number.isFinite(this.tracker.since) ? this.tracker.since : (this.lastLocationAt ?? 0),
       fixSeq: this.fixSeq,
       revision: this.revision,
+      headingRevision: this.headingRevision,
     })
     this.lastUpdate = out
     return out
@@ -257,8 +291,9 @@ export class HeadingEngine {
       }
     }
 
-    // ── ⑤ 정지 확정 15초 → 방향 해제(NORTH)
+    // ── ⑤ 정지 확정 15초 → 방향 해제(NORTH) — v0.9.0: 나침반 관측이 유효한 동안만 유예
     if (
+      !this.compassActiveAt(nowMs) &&
       (this.tracker.mode === 'tracking' || this.tracker.mode === 'hold') &&
       this.stationarySince != null &&
       nowMs - this.stationarySince >= HEADING_STATIONARY_RELEASE_MS
@@ -271,7 +306,8 @@ export class HeadingEngine {
 
     // ── ⑥ 상태별 처리
     if (candidate == null) {
-      this.handleMissing(nowMs)
+      // v0.9.0 — 나침반 융합이 방향을 맡는 동안에는 GNSS 관측 결측이 정상(가중치 0) → HOLD/NORTH 로 내리지 않는다
+      if (!this.compassActiveAt(nowMs)) this.handleMissing(nowMs)
     } else if (this.tracker.mode === 'north') {
       this.handleNorth(candidate, candidateConf, nowMs, candidateSource)
     } else if (this.tracker.mode === 'recovering') {
@@ -295,18 +331,157 @@ export class HeadingEngine {
     this.lastUpdateNow = nowMs
     let changed = false
     const mode = this.tracker.mode
+    const compassHeld = this.compassActiveAt(nowMs)
     if (mode === 'tracking' || mode === 'hold') {
-      if (this.stationarySince != null && nowMs - this.stationarySince >= HEADING_STATIONARY_RELEASE_MS) {
+      if (!compassHeld && this.stationarySince != null && nowMs - this.stationarySince >= HEADING_STATIONARY_RELEASE_MS) {
         changed = this.enterNorth(nowMs) || changed
-      } else if (this.lastLocationAt != null && nowMs - this.lastLocationAt >= this.holdTimeout()) {
+      } else if (!compassHeld && this.lastLocationAt != null && nowMs - this.lastLocationAt >= this.holdTimeout()) {
         if (mode === 'tracking') {
           this.tracker.set('hold', nowMs)
           changed = true
         }
       }
-      if (this.tracker.mode === 'hold' && nowMs >= this.holdDeadline()) {
+      if (!compassHeld && this.tracker.mode === 'hold' && nowMs >= this.holdDeadline()) {
         changed = this.enterNorth(nowMs) || changed
       }
+    }
+    const shownChanged = prevShown !== (this.headingDeg != null)
+    if (!changed && !shownChanged && prevMode === this.tracker.mode) return null
+    return this.snapshotOf(prevMode, nowMs)
+  }
+
+  /**
+   * v0.9.0 — 나침반 융합 관측 1건 주입(위치 fix 와 무관 · fixSeq/lastLocationAt 불변 · headingRevision++).
+   *  - 원시 fix.heading 은 건드리지 않는다. 정지·저속에서 융합 계층이 정규화·게이트한 방향만 들어온다.
+   *  - 정지 15초 NORTH 해제는 이 관측이 유효한 동안 유예된다(관측마다 유효 기간 연장).
+   *  - 정지 중 회전: 나침반 전용 짧은 τ 필터 + 기존 turn-detector(2-관측 일치 ≥45° → 스냅)로 2초 안에 따라간다.
+   */
+  updateCompass(obs: CompassObservation, nowMs: number): HeadingUpdate {
+    this.lastUpdateNow = nowMs
+    const prevMode = this.tracker.mode
+    this.headingRevision++
+    const candidate = normalizeDeg(obs.headingDeg)
+    const conf = Math.max(0, Math.min(1, Number.isFinite(obs.confidence) ? obs.confidence : 0))
+    const source: HeadingSource = obs.source === 'fused' ? 'fused' : 'compass'
+    if (!Number.isFinite(obs.headingDeg) || conf < 0.5) {
+      // 신뢰할 수 없는 관측 — 유효 기간을 연장하지 않는다
+      return this.snapshotOf(prevMode, nowMs)
+    }
+    this.compassValidUntil = nowMs + COMPASS_VALID_MS
+    if (this.lastCompassSource !== source) {
+      this.turn.reset()
+      this.lastCompassSource = source
+    }
+
+    // NORTH(초기·해제 뒤) / RECOVERING — NORTH 최소 유지 1.5초만 지나면 나침반 관측으로 즉시 TRACKING
+    if (this.tracker.mode === 'north' || this.tracker.mode === 'recovering') {
+      if (this.tracker.mode === 'north' && !this.tracker.northMinHoldElapsed(nowMs) && this.initialized) {
+        return this.snapshotOf(prevMode, nowMs)
+      }
+      this.heading = candidate
+      this.conf = conf
+      this.lastTrustedConf = conf
+      this.lastTrustedHeadingAt = nowMs
+      this.lastStepAt = nowMs
+      this.initialized = true
+      this.source = source
+      this.turn.reset()
+      this.tracker.set('tracking', nowMs)
+      return this.snapshotOf(prevMode, nowMs)
+    }
+
+    // TRACKING / HOLD
+    if (this.heading == null) {
+      this.heading = candidate
+      this.conf = conf
+      this.lastTrustedConf = conf
+      this.lastTrustedHeadingAt = nowMs
+      this.lastStepAt = nowMs
+      this.initialized = true
+      this.source = source
+      this.turn.reset()
+      this.tracker.set('tracking', nowMs)
+      return this.snapshotOf(prevMode, nowMs)
+    }
+
+    const reliable = conf >= HEADING_RELIABLE_CONFIDENCE
+    // 대기 중인 급회전 후보와 일치하는 관측 → 즉시 스냅(α=1)
+    if (reliable && this.turn.pending && this.turn.matches(candidate, nowMs)) {
+      const res = this.turn.observe(candidate, nowMs)
+      if (res.snapDeg != null) {
+        this.heading = res.snapDeg
+        this.conf = conf
+        this.lastTrustedConf = conf
+        this.lastTrustedHeadingAt = nowMs
+        this.lastStepAt = nowMs
+        this.source = source
+        this.tracker.set('tracking', nowMs)
+        return this.snapshotOf(prevMode, nowMs, { snapped: true, snapKind: res.reversal ? 'reversal' : 'turn' })
+      }
+    }
+
+    const dtMs = Math.max(0, nowMs - (this.lastStepAt ?? nowMs))
+    const delta = shortestAngle(candidate - this.heading)
+    const error = Math.abs(delta)
+
+    if (error >= HEADING_TURN_THRESHOLD_DEG) {
+      if (!reliable) {
+        this.turn.reset()
+        return this.snapshotOf(prevMode, nowMs)
+      }
+      const reversal = error >= HEADING_AMBIGUOUS_REVERSAL_DEG
+      this.turn.observe(candidate, nowMs, { reversal })
+      this.lastTrustedHeadingAt = nowMs
+      this.lastTrustedConf = conf
+      if (reversal) {
+        // 180° 모호 — 첫 관측에서 임의의 중간 방향을 만들지 않는다(다음 일치 관측에서 스냅)
+        this.conf = conf
+        return this.snapshotOf(prevMode, nowMs)
+      }
+      const alpha = compassAlpha(dtMs, error)
+      this.heading = circularLerp(this.heading, alpha, delta)
+      this.conf = conf
+      this.lastStepAt = nowMs
+      this.source = source
+      this.tracker.set('tracking', nowMs)
+      return this.snapshotOf(prevMode, nowMs)
+    }
+
+    // 45° 미만 — turn 후보 폐기 · 나침반 전용 τ 필터
+    this.turn.reset()
+    const alpha = compassAlpha(dtMs, error)
+    this.heading = circularLerp(this.heading, alpha, delta)
+    this.conf = conf
+    this.lastTrustedConf = conf
+    this.lastTrustedHeadingAt = nowMs
+    this.lastStepAt = nowMs
+    this.source = source
+    this.tracker.set('tracking', nowMs)
+    return this.snapshotOf(prevMode, nowMs)
+  }
+
+  /**
+   * v0.9.0 — 나침반 관측 무효화(화면 꺼짐·주머니·간섭 쿨다운·토글 OFF·센서 중단).
+   * 유예하던 정지 15초 NORTH 해제·HOLD 만료를 즉시 기존 GNSS 상태로 적용한다.
+   */
+  endCompass(nowMs: number): HeadingUpdate | null {
+    this.compassValidUntil = -Infinity
+    this.lastUpdateNow = nowMs
+    const prevMode = this.tracker.mode
+    const prevShown = this.headingDeg != null
+    let changed = false
+    const mode = this.tracker.mode
+    if (mode === 'tracking' || mode === 'hold') {
+      if (this.stationarySince != null && nowMs - this.stationarySince >= HEADING_STATIONARY_RELEASE_MS) {
+        changed = this.enterNorth(nowMs) || changed
+      } else if (this.tracker.mode === 'hold' && nowMs >= this.holdDeadline()) {
+        changed = this.enterNorth(nowMs) || changed
+      }
+    }
+    // 나침반에서 파생된 방향 기준은 무효화 순간 GNSS 기준으로 되돌린다(유효 기간이 지나면 compassBasisActive 도 false)
+    if (this.source === 'compass' || this.source === 'fused') {
+      this.source = 'gnss'
+      if (this.headingDeg != null) changed = true
     }
     const shownChanged = prevShown !== (this.headingDeg != null)
     if (!changed && !shownChanged && prevMode === this.tracker.mode) return null

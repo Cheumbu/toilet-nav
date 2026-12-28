@@ -165,7 +165,10 @@ export interface FeatureFlags {
   headingEngineV2: boolean
   /** v0.8.1 — 보수적 변위 벡터 heading 보조(기본 OFF · ≥12m 누적 변위 + acc/speed 게이트) */
   headingDisplacement: boolean
-  /** v0.8.2 — 폰 나침반 융합(v0.9.0 1단계~). 아직 미구현 — 0단계 센서 프로브만 있고 융합은 항상 꺼짐(false) */
+  /**
+   * v0.9.0 — 폰 나침반 융합(축소안 A: 정지·저속 + 손에 든 폰). 코드 게이트 활성(true).
+   * 실제 동작은 사용자 opt-in 토글 `compassEnabled`(기본 OFF)와 함께일 때만 시작한다.
+   */
   compassFusionV1: boolean
 }
 export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
@@ -174,7 +177,7 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   measuredTextLayout: true,
   headingEngineV2: true,
   headingDisplacement: false,
-  compassFusionV1: false,
+  compassFusionV1: true,
 }
 
 /** Arrival thresholds — never claims "at the entrance"; shows "Arrived · look around" */
@@ -186,7 +189,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.8.2'
+export const APP_VERSION = '0.9.0'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -270,6 +273,56 @@ export const URGENT_DIAL_MIN_MS = 1000
 export const URGENT_BUDGET_CAPACITY_BYTES = 32_000
 export const URGENT_BUDGET_PER_MIN_BYTES = 60_000
 export const DIAL_IMAGE_BYTES = 9_504
+
+// --------------------------------------------------------------------------- v0.9.0 폰 나침반 융합 (축소안 A — 정지·저속 + 손에 든 폰 · 기본 OFF)
+/**
+ * Android `deviceorientationabsolute` 단독 어댑터 — 실측 36.5 Hz 원시 이벤트를 최대 12.5 Hz(80 ms)로 다운샘플하고
+ * 원형 EMA(α 0.6)로 스무딩한다. `plain`(deviceorientation) 이벤트는 절대 구독하지 않고 `absolute === true` 만 수용한다.
+ */
+export const COMPASS_SAMPLE_MIN_INTERVAL_MS = 80
+export const COMPASS_SAMPLE_EMA_ALPHA = 0.6
+/** 시작 뒤 이 시간(ms) 안에 유효한 절대 방향 이벤트가 없으면 미지원으로 확정(자동 재요청 0회) */
+export const COMPASS_START_TIMEOUT_MS = 2000
+/** 신선도: 마지막 유효 관측 후 이 시간(ms)까지는 가중치 100% */
+export const COMPASS_FRESH_FULL_MS = 500
+/** 신선도: 이 시간(ms) 이상 지나면 가중치 0 (그 사이 선형 감쇠) */
+export const COMPASS_FRESH_ZERO_MS = 2000
+/** 손에 든 폰 판정 히스테리시스 — 화면 켜짐 + 허용 기울기가 이만큼(ms) 유지돼야 handheld */
+export const COMPASS_POSE_HOLD_MS = 3000
+/** handheld 허용 기울기: beta(세로 기울기, 도) 범위 — 실기기 손 파지 실측 15~19° 를 포함한다 */
+export const COMPASS_BETA_MIN_DEG = 8
+export const COMPASS_BETA_MAX_DEG = 82
+/** handheld 허용 기울기: |gamma| 상한(도) — 옆으로 크게 기울이면 주머니/가방 추정 */
+export const COMPASS_GAMMA_MAX_DEG = 40
+/** 축소안 A 가중치 — STOPPED 는 나침반 단독(0.80 · GPS 0.00), SLOW 는 나침반 우세(0.65 · GPS 0.25) */
+export const COMPASS_W_STOPPED = 0.80
+export const COMPASS_W_SLOW = 0.65
+export const COMPASS_W_GPS_SLOW = 0.25
+/** SLOW 판정 속도 범위(m/s) — 0.3 ≤ v < 0.7. 그 밖(빠른 보행)은 GNSS 우위 유지(w_cmp = 0) */
+export const COMPASS_SLOW_SPEED_MIN_MPS = 0.3
+export const COMPASS_SLOW_SPEED_MAX_MPS = 0.7
+/** 자기 간섭·발산 차단: |gps − compass| > 45° 가 3연속이면 w_cmp = 0 + 20초 쿨다운 */
+export const COMPASS_DIVERGENCE_DEG = 45
+export const COMPASS_DIVERGENCE_COUNT = 3
+export const COMPASS_COOLDOWN_MS = 20_000
+/** HeadingEngine 나침반 관측 갱신 상한(4 Hz) — 센서 이벤트(12.5 Hz)에서 엔진까지는 이 간격으로만 전달 */
+export const COMPASS_ENGINE_MIN_INTERVAL_MS = 250
+/** 원형 일관성 R 하한 — 이보다 낮으면 평균을 폐기하고 우선 소스 단독 사용 */
+export const COMPASS_R_MIN = 0.65
+/** 나침반 관측 유효 기간(ms) — 이 동안 정지 15초 NORTH 해제를 유예한다 */
+export const COMPASS_VALID_MS = 2000
+/** 나침반 전용 필터 시간상수(초) — 정지 중 회전을 2초 안에 부드럽게 따라가도록 GNSS 보다 짧다 */
+export const COMPASS_TAU_STRAIGHT_S = 0.35
+export const COMPASS_TAU_TURN_S = 0.28
+export const COMPASS_TAU_SHARP_S = 0.2
+export const COMPASS_ALPHA_MIN = 0.1
+export const COMPASS_ALPHA_MAX = 0.6
+/** 나침반 단독 관측 신뢰도(0.65 이상 → turn-detector 스냅 신뢰 관측) */
+export const COMPASS_CONFIDENCE = 0.8
+/** 교정(8자) 안내를 폰 화면에 보여 주는 시간(ms) — 쿨다운과 같다 */
+export const COMPASS_CALIBRATION_HINT_MS = 20_000
+/** 사용자 opt-in 토글 저장 키(선택 여부만 저장 — 센서값·오프셋은 저장하지 않는다) */
+export const COMPASS_ENABLED_STORAGE_KEY = 'tn.heading.v1.compassEnabled'
 
 // --------------------------------------------------------------------------- v0.4.0 BYOK 도보 경로
 /** API 요청 타임아웃(ms) */

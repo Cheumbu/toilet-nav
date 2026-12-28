@@ -39,6 +39,7 @@ import {
   TextContainerUpgrade,
 } from '@evenrealities/even_hub_sdk'
 import {
+  COMPASS_ENGINE_MIN_INTERVAL_MS,
   DATA_TAG,
   DEFAULT_FEATURE_FLAGS,
   DIAL_HEIGHT,
@@ -93,7 +94,9 @@ import { LocationEstimator, type Estimate } from '../core/location/estimator.ts'
 import { LocationInputManager, type FixReason } from '../core/location/source.ts'
 import { NavigationEngine, type LocationHealth, type NavigationSnapshot } from '../core/navigation/engine.ts'
 import { HeadingEngine } from '../core/heading/engine.ts'
+import { CompassFusion, type CompassFusionResult } from '../core/heading/compass-fusion.ts'
 import type { HeadingMode } from '../core/heading/types.ts'
+import type { CompassSample, CompassSensorState, CompassSensorStats } from '../companion/compass-sensor.ts'
 import { RenderScheduler, type RenderTierIntervals, type RoadCoverage, type SketchAnchor } from './render-scheduler.ts'
 import { glassesLanguage, resolveLanguage, t, type MessageKey } from '../i18n/index.ts'
 import { isKorea } from '../data/loader.ts'
@@ -564,6 +567,16 @@ export class ToiletGlassesPlugin {
   // heading 상태(v0.3.0) — 원형 EMA + 복구 연속 2회 + 만료 시 즉시 north-up
   // v0.8.1 — 기본은 HeadingEngine(core/heading)을 쓰고, flags.headingEngineV2=false 롤백 때만 이 필드를 쓴다
   private heading = new HeadingEngine()
+  /** v0.9.0 — 폰 나침반 융합(축소안 A: 정지·저속 + 손에 든 폰 · opt-in 기본 OFF) */
+  private compassFusion = new CompassFusion()
+  private compassEnabled = false
+  private compassScreenVisible = true
+  private compassSensorState: CompassSensorState = 'idle'
+  private compassSensorStats: CompassSensorStats | null = null
+  private lastCompassSample: CompassSample | null = null
+  private lastCompassEvalAt: number | null = null
+  private lastCompassResult: CompassFusionResult | null = null
+  private lastCompassDiagPublishAt = 0
   /** v0.8.1 — 중요 회전 이벤트로 긴급 다이얼 갱신이 요청됐는가(다이얼 전송 시 해제) */
   private dialUrgentPending = false
   private headingSmoothed: number | null = null
@@ -818,6 +831,14 @@ export class ToiletGlassesPlugin {
       streamBackoffSec: Math.round(this.source.stats().backoffMs / 100) / 10,
       streamResubscribes: this.source.stats().resubscribes,
       deadRecoveries: this.source.stats().deadRecoveries,
+      // v0.9.0 — 폰 나침반 융합(축소안 A · opt-in 기본 OFF)
+      compassEnabled: this.compassEnabled,
+      compassSensorState: this.compassSensorStats?.state ?? this.compassSensorState,
+      compassSituation: this.lastCompassResult?.situation ?? 'off',
+      compassPoseState: this.compassFusion.poseState,
+      compassHeadingRevision: this.heading.compassHeadingRevision,
+      compassSource: this.heading.snapshot?.source ?? null,
+      compassCalibrationHint: this.compassFusion.calibrationHintAt(this.now().getTime()),
     }
   }
 
@@ -845,6 +866,139 @@ export class ToiletGlassesPlugin {
     this.relocalizeDiag()
     if (!this.created) return
     void this.requestRender()
+  }
+
+  // ------------------------------------------------------------------------- v0.9.0 폰 나침반 융합(축소안 A)
+  /**
+   * v0.9.0 — 사용자 opt-in 토글 반영(main.ts 가 토글 제스처에서 호출).
+   *  - `compassEnabled` 기본 false. release flag(`compassFusionV1`) · headingEngineV2 와 함께일 때만 켜진다.
+   *  - 끄면(철회·자동 해제) 나침반 유예를 즉시 해제해 기존 GNSS 상태로 돌아간다(2초 이내).
+   */
+  setCompassEnabled(enabled: boolean): void {
+    const on = enabled === true && this.flags.compassFusionV1 === true && this.flags.headingEngineV2 === true
+    if (on === this.compassEnabled) return
+    this.compassEnabled = on
+    this.compassFusion.reset()
+    this.lastCompassSample = null
+    this.lastCompassEvalAt = null
+    this.lastCompassResult = null
+    if (!on && this.flags.headingEngineV2) {
+      const nowMs = this.now().getTime()
+      const tick = this.heading.endCompass(nowMs)
+      if (tick && this.view === 'move' && this.created) void this.renderIfDue(nowMs)
+    }
+    this.publishDiag()
+    if (this.view === 'move' && this.created) void this.renderIfDue(this.now().getTime())
+  }
+
+  /** v0.9.0 — 센서 어댑터가 넘기는 샘플(이미 `absolute === true` 만 · 화면 보정·스무딩된 절대 방위) */
+  onCompassSample(sample: CompassSample): void {
+    if (!this.flags.compassFusionV1) return
+    this.lastCompassSample = sample
+    const nowMs = this.now().getTime()
+    if (!this.compassEnabled) {
+      this.maybeCompassDiag(nowMs)
+      return
+    }
+    // 최대 4 Hz — 센서 이벤트(12.5 Hz)에서 엔진까지는 COMPASS_ENGINE_MIN_INTERVAL_MS 간격으로만
+    if (
+      this.lastCompassEvalAt != null &&
+      nowMs >= this.lastCompassEvalAt &&
+      nowMs - this.lastCompassEvalAt < COMPASS_ENGINE_MIN_INTERVAL_MS &&
+      this.heading.compassActiveAt(nowMs)
+    ) {
+      return
+    }
+    this.evaluateCompass(nowMs)
+  }
+
+  /** v0.9.0 — 센서 상태 변화(가시성 일시정지 포함) — 화면 꺼짐은 즉시 w_cmp = 0 폴백 */
+  onCompassSensorState(state: CompassSensorState): void {
+    this.compassSensorState = state
+    this.compassScreenVisible = state !== 'paused'
+    if (this.flags.compassFusionV1 && this.flags.headingEngineV2 && this.compassEnabled) {
+      this.evaluateCompass(this.now().getTime())
+    }
+    this.publishDiag()
+  }
+
+  /** v0.9.0 — 센서 카운터(수신·abs 거부·다운샘플·리스너 수) — 진단 표시용(메모리만) */
+  setCompassSensorStats(stats: CompassSensorStats | null): void {
+    this.compassSensorStats = stats
+  }
+
+  /** v0.9.0 — 폰 `방향` 섹션 상태 조회(센서 상태·8자 교정 안내) */
+  compassUiStatus(): { sensorState: CompassSensorState; calibrationHint: boolean } {
+    return {
+      sensorState: this.compassSensorStats?.state ?? this.compassSensorState,
+      calibrationHint: this.compassEnabled && this.compassFusion.calibrationHintAt(this.now().getTime()),
+    }
+  }
+
+  /** 진단 publish 간소화 — 나침반 샘플 경로에서 1초에 한 번만(12.5 Hz DOM 갱신 방지) */
+  private maybeCompassDiag(nowMs: number): void {
+    if (nowMs - this.lastCompassDiagPublishAt < 1000) return
+    this.lastCompassDiagPublishAt = nowMs
+    this.publishDiag()
+  }
+
+  /** v0.9.0 — 나침반 단독 관측이 지금 방향을 맡고 있는가(안경 `폰 나침반` 표시 판정) */
+  private compassBasisActive(nowMs: number): boolean {
+    if (!this.flags.compassFusionV1 || !this.flags.headingUp || !this.flags.headingEngineV2) return false
+    if (!this.compassEnabled) return false
+    const snap = this.heading.snapshot
+    if (!snap || snap.headingDeg == null || snap.source !== 'compass') return false
+    return this.heading.compassActiveAt(nowMs)
+  }
+
+  /**
+   * v0.9.0 — 나침반 융합 평가(자세 게이트·가중치·발산 쿨다운) → 결과가 있으면 HeadingEngine.updateCompass 로만 주입.
+   *  - 원시 fix.heading 은 읽기만 한다(절대 덮어쓰기 없음). 위치 fix·LocationEstimator·이탈·도착 판정 무접촉.
+   */
+  private evaluateCompass(
+    nowMs: number,
+    loc: AppLocationLike | null = this.location,
+    est: Estimate | null = this.lastEstimate,
+  ): CompassFusionResult | null {
+    if (!this.flags.compassFusionV1 || !this.flags.headingEngineV2) return null
+    const enabled = this.compassEnabled === true && this.compassScreenVisible === true
+    const sample = this.lastCompassSample
+    const rawHeading =
+      loc && typeof loc.heading === 'number' && Number.isFinite(loc.heading) && headingIsFresh(loc, nowMs) ? loc.heading : null
+    const gpsReliable = est != null && (est.quality === 'good' || est.quality === 'fair') && est.motion !== 'stationary'
+    const speedMps = loc && typeof loc.speed === 'number' && Number.isFinite(loc.speed) ? loc.speed : null
+    const result = this.compassFusion.update(
+      {
+        enabled,
+        screenVisible: this.compassScreenVisible,
+        sample: sample
+          ? { headingDeg: sample.headingDeg, betaDeg: sample.betaDeg, gammaDeg: sample.gammaDeg, atMs: sample.atMs }
+          : null,
+        gpsHeadingDeg: rawHeading,
+        gpsReliable,
+        motion: est?.motion ?? 'unknown',
+        speedMps,
+        nowMs,
+      },
+      nowMs,
+    )
+    this.lastCompassResult = result
+    this.lastCompassEvalAt = nowMs
+
+    if (result.engineObservation) {
+      const prevMode = this.heading.mode
+      const prevShown = this.heading.headingDeg != null
+      const snap = this.heading.updateCompass(result.engineObservation, nowMs)
+      const shown = snap.headingDeg != null
+      if (snap.snapped || shown !== prevShown || snap.modeChanged || prevMode === 'north') this.dialUrgentPending = true
+      if (this.view === 'move' && this.created) void this.renderIfDue(nowMs)
+    } else if (this.heading.compassActiveAt(nowMs)) {
+      // 주머니·화면 꺼짐·간섭 쿨다운·토글 OFF → 즉시 기존 GNSS 상태로 복귀(유예 해제)
+      const tick = this.heading.endCompass(nowMs)
+      if (tick && this.view === 'move' && this.created) void this.renderIfDue(nowMs)
+    }
+    this.maybeCompassDiag(nowMs)
+    return result
   }
 
   /** 언어 변경 뒤 폰 진단의 데이터 요약 문구를 새 언어로 다시 만든다 */
@@ -900,6 +1054,22 @@ export class ToiletGlassesPlugin {
       this.diag.bleFixesLastMin = this.bleFixesLastMin()
     }
     this.diag.keyHelpAt = this.keyHelpAt
+    // v0.9.0 — 폰 나침반 진단 카운터(메모리에서만)
+    const cs = this.compassSensorStats
+    this.diag.compassEnabled = this.compassEnabled
+    this.diag.compassSensorState = cs?.state ?? this.compassSensorState
+    this.diag.compassSituation = this.lastCompassResult?.situation ?? 'off'
+    this.diag.compassPoseState = this.compassFusion.poseState
+    this.diag.compassEventsReceived = cs?.eventsReceived ?? 0
+    this.diag.compassEventsAccepted = cs?.eventsAccepted ?? 0
+    this.diag.compassEventsRejected = cs?.eventsRejected ?? 0
+    this.diag.compassEventsDownsampled = cs?.eventsDownsampled ?? 0
+    this.diag.compassListenerCount = cs?.listenerCount ?? 0
+    this.diag.compassCooldownCount = this.compassFusion.counters.cooldownEntries
+    this.diag.compassInterferenceUntilMs = this.compassFusion.cooldownUntilMs
+    this.diag.compassPoseFallbackCount = this.compassFusion.counters.poseFallbacks
+    this.diag.compassCalibrationHint = this.compassFusion.calibrationHintAt(this.now().getTime())
+    this.diag.compassHeadingRevision = this.heading.compassHeadingRevision
     if (!this.deps.onDiag) return
     try {
       this.deps.onDiag({ ...this.diag, errors: [...this.diag.errors] })
@@ -1029,13 +1199,17 @@ export class ToiletGlassesPlugin {
       this.updateHeadingLegacy(loc)
       return
     }
+    // v0.9.0 — 나침반 융합 평가(정지·저속 + 손에 든 폰일 때만 관측 생성). 원시 fix.heading 은 읽기만 한다
+    if (this.flags.compassFusionV1 && this.compassEnabled) this.evaluateCompass(nowMs, loc, est)
+    const compassControls = this.flags.compassFusionV1 && this.compassEnabled && this.heading.compassActiveAt(nowMs)
     const prevMode = this.heading.mode
     const prevShown = this.heading.headingDeg != null
     const snap = this.heading.update(
       {
         lat: loc.latitude,
         lon: loc.longitude,
-        heading: typeof loc.heading === 'number' && Number.isFinite(loc.heading) ? loc.heading : null,
+        // v0.9.0 — 융합이 방향을 맡는 동안 GNSS 관측 가중치 0(원시 fix.heading 은 덮어쓰지 않고 엔진에도 넘기지 않는다)
+        heading: compassControls ? null : typeof loc.heading === 'number' && Number.isFinite(loc.heading) ? loc.heading : null,
         speed: typeof loc.speed === 'number' && Number.isFinite(loc.speed) ? loc.speed : null,
         accuracy:
           est?.accuracy ??
@@ -1423,6 +1597,8 @@ export class ToiletGlassesPlugin {
    * 정상적인 백업 폴링이 계속 새 fix 를 주고 있으면 공백이 짧아 경고하지 않는다.
    */
   private onSourceTick(nowMs: number): void {
+    // v0.9.0 — 시간만 지나도 나침반 신선도·쿨다운을 반영(만료 시 유예 해제 → 기존 GNSS 상태)
+    if (this.flags.compassFusionV1 && this.flags.headingEngineV2 && this.compassEnabled) this.evaluateCompass(nowMs)
     // v0.8.1 — 새 fix 없이 시간만 지나도 HOLD 만료·정지 15초 해제를 반영한다(방향 잡는 중 ↔ 진행 방향)
     if (this.flags.headingEngineV2 && this.flags.headingUp) {
       const prevShown = this.heading.headingDeg != null
@@ -2805,6 +2981,8 @@ export class ToiletGlassesPlugin {
     ) {
       infoLines[0] = fitLinePx(t(l, 'headingWalkHint'), 572)
     }
+    // v0.9.0 — 나침반 단독(정지·손에 든 폰)일 때만 방향 기준을 `폰 나침반` 한 단어로 알린다(새 배지 없음)
+    if (this.compassBasisActive(this.now().getTime())) dirBasis = fitLinePx(t(l, 'basisCompass'), 156)
     // v0.7.1 F-09 — 다이얼 라벨(132px 폭)을 다이얼 아래(y=117)에 가운데 정렬로 놓는다
     const labelW = dialLabel ? Math.min(DIAL_WIDTH, textWidthPx(dialLabel)) : 0
     const labelSpec: TextSpec = {

@@ -1,0 +1,187 @@
+/**
+ * v0.9.0 — 폰 설정 `방향` 섹션 (폰 나침반 opt-in 토글 · 축소안 A).
+ *
+ *  - 토글 **`나침반 방향 사용`** — 기본 OFF. 켜는 순간(체크 제스처)이 센서 시작 지점이다.
+ *  - 5개 국어 문구는 무새 원문 표(제자리에서 돌 때도 방향을 알려 드릴게요 / GPS 방향만으로 계속 동작해요)와
+ *    회의 REPORT §6-3 의 배터리·8자 교정 문구를 그대로 쓴다.
+ *  - 거부·미지원·iOS 환경에서는 토글을 ON 으로 남겨 두지 않는다(실제 동작과 표시 불일치 금지) —
+ *    `GPS 방향만으로 계속 동작해요` 를 조용히 보여 준다(오류 0 · 자동 재요청 0).
+ *  - 8자 교정 안내(`폰을 8자 모양으로 움직여 보세요`)는 간섭이 감지될 때만 폰 화면에서만 보인다(안경 표시 금지).
+ *  - 5개 국어 · 44px 터치 · aria-label · 고대비 다크(index.html 의 `--tn-*` 토큰만). 글자는 textContent 로만.
+ */
+import type { CompassSettingsStore } from './core/heading/compass-settings.ts'
+import type { CompassSensorState } from './companion/compass-sensor.ts'
+import { resolveLanguage, type Lang } from './i18n/index.ts'
+
+export interface PhoneHeadingText {
+  title: string
+  toggleLabel: string
+  desc: string
+  battery: string
+  fallback: string
+  calibration: string
+  privacy: string
+  tip: string
+}
+
+const KO: PhoneHeadingText = {
+  title: '방향',
+  toggleLabel: '나침반 방향 사용',
+  desc: '제자리에서 돌 때도 방향을 알려 드릴게요',
+  battery: '나침반을 켜면 배터리를 조금 더 써요',
+  fallback: 'GPS 방향만으로 계속 동작해요',
+  calibration: '폰을 8자 모양으로 움직여 보세요',
+  privacy: '나침반 값은 이 폰 안에서만 처리하고 저장·전송하지 않아요.',
+  tip: '폰을 앞으로 들고 걸으면 더 정확해요',
+}
+
+const EN: PhoneHeadingText = {
+  title: 'Direction',
+  toggleLabel: 'Use compass',
+  desc: 'Direction even when standing still',
+  battery: 'The compass uses a little more battery',
+  fallback: 'GPS direction only',
+  calibration: 'Move your phone in a figure eight',
+  privacy: 'Compass values are processed on this phone only — not saved, not sent.',
+  tip: 'Hold your phone in front of you while walking for better accuracy',
+}
+
+const JA: PhoneHeadingText = {
+  title: '方向',
+  toggleLabel: 'コンパスを使う',
+  desc: 'その場で回っても方向を表示',
+  battery: 'コンパスを使うと電池を少し多く使います',
+  fallback: 'GPS方向のみで動作',
+  calibration: 'スマホを8の字に動かしてください',
+  privacy: 'コンパスの値はこの端末内でのみ処理し、保存・送信しません。',
+  tip: 'スマホを前に持って歩くとより正確になります',
+}
+
+const ZH_HANS: PhoneHeadingText = {
+  title: '方向',
+  toggleLabel: '使用指南针',
+  desc: '站着转身也能显示方向',
+  battery: '开启指南针会稍微多耗电',
+  fallback: '仅用GPS方向',
+  calibration: '请将手机按8字形移动',
+  privacy: '指南针数值仅在本机处理，不保存、不上传。',
+  tip: '走路时把手机拿在前面会更准确',
+}
+
+const ZH_HANT: PhoneHeadingText = {
+  title: '方向',
+  toggleLabel: '使用指南針',
+  desc: '站著轉身也能顯示方向',
+  battery: '開啟指南針會稍微多耗電',
+  fallback: '僅用GPS方向',
+  calibration: '請將手機按8字形移動',
+  privacy: '指南針數值僅在本機處理，不儲存、不上傳。',
+  tip: '走路時把手機拿在前面會更準確',
+}
+
+export const PHONE_HEADING_TEXT: Record<Lang, PhoneHeadingText> = {
+  ko: KO,
+  en: EN,
+  ja: JA,
+  'zh-Hans': ZH_HANS,
+  'zh-Hant': ZH_HANT,
+}
+
+export function phoneHeadingText(lang?: string | null): PhoneHeadingText {
+  return PHONE_HEADING_TEXT[resolveLanguage(lang ?? 'ko')]
+}
+
+export interface PhoneHeadingStatus {
+  sensorState?: CompassSensorState | null
+  calibrationHint?: boolean
+}
+
+export interface PhoneHeadingDeps {
+  lang?: string
+  /** 저장된 opt-in 설정(기본 OFF) */
+  settings: CompassSettingsStore
+  /** release flag — false 면 토글을 잠근다(롤백) */
+  available?: boolean
+  /** 토글 변경 — 체크 제스처 핸들러 안에서 동기 호출(main 이 센서 start/stop) */
+  onToggle?: (enabled: boolean) => void
+  /** 센서 상태·교정 안내 조회 */
+  getStatus?: () => PhoneHeadingStatus
+}
+
+export interface PhoneHeadingView {
+  root: HTMLElement
+  refresh(): void
+  destroy(): void
+}
+
+const UNAVAILABLE_STATES: ReadonlyArray<CompassSensorState> = ['unsupported', 'denied', 'insecure', 'ios-disabled']
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag)
+  if (className) node.className = className
+  if (text != null) node.textContent = text
+  return node
+}
+
+export function mountPhoneHeadingSettings(container: HTMLElement, deps: PhoneHeadingDeps): PhoneHeadingView {
+  const T = phoneHeadingText(deps.lang)
+  const root = el('section', 'tn-heading')
+  root.setAttribute('aria-label', T.title)
+  const title = el('h2', 'tn-heading-title', T.title)
+
+  const row = el('div', 'tn-heading-toggle-row')
+  const label = el('label', 'tn-heading-toggle-label')
+  const box = el('input', 'tn-heading-toggle')
+  box.type = 'checkbox'
+  box.setAttribute('aria-label', T.toggleLabel)
+  const boxText = el('span', 'tn-heading-toggle-text', T.toggleLabel)
+  label.append(box, boxText)
+
+  const desc = el('p', 'tn-heading-desc', T.desc)
+  const battery = el('p', 'tn-heading-note tn-heading-battery', T.battery)
+  const tip = el('p', 'tn-heading-note tn-heading-tip', T.tip)
+  const status = el('p', 'tn-heading-status', '')
+  status.setAttribute('role', 'status')
+  status.setAttribute('aria-live', 'polite')
+  status.hidden = true
+  const fallback = el('p', 'tn-heading-fallback', T.fallback)
+  fallback.hidden = true
+  const calibration = el('p', 'tn-heading-calibration', T.calibration)
+  calibration.setAttribute('role', 'status')
+  calibration.setAttribute('aria-live', 'polite')
+  calibration.hidden = true
+  const privacy = el('p', 'tn-heading-note tn-heading-privacy', T.privacy)
+
+  row.append(label, desc, battery, tip, status, fallback, calibration, privacy)
+  root.append(title, row)
+  container.appendChild(root)
+
+  function refresh(): void {
+    const available = deps.available !== false
+    const enabled = deps.settings.enabled === true && available
+    box.checked = enabled
+    box.disabled = !available
+    const st = deps.getStatus?.() ?? {}
+    const sensorState = st.sensorState ?? null
+    const unavailable = sensorState != null && UNAVAILABLE_STATES.includes(sensorState)
+    fallback.hidden = !(unavailable && !enabled)
+    calibration.hidden = !(enabled && st.calibrationHint === true)
+  }
+
+  box.addEventListener('change', () => {
+    if (box.disabled) return
+    const next = box.checked === true
+    deps.onToggle?.(next)
+    refresh()
+  })
+
+  refresh()
+
+  return {
+    root,
+    refresh,
+    destroy() {
+      root.remove()
+    },
+  }
+}

@@ -21,6 +21,7 @@ import {
 import { mountPhoneRoutingSettings, type PhoneRoutingDeps, type PhoneRoutingView } from './phone-routing-settings.ts'
 import { mountPhoneRoadPacks, type PhoneRoadPacksDeps, type PhoneRoadPacksView } from './phone-road-packs.ts'
 import { mountPhoneCompassProbe, type PhoneCompassProbeDeps, type PhoneCompassProbeView } from './phone-compass-probe.ts'
+import { mountPhoneHeadingSettings, type PhoneHeadingDeps, type PhoneHeadingView } from './phone-heading-settings.ts'
 import { diagLang, diagText, type DiagText } from './diag-i18n.ts'
 import { ATTRIBUTION_URL, FEEDBACK_FORM_URL, FEEDBACK_ISSUES_URL, PRIVACY_POLICY_URL } from './config.ts'
 import { LANGUAGE_LABELS } from './i18n/index.ts'
@@ -40,6 +41,8 @@ export interface PhoneDiagOptions {
   onLanguageChange?: (pref: LangPref) => void
   /** v0.8.2 — 진단 상세 안 `센서 프로브` 카드(0단계 WebView 센서 프로브). 없으면 기본(실제 window 환경) */
   compassProbe?: PhoneCompassProbeDeps
+  /** v0.9.0 — 폰 설정 `방향` 섹션(나침반 방향 사용 opt-in 토글 · 기본 OFF). 없으면 표시하지 않는다 */
+  heading?: PhoneHeadingDeps
 }
 
 export interface PhoneDiagView {
@@ -49,6 +52,8 @@ export interface PhoneDiagView {
   refreshRouting(): void
   /** v0.5.2 — 오프라인 지도 섹션을 다시 그린다. */
   refreshRoadPacks(): void
+  /** v0.9.0 — `방향` 섹션(나침반 토글·교정 안내)을 다시 그린다. */
+  refreshHeading(): void
   /** v0.6.3 LN-01 — 저장·다운로드 진행 중인가(진행 중이면 언어 변경을 보류한다) */
   isBusy(): boolean
   destroy(): void
@@ -175,6 +180,7 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
   let copiedTimer: ReturnType<typeof setTimeout> | null = null
   let prevStatus: DiagStatus | null = null
   let userToggled = false
+  let lastHeadingSig = ''
 
   const wrap = el('div', 'tn-diag')
 
@@ -241,6 +247,9 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
   let roadPacksView: PhoneRoadPacksView | null = null
   const routingWrap = opts.routing ? el('div', 'tn-routing-wrap') : null
   let routingView: PhoneRoutingView | null = null
+  // v0.9.0 — 폰 설정 `방향` 섹션(나침반 방향 사용 토글 · 기본 OFF)
+  const headingWrap = opts.heading ? el('div', 'tn-heading-wrap') : null
+  let headingView: PhoneHeadingView | null = null
 
   // v0.7.1 F-14 — 안경에서 키 설정 안내(no_key)가 왔을 때 폰 화면 상단 배너 → 아래 [도보 경로] 설정으로 연결
   const keyHelp = el('section', 'tn-keyhelp-banner')
@@ -276,6 +285,10 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
   if (routingWrap) {
     wrap.appendChild(routingWrap)
     routingView = mountPhoneRoutingSettings(routingWrap, opts.routing!)
+  }
+  if (headingWrap) {
+    wrap.appendChild(headingWrap)
+    headingView = mountPhoneHeadingSettings(headingWrap, opts.heading!)
   }
   wrap.appendChild(buildFeedback(T))
   root.appendChild(wrap)
@@ -336,6 +349,13 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
 
   function update(snapshot: DiagSnapshot): void {
     lastSnapshot = snapshot
+    // v0.9.0 — 방향 섹션 상태(교정 안내·센서 상태)가 바뀌면 다시 그린다
+    const p = snapshot.plugin
+    const headingSig = p ? `${p.compassEnabled ? 1 : 0}|${p.compassSensorState ?? ''}|${p.compassCalibrationHint ? 1 : 0}` : ''
+    if (headingView && headingSig !== lastHeadingSig) {
+      lastHeadingSig = headingSig
+      headingView.refresh()
+    }
     ver.textContent = `v${snapshot.version}`
     const steps = buildDiagSteps(snapshot, L)
     while (list.children.length > steps.length) list.removeChild(list.lastElementChild as Element)
@@ -386,6 +406,9 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
     refreshRoadPacks() {
       roadPacksView?.refresh()
     },
+    refreshHeading() {
+      headingView?.refresh()
+    },
     isBusy() {
       return roadBusy || (roadPacksView?.isBusy() ?? false)
     },
@@ -394,6 +417,7 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
       probeView.destroy()
       routingView?.destroy()
       roadPacksView?.destroy()
+      headingView?.destroy()
       wrap.remove()
     },
   }

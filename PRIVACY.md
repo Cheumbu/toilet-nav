@@ -1,6 +1,6 @@
 # Privacy Policy — Toilet Nav (Even Realities G2 companion app)
 
-- Effective date: 2026-12-28 · This version: 2026-12-29 (v0.8.2, data `2026.12.27.4`)
+- Effective date: 2026-12-28 · This version: 2026-12-29 (v0.9.0, data `2026.12.27.4`)
 - App: Toilet Nav (공공 화장실 내비) — an unofficial, non-commercial open-source
   companion app for Even Realities G2 smart glasses. Not affiliated with or
   endorsed by Even Realities, any government body, HeiGIT / openrouteservice or SK open API.
@@ -47,6 +47,7 @@
 |---|---|---|
 | Location (GPS/network) | Sort nearby toilets by distance, compute direction, draw the sketch and the arrival hint; and while you walk a route, project your position onto the route (local calculation only — no per-second API call) | Phone memory during the session only — not stored, not transmitted to the developer. **Exception:** if you tap **내 주변 바로 저장**, the saved pin keeps its quantised `center` coordinates (0.02° grid, about 2.2 km, displayed to 3 decimals) on this device in IndexedDB until you delete the pin |
 | Location while the app is open | Updated while you move (distance filter) so the list and sketch follow you | Memory only |
+| Phone compass heading (v0.9.0, optional — opt-in toggle **나침반 방향 사용**, default OFF) | Only while you switch the toggle on: reads `deviceorientationabsolute` (absolute orientation only — relative `deviceorientation` events are ignored) to guide the arrow when you stop or walk slowly with the phone in your hand | Phone memory only — processed on this phone, never stored, never sent, not written to logs. Only the on/off choice is kept in Even Hub host local storage (`tn.heading.v1.compassEnabled`); no sensor values or offsets are stored. No manifest permission is added (the OS sensor is read inside the WebView by the browser API) |
 | Compass / orientation sensor probe (v0.8.2, diagnostic, manual — not used for navigation) | Only while you press **나침반 센서 테스트** inside the phone diagnostic details (10 seconds): read DeviceOrientation events (`alpha`/`beta`/`gamma`, `absolute`, `webkitCompassHeading`/`webkitCompassAccuracy`) to show whether the sensor reports on this device | Phone memory only — shown on the phone screen and copied to the clipboard only if you press **원시 JSON 복사**; never stored, never sent, not written to logs. No manifest permission is added (the OS sensor is read inside the WebView by the browser API) |
 | Downloaded toilet / road packs | Offline lists, nearby search, glasses road sketch | App cache on your device (IndexedDB, capped at 20 MB with LRU eviction; a small on-device index of the cached file sizes and access times sits beside the cached bytes); you can clear app data at any time |
 | Overseas road tiles (OpenFreeMap z13) | Road sketch for overseas positions | In the same on-device 20 MB LRU cache only (no developer server); the tile coordinates sent to OpenFreeMap identify an area of roughly 2–5 km, not your exact position |
@@ -65,7 +66,9 @@ the single on/off flag for the automatic overseas road layer (on by default; no 
 Offline road packs are stored only when you tap **저장** for a city or **내 주변 바로 저장** around you.
 
 The v0.8.2 diagnostic sensor probe stores nothing: its values exist in phone memory only while the result is shown,
-and nothing is sent to any server.
+and nothing is sent to any server. The v0.9.0 phone compass heading is the same: off by default, read only while you
+switch it on in the phone `방향` settings, processed in phone memory only — never stored, never sent, and only the
+on/off choice is kept on this device.
 
 ## 3. Network requests and third parties (all origins)
 
@@ -122,7 +125,8 @@ this information.
 - We do not request contacts, camera, microphone or background location.
 
 These are the only two permissions declared in the app manifest (`app.json`): `location` and
-`network`. The network whitelist lists only the five origins above.
+`network`. The optional phone compass is not a manifest permission: it is off by default, switched on only by your
+own opt-in toggle, and read through the WebView sensor API on the phone. The network whitelist lists only the five origins above.
 
 ## 5. Retention and deletion
 

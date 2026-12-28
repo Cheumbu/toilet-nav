@@ -61,6 +61,8 @@ export const ko: Record<MessageKey, string> = {
   moveAction: '이동',
   basisNorth: '북쪽 기준',
   basisHeading: '진행 방향',
+  // v0.9.0 — 나침반 단독(STOPPED·손에 든 폰) 방향 기준 표시(156px)
+  basisCompass: '폰 나침반',
   moveBasisNorth: '화살표: 북쪽 기준',
   moveBasisHeading: '화살표: 진행 방향',
   arriveConfirm: '도착 · 주변 확인',

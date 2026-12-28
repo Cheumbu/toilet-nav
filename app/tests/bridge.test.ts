@@ -83,10 +83,14 @@ describe('G2 빌드 분리 — 진입점이 companion/MapLibre 를 끌어오지 
   const pkg = JSON.parse(readFileSync(`${root}/package.json`, 'utf-8'))
 
   it('main.ts 는 companion·maplibre 를 import 하지 않는다', () => {
-    expect(main).not.toMatch(/from\s+['"][^'"]*companion/)
+    // v0.9.0 — G2 번들에 들어가는 순수 센서 어댑터(companion/compass-sensor.ts)만 예외 — 나머지 companion 은 웹 동반 빌드(maplibre)
+    const mainWithoutSensor = main.replace(/from\s+['"][^'"]*companion\/compass-sensor(?:\.ts)?['"]/g, '')
+    expect(mainWithoutSensor).not.toMatch(/from\s+['"][^'"]*companion/)
     expect(main).not.toMatch(/from\s+['"][^'"]*maplibre/i)
     expect(main).not.toMatch(/import\s+['"][^'"]*(maplibre|openfreemap)/i)
     expect(main).not.toMatch(/from\s+['"][^'"]*(maplibre|web\.ts)/i)
+    const sensor = readFileSync(`${root}/src/companion/compass-sensor.ts`, 'utf-8')
+    expect(sensor).not.toMatch(/maplibre|from\s+['"][^'"]*companion\.ts|from\s+['"][^'"]*\/map\.ts/)
   })
 
   it('기본 빌드는 G2(index.html → main.ts), 웹 동반은 별도 빌드(build:web → web.html)', () => {

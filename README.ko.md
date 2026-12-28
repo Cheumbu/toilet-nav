@@ -3,7 +3,7 @@
 [English README](README.md) · 저장소: `https://github.com/Cheumbu/toilet-nav` · 사이트: `https://cheumbu.github.io/toilet-nav/`
 
 > **비공식 오픈소스 프로젝트.** Even Realities, OpenStreetMap, 서울특별시, HeiGIT / openrouteservice, SK open API, 어느 공공데이터 제공기관과도 제휴·후원·보증 관계가 없습니다.
-> **전 세계 빌드(v0.8.2 Beta, 데이터 `2026.12.27.4`) — GitHub 저장소·Pages 공개 + Even Hub에는 비공개(Private) 빌드 v0.2.0·v0.2.1·v0.3.0·v0.4.0·v0.4.1·v0.4.2·v0.5.0·v0.5.1·v0.5.2·v0.5.4·v0.6.0·v0.7.0과 **v0.6.1·v0.6.2·v0.6.3·v0.6.4·v0.6.5·v0.7.1과 **v0.8.0·v0.8.1·v0.8.2(Beta 승격)** 을 올려 개발자 본인 안경에서 시험 중입니다(Public 심사 제출은 아님).**
+> **전 세계 빌드(v0.9.0 Beta, 데이터 `2026.12.27.4`) — GitHub 저장소·Pages 공개 + Even Hub에는 비공개(Private) 빌드 v0.2.0·v0.2.1·v0.3.0·v0.4.0·v0.4.1·v0.4.2·v0.5.0·v0.5.1·v0.5.2·v0.5.4·v0.6.0·v0.7.0과 **v0.6.1·v0.6.2·v0.6.3·v0.6.4·v0.6.5·v0.7.1과 **v0.8.0·v0.8.1·v0.8.2·v0.9.0(Beta 승격)** 을 올려 개발자 본인 안경에서 시험 중입니다(Public 심사 제출은 아님).**
 >
 > **피드백:** [5개 국어 베타 피드백 폼](https://docs.google.com/forms/d/e/1FAIpQLSdlbQx_zLJhudVB3uTfB-gL2teoAdJ1F7zybMHW9gkx9XXLQw/viewform)(로그인 없음 — 한국어 · English · 日本語 · 简体中文 · 繁體中文) · [GitHub Issues](https://github.com/Cheumbu/toilet-nav/issues/new/choose)(버그 제보 · 화장실 정보 오류 · 기능·사용성 제안). 개인정보·API 키는 적지 마세요.
 
@@ -13,7 +13,7 @@
 선택형 **도보 경로 안내는 BYOK(내 API 키 입력)** — 본인의 ORS/HeiGIT 또는 TMAP 키를 저장하고 안경에서 경로를 시작할 때만 출발·도착 좌표가
 **휴대폰에서 선택한 서비스로 직접** 전송됩니다. 개발자 서버 없음, 키 번들 없음, 공용 무료 경로 서버 없음.
 
-## 기능 (v0.8.2 Beta — 0단계 WebView 센서 프로브(진단 전용·기본 OFF) · v0.8.1 Beta — 내비급 방향·헤딩 엔진(최단각 필터 · 2-fix 90°/180° 회전 스냅 · HOLD/NORTH/RECOVERING 상태 머신 · 정지 15초 해제 · 긴급 다이얼 ≥1,000ms(분당 60KB 예산) · 5m `여기서` 다이얼 · 5개 국어 행동 유도) · v0.8.0 Beta — 반자동 경로 이탈 재탐색(A안 상단 반전 띠 배너 · 로컬 복귀 점선 · `N` 나침반 하향) · 옵트인 자동 재탐색 3중 안전장치 · 더블탭 힌트 · v0.7.1 Beta — 3회차 4인 사용성 감사 안정화 패치 · v0.7.0 Beta — 내비게이션 엔진 5단 분리 · v0.6.5 핫픽스 — 이동 중 실시간 거리 갱신 · v0.6.4 핫픽스 — 도보 경로 모드 재시작 복원 · v0.6.3 안정 패치 — 4인 기능감사 P0 ×7 + 핵심 P1/UX · v0.6.2 G2 빌드 · 현재 위치 주변 도로 저장(전 세계) · 폰 UI/UX 개편 · 5개 국어 · 피드백 링크 · 전 세계 212개 지역 · 캐시·저장공간 재설계 · 해외 도로 약도(실시간 z13 · 오프라인 팩 · 로컬 핀) · 로딩 화면 1안 · 2줄 회전 지침 · 제스처 계약 v1 + BYOK 도보 경로 안내)
+## 기능 (v0.9.0 Beta — 폰 나침반 융합 축소안 A(정지·저속 + 손에 든 폰 · opt-in 기본 OFF) · v0.8.2 Beta — 0단계 WebView 센서 프로브(진단 전용·기본 OFF) · v0.8.1 Beta — 내비급 방향·헤딩 엔진(최단각 필터 · 2-fix 90°/180° 회전 스냅 · HOLD/NORTH/RECOVERING 상태 머신 · 정지 15초 해제 · 긴급 다이얼 ≥1,000ms(분당 60KB 예산) · 5m `여기서` 다이얼 · 5개 국어 행동 유도) · v0.8.0 Beta — 반자동 경로 이탈 재탐색(A안 상단 반전 띠 배너 · 로컬 복귀 점선 · `N` 나침반 하향) · 옵트인 자동 재탐색 3중 안전장치 · 더블탭 힌트 · v0.7.1 Beta — 3회차 4인 사용성 감사 안정화 패치 · v0.7.0 Beta — 내비게이션 엔진 5단 분리 · v0.6.5 핫픽스 — 이동 중 실시간 거리 갱신 · v0.6.4 핫픽스 — 도보 경로 모드 재시작 복원 · v0.6.3 안정 패치 — 4인 기능감사 P0 ×7 + 핵심 P1/UX · v0.6.2 G2 빌드 · 현재 위치 주변 도로 저장(전 세계) · 폰 UI/UX 개편 · 5개 국어 · 피드백 링크 · 전 세계 212개 지역 · 캐시·저장공간 재설계 · 해외 도로 약도(실시간 z13 · 오프라인 팩 · 로컬 핀) · 로딩 화면 1안 · 2줄 회전 지침 · 제스처 계약 v1 + BYOK 도보 경로 안내)
 
 1. **가까운 공공 화장실 우선** — 지원하는 212개 지역 어디서든 현재 위치 기준 정렬. 운영 상태는 **운영시간상 열림 / 운영시간상 닫힘 / 운영시간 미확인**
    (시설 위치의 시간대로 공개 일정을 계산한 값이며, 실시간 개방 확인이 아님).
@@ -104,6 +104,8 @@
     ① **`companion/compass-probe.ts`(격리 · 수동 1회)** — 기능 탐지(`DeviceOrientationEvent` · `requestPermission` · `deviceorientationabsolute` · `isSecureContext` · 원문 UA 없는 플랫폼/WebView 요약) + 10초 샘플(alpha/beta/gamma/absolute · `webkitCompassHeading`/`webkitCompassAccuracy` · 샘플 수 · 평균 Hz · 간격 중앙/95p/최대 · 최대 연속 누락 · absolute 비율 · accuracy 통계 · 범위 · 첫 이벤트 지연 · 화면 각도).
     ② **권한** — `requestPermission()` 은 명시적 버튼 클릭 제스처 안에서 동기 호출 · 컨트롤러당 최대 1회(자동 요청 0 · 거부·오류 뒤 재요청 0). 비-HTTPS → 권한 요청 0으로 `insecure`. 리스너·타이머는 측정 중에만. 값은 메모리에서만(화면 표시·복사), 원시 JSON 은 ≤24 샘플 · 원문 UA 없음.
     ③ **폰 진단 `센서 프로브` 카드**(접힌 상세 안) — `[나침반 센서 테스트]` → 10초 뒤 요약 줄 + `[원시 JSON 복사]`, 거부·미지원·비-HTTPS 에서 `GPS 방향만으로 계속 동작해요`(5개 국어), 44px · aria-label.
+
+25. **v0.9.0 Beta — 폰 나침반 융합 축소안 A(opt-in · 기본 OFF)** — 코드 게이트 `compassFusionV1` = `true`, 사용자 토글 `나침반 방향 사용`(폰 `방향` 섹션 · 기본 OFF · `tn.heading.v1.compassEnabled`, 선택 여부만 저장). `companion/compass-sensor.ts` 는 **`deviceorientationabsolute` 단독 구독**(`deviceorientation` 은 구독하지 않음) · `absolute === true` + 유한 `alpha` 만 수용 · `wrap360(360 − alpha + screenOrientationAngle)` · 12.5 Hz 다운샘플 + EMA · 화면 꺼짐 즉시 정지 · iOS 비활성(GPS 유지) · 2초 무이벤트 → 미지원(재요청 0) · 메모리 전용. `core/heading/compass-fusion.ts`: 3초 손 파지 히스테리시스(화면 켜짐 + beta 8~82° · |gamma| ≤40°, 화면 꺼짐·극단 기울기 즉시 해제 — 조용한 GPS 폴백) · STOPPED w_cmp 0.80/GPS 0.00 · SLOW(0.3~0.7 m/s) w_cmp 0.65/GPS 0.25(R ≥ 0.65) · 고속 보행 w_cmp 0 · `|gps − compass| > 45°` 3연속 → 20초 쿨다운 + 폰 화면 전용 8자 안내. `HeadingEngine.updateCompass()` 는 별도 `headingRevision`(원시 `fix.heading` 불변 · `fixSeq` 불변) · 정지 15초 NORTH 해제는 나침반 유효 동안만 유예 · 정지 중 90° 회전 2초 이내 추종(긴급 다이얼 1,000ms 하한 유지). 안경은 나침반 단독일 때만 기준 줄에 `폰 나침반`. 거부·미지원 시 토글 OFF 복귀 + `GPS 방향만으로 계속 동작해요`. 새 권한·SDK·네트워크 호스트 0.
 
 ## 데이터 (`site/`, 데이터 버전 `2026.12.27.3` + 도로 지역 팩 `2026.12.27.4`)
 

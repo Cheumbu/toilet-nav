@@ -59,6 +59,8 @@ export const en = {
   moveAction: 'Move',
   basisNorth: 'North up',
   basisHeading: 'Heading up',
+  // v0.9.0 — 나침반 단독(STOPPED·손에 든 폰) 방향 기준 표시(156px)
+  basisCompass: 'Compass',
   moveBasisNorth: 'Arrow: north-up',
   moveBasisHeading: 'Arrow: heading',
   arriveConfirm: 'Arrived ·\nLook around',

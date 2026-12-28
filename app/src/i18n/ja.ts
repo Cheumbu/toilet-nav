@@ -61,6 +61,8 @@ export const ja: Record<MessageKey, string> = {
   moveAction: '移動',
   basisNorth: '北が上',
   basisHeading: '進行方向が上',
+  // v0.9.0 — コンパス単独(STOPPED·手に持ったスマホ)の方向基準表示(156px)
+  basisCompass: 'コンパス',
   moveBasisNorth: '矢印: 北固定',
   moveBasisHeading: '矢印: 進行方向',
   arriveConfirm: '到着 · 周囲を確認',
