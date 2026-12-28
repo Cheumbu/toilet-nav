@@ -165,6 +165,8 @@ export interface FeatureFlags {
   headingEngineV2: boolean
   /** v0.8.1 — 보수적 변위 벡터 heading 보조(기본 OFF · ≥12m 누적 변위 + acc/speed 게이트) */
   headingDisplacement: boolean
+  /** v0.8.2 — 폰 나침반 융합(v0.9.0 1단계~). 아직 미구현 — 0단계 센서 프로브만 있고 융합은 항상 꺼짐(false) */
+  compassFusionV1: boolean
 }
 export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   largeArrow: true,
@@ -172,6 +174,7 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   measuredTextLayout: true,
   headingEngineV2: true,
   headingDisplacement: false,
+  compassFusionV1: false,
 }
 
 /** Arrival thresholds — never claims "at the entrance"; shows "Arrived · look around" */
@@ -183,7 +186,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.8.1'
+export const APP_VERSION = '0.8.2'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100

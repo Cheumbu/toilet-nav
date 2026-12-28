@@ -524,8 +524,8 @@ describe('v0.8.0 옵트인 자동 재탐색 — 3중 안전장치 (AutoRerouteGu
 
 // =========================================================================== 4. 플러그인 통합 — 배너·탭·더블탭·자동 재탐색 차단·카운터
 describe('v0.8.0 플러그인 통합 — 반자동 배너 · 자동 재탐색 기본 OFF/옵트인 · 제스처', () => {
-  it('버전 0.8.1 · 진단 카운터 초기값 0', () => {
-    expect(APP_VERSION).toBe('0.8.1')
+  it('버전 0.8.2 · 진단 카운터 초기값 0', () => {
+    expect(APP_VERSION).toBe('0.8.2')
     const d = createPluginDiag()
     expect(d.autoRerouteCount).toBe(0)
     expect(d.manualRerouteCount).toBe(0)

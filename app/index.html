@@ -281,6 +281,31 @@
       .tn-feedback-info-link:visited { color: var(--tn-accent); }
       .tn-feedback-info-link:hover { color: var(--tn-accent-strong); }
       .tn-feedback-info-link:active { background-color: var(--tn-btn-bg-active); }
+
+      /* v0.8.2 센서 프로브 카드 — 진단 상세 안 · 고대비 다크(--tn-* 토큰만) · 44px 터치 */
+      .tn-probe { margin: 12px 0 4px; padding: 10px 11px; border: 1px solid var(--tn-border-strong); border-radius: 10px; background-color: var(--tn-card-alt); color: var(--tn-fg); }
+      .tn-probe-title { font-size: 14px; margin: 0 0 4px; color: var(--tn-fg); }
+      .tn-probe-lead { font-size: 12.5px; color: var(--tn-muted); margin: 0 0 8px; }
+      .tn-probe-btn { width: 100%; min-height: 44px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--tn-border-primary); background-color: var(--tn-btn-bg-primary); color: var(--tn-btn-fg); font-size: 14px; font-weight: 700; }
+      .tn-probe-btn:active:not(:disabled) { background-color: var(--tn-btn-bg-primary-active); }
+      .tn-probe-btn:disabled { opacity: 1; background-color: var(--tn-disabled-bg); color: var(--tn-disabled-fg); border-color: var(--tn-disabled-border); }
+      .tn-probe-status { font-size: 13px; font-weight: 600; min-height: 1.3em; margin: 8px 0 2px; color: var(--tn-fg); }
+      .tn-probe-status[data-kind="ok"] { color: var(--tn-ok); }
+      .tn-probe-status[data-kind="warn"] { color: var(--tn-warn); }
+      .tn-probe-rows { margin: 6px 0 4px; }
+      .tn-probe-rows[hidden] { display: none; }
+      .tn-probe-row { display: flex; gap: 8px; padding: 4px 0; border-top: 1px solid var(--tn-border); }
+      .tn-probe-label { flex: none; width: 42%; font-size: 12px; color: var(--tn-muted); margin: 0; }
+      .tn-probe-value { flex: 1; min-width: 0; font-size: 12.5px; color: var(--tn-fg); margin: 0; word-break: break-word; }
+      .tn-probe-actions { display: flex; gap: 8px; margin: 8px 0 4px; }
+      .tn-probe-actions[hidden] { display: none; }
+      .tn-probe-copy { background-color: var(--tn-btn-bg); border-color: var(--tn-border-strong); font-weight: 600; }
+      .tn-probe-copy:active:not(:disabled) { background-color: var(--tn-btn-bg-active); }
+      .tn-probe-json { margin: 6px 0; padding: 8px; max-height: 160px; overflow: auto; font-size: 11px; white-space: pre-wrap; word-break: break-all; border: 1px solid var(--tn-border-strong); border-radius: 8px; background-color: var(--tn-input-bg); color: var(--tn-fg); }
+      .tn-probe-json[hidden] { display: none; }
+      .tn-probe-note { font-size: 12px; color: var(--tn-muted); margin: 6px 0 0; }
+      .tn-probe-fallback { font-size: 12.5px; font-weight: 600; color: var(--tn-warn); margin: 6px 0 0; }
+      .tn-probe-fallback[hidden] { display: none; }
     </style>
   </head>
   <body>

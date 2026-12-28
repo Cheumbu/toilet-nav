@@ -20,6 +20,7 @@ import {
 } from './diag.ts'
 import { mountPhoneRoutingSettings, type PhoneRoutingDeps, type PhoneRoutingView } from './phone-routing-settings.ts'
 import { mountPhoneRoadPacks, type PhoneRoadPacksDeps, type PhoneRoadPacksView } from './phone-road-packs.ts'
+import { mountPhoneCompassProbe, type PhoneCompassProbeDeps, type PhoneCompassProbeView } from './phone-compass-probe.ts'
 import { diagLang, diagText, type DiagText } from './diag-i18n.ts'
 import { ATTRIBUTION_URL, FEEDBACK_FORM_URL, FEEDBACK_ISSUES_URL, PRIVACY_POLICY_URL } from './config.ts'
 import { LANGUAGE_LABELS } from './i18n/index.ts'
@@ -37,6 +38,8 @@ export interface PhoneDiagOptions {
   langPref?: LangPref
   /** v0.6.1 — 언어 선택 바에서 값을 고르면 호출(저장·전체 재렌더·안경 반영은 호출자 몫) */
   onLanguageChange?: (pref: LangPref) => void
+  /** v0.8.2 — 진단 상세 안 `센서 프로브` 카드(0단계 WebView 센서 프로브). 없으면 기본(실제 window 환경) */
+  compassProbe?: PhoneCompassProbeDeps
 }
 
 export interface PhoneDiagView {
@@ -224,7 +227,14 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
 
   const footer = el('footer', 'tn-diag-foot', '')
 
-  statusBody.append(lead, overall, list, actions, errorsBox, footer)
+  // v0.8.2 — 0단계 센서 프로브 카드(접힌 상세 안 · 버튼을 누를 때만 10초 측정 · 자동 요청 0)
+  const probeWrap = el('div', 'tn-probe-wrap')
+  const probeView: PhoneCompassProbeView = mountPhoneCompassProbe(probeWrap, {
+    lang: opts.lang,
+    ...(opts.compassProbe ?? {}),
+  })
+
+  statusBody.append(lead, overall, list, actions, probeWrap, errorsBox, footer)
   statusAcc.append(statusSummary, statusBody)
 
   const roadPacksWrap = opts.roadPacks ? el('div', 'tn-packs-wrap') : null
@@ -381,6 +391,7 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
     },
     destroy() {
       if (copiedTimer) clearTimeout(copiedTimer)
+      probeView.destroy()
       routingView?.destroy()
       roadPacksView?.destroy()
       wrap.remove()
