@@ -171,8 +171,10 @@ export const ko: Record<MessageKey, string> = {
   routeCheck: '경로 확인',
   nearWord: '곧 도착',
   // v0.8.0 — 약도 상단 반전 띠 배너(경로 이탈) · 자동 재탐색 3회 상한 강등 배너(5개 국어)
-  routeBanner: '경로 이탈 {dist} · 메뉴=재탐색',
-  routeBannerLimit: '자동 재탐색 3회 완료 · 메뉴=재탐색',
+  routeBanner: '경로 이탈 {dist} · 메뉴에서 재탐색',
+  routeBannerLimit: '자동 재탐색 3회 완료 · 메뉴에서 재탐색',
+  // v0.9.2 — 메뉴(길게 누르기) 발견성 1회 문구
+  hintLongPressMenu: '길게: 메뉴',
   // v0.8.1 — 방향 획득 안내 · 다이얼 `여기서` (5개 국어)
   headingFinding: '방향 잡는 중',
   headingWalkHint: '몇 걸음 걸어 보세요',
@@ -184,6 +186,7 @@ export const ko: Record<MessageKey, string> = {
 
   // v0.5.1 OS 컨텍스트 메뉴(menuObject) 라벨 — 32 UTF-8바이트 이하
   menuRefresh: '새로고침',
+  menuRefreshLocation: '위치 새로고침',
   menuExpand: '5km 확장 검색',
   menuRetry: '다시 시도',
   menuRetryAgain: '재시도',

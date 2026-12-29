@@ -50,9 +50,13 @@ import { createLayerCache, type CacheLayer, type LayerCacheStore } from './cache
 import { parseGeoIndex, selectGeoPacks, type GeoIndex, type GeoPack } from './geoindex.ts'
 import {
   DetailByteBudget,
+  detailTileHasContent,
+  emptyDetailLoadResult,
   mergeOfmDetailTiles,
   parseOfmDetailTile,
-  emptyOfmDetailTile,
+  type DetailLoadResult,
+  type DetailTileCoverage,
+  type DetailTileStatus,
   type OfmDetailTile,
 } from './ofm-detail.ts'
 import {
@@ -61,6 +65,7 @@ import {
   ofmTileUrl,
   parseOfmTransportation,
   sketchBbox,
+  tilePointToLatLon,
   tilesForBbox,
   type OfmTile,
 } from './ofm.ts'
@@ -225,8 +230,12 @@ export class ToiletDataLoader {
   /** v0.9.1 — z14 상세 타일 디코드 세션 메모리(상한 8 MiB · 원본 바이트 기준 LRU) */
   private detailTileMemo = new Map<string, OfmDetailTile>()
   private detailMemoBudget = new DetailByteBudget(MAP_POLICY.sessionMemMaxBytes)
-  /** v0.9.1 — 상세 전용 캐시 레이어(`ofm-detail`) 논리 상한 6 MiB — 넘으면 오래된 키부터 지운다 */
-  private detailIdbBudget = new DetailByteBudget(MAP_POLICY.detailCacheMaxBytes)
+  /** v0.9.2 — 상세 전용 캐시 레이어(`ofm-detail`) 실측 바이트(세션 시작 시 IndexedDB stats 로 복원) */
+  private detailIdbBytes = 0
+  private detailBudgetSynced = false
+  /** v0.9.2 — 타일 키별 실패 백오프(무한 재요청 차단 · 영역이 바뀌어도 같은 타일은 재요청하지 않는다) */
+  private detailTileRetryUntil = new Map<string, number>()
+  private detailTileFails = new Map<string, number>()
 
   constructor(opts: LoaderOpts = {}) {
     this.sources = opts.sources ?? DATA_SOURCES
@@ -816,95 +825,179 @@ export class ToiletDataLoader {
     return null
   }
 
-  // --------------------------------------------------------------------------- v0.9.1 z14 상세 약도(선택)
-  /** 진단용 — 상세 타일 캐시 규모 */
-  detailCacheStats(): { memoEntries: number; memoBytes: number; cacheBytes: number; memoMaxBytes: number; cacheMaxBytes: number } {
+  // --------------------------------------------------------------------------- v0.9.1 z14 상세 약도(선택) · v0.9.2 실패/부분 커버리지 계약
+  /** 진단용 — 상세 타일 캐시 규모(세션 메모리 · `ofm-detail` 레이어) */
+  detailCacheStats(): { memoEntries: number; memoBytes: number; cacheBytes: number; memoMaxBytes: number; cacheMaxBytes: number; retryKeys: number } {
     return {
       memoEntries: this.detailTileMemo.size,
       memoBytes: this.detailMemoBudget.bytes,
-      cacheBytes: this.detailIdbBudget.bytes,
+      cacheBytes: this.detailIdbBytes,
       memoMaxBytes: MAP_POLICY.sessionMemMaxBytes,
       cacheMaxBytes: MAP_POLICY.detailCacheMaxBytes,
+      retryKeys: this.detailTileRetryUntil.size,
     }
   }
 
-  /** 상세 타일 1장 — 메모 LRU(8 MiB) → IndexedDB 상세 레이어(6 MiB) → · 저장소(네트워크). 실패는 null. */
+  /**
+   * v0.9.2(D-04) — 세션 시작(첫 상세 요청) 시 `ofm-detail` IndexedDB 레이어 용량을 집계·복원하고
+   * 6 MiB 상한을 넘는 이전 세션 항목을 오래된 순으로 정리한다. 재시작 뒤에도 예산이 유지된다.
+   */
+  private async syncDetailBudget(): Promise<void> {
+    if (this.detailBudgetSynced) return
+    this.detailBudgetSynced = true
+    const layer = MAP_POLICY.detailCacheLayer as CacheLayer
+    try {
+      await this.cache.enforceLayerCap?.(layer)
+      this.detailIdbBytes = await this.cache.layerBytes(layer)
+    } catch {
+      this.detailIdbBytes = 0
+    }
+  }
+
+  /** 타일 실패 백오프(30s → 2배 → 최대 300s) */
+  private noteDetailTileFailure(key: string): number {
+    const fails = (this.detailTileFails.get(key) ?? 0) + 1
+    this.detailTileFails.set(key, fails)
+    const delay = Math.min(MAP_POLICY.detailRetryMaxMs, MAP_POLICY.detailRetryBaseMs * 2 ** (fails - 1))
+    const until = this.now() + delay
+    this.detailTileRetryUntil.set(key, until)
+    return until
+  }
+
+  /** 상세 타일 1장 — 메모 LRU(8 MiB) → IndexedDB 상세 레이어(6 MiB 레이어 상한) → 저장소(네트워크). */
   private async fetchOfmDetailTile(
     tile: OfmTile, template: string, deadline: number, signal?: AbortSignal,
-  ): Promise<OfmDetailTile | null> {
+  ): Promise<{ status: DetailTileStatus; tile?: OfmDetailTile; retryAt?: number }> {
     const key = `${tile.z}/${tile.x}/${tile.y}`
+    const until = this.detailTileRetryUntil.get(key)
+    // v0.9.2(D-03·DX-01) — 실패한 타일은 백오프가 끝날 때까지 네트워크를 다시 치지 않는다(영역이 바뀌어도 타일 키 기준)
+    if (until != null && this.now() < until) return { status: 'failed', retryAt: until }
     const memo = this.detailTileMemo.get(key)
-    if (memo) return memo
+    if (memo) {
+      this.detailTileMemo.delete(key)
+      this.detailTileMemo.set(key, memo)
+      return { status: detailTileHasContent(memo) ? 'ok' : 'empty', tile: memo }
+    }
     let bytes: Uint8Array | null = null
+    let fromCache = false
     try {
       bytes = await this.cache.get(MAP_POLICY.detailCacheLayer as CacheLayer, key)
+      fromCache = bytes != null
     } catch {
       bytes = null
     }
     if (!bytes) {
       const remaining = deadline - this.now()
-      if (remaining <= 0 || signal?.aborted) return null
+      if (remaining <= 0 || signal?.aborted) return { status: 'failed', retryAt: this.noteDetailTileFailure(key) }
       const timeout = Math.min(this.hostTimeoutMs ?? HOST_TIMEOUT_MS, remaining)
       try {
         const res = await this.fetchWithTimeout(ofmTileUrl(template, tile.z, tile.x, tile.y), timeout, signal)
-        if (!res || !res.ok) return null
+        if (!res || !res.ok) return { status: 'failed', retryAt: this.noteDetailTileFailure(key) }
         bytes = new Uint8Array(await res.arrayBuffer())
       } catch {
-        return null
+        return { status: 'failed', retryAt: this.noteDetailTileFailure(key) }
       }
-      if (bytes.byteLength === 0) return null
-      // 상세 캐시 상한(6 MiB) — 넘으면 오래된 상세 키부터 지운다
-      for (const evict of this.detailIdbBudget.admit(key, bytes.byteLength)) {
+      if (bytes.byteLength === 0) return { status: 'failed', retryAt: this.noteDetailTileFailure(key) }
+      // v0.9.2(D-04·GM-20·GM-21·DZ-21) — `ofm-detail` 6 MiB 예산은 캐시 레이어 상한이 직접 집행한다
+      //  (같은 레이어 안에서만 LRU 축출 · 새 항목이 상한을 넘으면 거부 · 전역 20 MiB 와 별개).
+      const layer = MAP_POLICY.detailCacheLayer as CacheLayer
+      if (bytes.byteLength <= MAP_POLICY.detailCacheMaxBytes) {
         try {
-          await this.cache.delete?.(MAP_POLICY.detailCacheLayer as CacheLayer, evict)
+          await this.cache.put(layer, key, bytes)
         } catch {
-          /* 지우기 실패는 무시 */
+          /* 저장 실패(할당량·상한)는 데이터 사용을 막지 않는다 — 예산 계정은 아래에서 실측값으로 롤백 */
         }
       }
       try {
-        await this.cache.put(MAP_POLICY.detailCacheLayer as CacheLayer, key, bytes)
+        this.detailIdbBytes = await this.cache.layerBytes(layer)
       } catch {
-        /* 캐시 쓰기 실패는 무시 */
+        /* ignore */
       }
     }
     const parsed = parseOfmDetailTile(bytes, tile.z, tile.x, tile.y)
-    // 세션 메모리 상한(8 MiB) — 오래된 타일부터 버린다
+    // 세션 메모리 상한(8 MiB · 원본 바이트 기준) — 새 항목이 상한을 넘으면 기존 항목을 비우지 않고 거부
     for (const evict of this.detailMemoBudget.admit(key, bytes.byteLength)) this.detailTileMemo.delete(evict)
-    this.detailTileMemo.set(key, parsed)
-    return parsed
+    if (this.detailMemoBudget.has(key)) this.detailTileMemo.set(key, parsed)
+    if (!fromCache) {
+      this.detailTileRetryUntil.delete(key)
+      this.detailTileFails.delete(key)
+    }
+    return { status: detailTileHasContent(parsed) ? 'ok' : 'empty', tile: parsed }
   }
 
   /**
-   * v0.9.1 — 현재 위치 주변 z14 상세 레이어(건물·골목·보행로·공원·라벨 후보).
+   * v0.9.1 → v0.9.2 — 현재 위치 주변 z14 상세 레이어(건물·골목·보행로·공원·라벨 후보).
    *  · 상세 전용 제한 조회: z14 고정(allowZoom15=false) · bbox 교차 타일 최대 4장 · 동시 2 · 4s/15s 타임아웃.
-   *  · 실패·0건 → null(호출부는 기존 z13 · roads/kr 간선 약도를 그대로 유지한다 — 빈 화면 금지).
+   *  · 반환 계약(D-03·DX-02·DZ-34): `ready`(전 타일 성공) · `partial`(일부 성공 + 실패 타일 missing) ·
+   *    `empty`(정상 빈 영역 — 재시도 대상 아님) · `failed`(데이터 없음 — 타일 백오프 retryAt).
+   *    성공 타일의 bbox 만 커버리지로 돌려주고 미커버 구간은 missing 으로 남긴다.
    *  · 한국에서도 이 경로로 상세를 받아 기본 roads/kr 간선 위에 병행 합성한다(회의 핵심 결정).
    */
   async loadDetailSketchAround(
     lat: number, lon: number, opts: { spanM?: number; signal?: AbortSignal } = {},
-  ): Promise<SketchDetailSource | null> {
+  ): Promise<DetailLoadResult> {
     const spanM = opts.spanM && Number.isFinite(opts.spanM) ? opts.spanM : OFM_DEFAULT_SPAN_M
     const bbox = sketchBbox(lat, lon, spanM)
     const z = MAP_POLICY.allowZoom15 ? Math.min(15, MAP_POLICY.detailZoom + 1) : MAP_POLICY.detailZoom
     const tiles = tilesForBbox(bbox, z, MAP_POLICY.maxTiles)
-    if (tiles.length === 0) return null
+    if (tiles.length === 0) return emptyDetailLoadResult('empty')
+    await this.syncDetailBudget()
     const template = await this.resolveOfmTemplate(opts.signal)
     const deadline = this.now() + (this.totalTimeoutMs ?? TOTAL_TIMEOUT_MS)
-    const results: OfmDetailTile[] = []
+    const byKey = new Map<string, { status: DetailTileStatus; tile?: OfmDetailTile; retryAt?: number }>()
     let idx = 0
     const worker = async (): Promise<void> => {
       while (idx < tiles.length) {
         if (opts.signal?.aborted || this.now() > deadline) return
         const tile = tiles[idx++]
-        const detail = await this.fetchOfmDetailTile(tile, template, deadline, opts.signal)
-        if (detail) results.push(detail)
+        const key = `${tile.z}/${tile.x}/${tile.y}`
+        const r = await this.fetchOfmDetailTile(tile, template, deadline, opts.signal)
+        byKey.set(key, r)
       }
     }
     await Promise.all(Array.from({ length: Math.min(MAP_POLICY.concurrency, tiles.length) }, () => worker()))
-    if (results.length === 0) return null
-    const merged = mergeOfmDetailTiles(results, bbox)
+    const coverage: DetailTileCoverage[] = []
+    const okTiles: OfmDetailTile[] = []
+    const missing: string[] = []
+    const retryTimes: number[] = []
+    for (const tile of tiles) {
+      const key = `${tile.z}/${tile.x}/${tile.y}`
+      let r = byKey.get(key)
+      if (!r) {
+        // 시간 초과·중단으로 처리하지 못한 타일 — 중단이 아니면 실패 백오프를 건다
+        const retryAt = opts.signal?.aborted ? this.now() + MAP_POLICY.detailRetryBaseMs : this.noteDetailTileFailure(key)
+        r = { status: 'failed', retryAt }
+      }
+      const status: DetailTileStatus = r.status
+      coverage.push({ key, z: tile.z, x: tile.x, y: tile.y, bbox: detailTileBbox(tile), status })
+      if (status === 'ok' && r.tile) okTiles.push(r.tile)
+      else if (status === 'failed') {
+        missing.push(key)
+        retryTimes.push(r.retryAt ?? this.now() + MAP_POLICY.detailRetryBaseMs)
+      }
+    }
+    const failedCount = missing.length
+    const okCount = okTiles.length
+    const retryAt = retryTimes.length > 0 ? Math.min(...retryTimes) : null
+    if (failedCount === tiles.length) return { status: 'failed', source: null, tiles: coverage, missing, retryAt }
+    if (okCount === 0) {
+      if (failedCount > 0) return { status: 'failed', source: null, tiles: coverage, missing, retryAt }
+      return { status: 'empty', source: null, tiles: coverage, missing: [], retryAt: null }
+    }
+    const merged = mergeOfmDetailTiles(okTiles, bbox)
     const empty =
       merged.buildings.length === 0 && merged.parks.length === 0 && merged.water.length === 0 && merged.minor.length === 0 && !merged.label
-    return empty ? null : merged
+    if (empty) {
+      if (failedCount > 0) return { status: 'failed', source: null, tiles: coverage, missing, retryAt }
+      return { status: 'empty', source: null, tiles: coverage, missing: [], retryAt: null }
+    }
+    return { status: failedCount > 0 ? 'partial' : 'ready', source: merged, tiles: coverage, missing, retryAt }
   }
+}
+
+/** 타일 경계 bbox [south, west, north, east] */
+function detailTileBbox(t: OfmTile): [number, number, number, number] {
+  const [north, west] = tilePointToLatLon(t.z, t.x, t.y, 0, 0)
+  const [south, east] = tilePointToLatLon(t.z, t.x + 1, t.y + 1, 0, 0)
+  return [south, west, north, east]
 }

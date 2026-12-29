@@ -148,8 +148,8 @@ export const en = {
   routeFbManualLimit: 'Reroute limit',
   routeFbTmapAbroad: 'TMAP Korea only',
   routeTmapAbroadHint: 'Choose ORS or straight guide · Double-tap: back',
-  hintMoveRoute: 'Tap: direction view · Double-tap: back',
-  hintMoveRouteDirection: 'Tap: map view · Double-tap: back',
+  hintMoveRoute: 'Tap: direction · Double-tap: back',
+  hintMoveRouteDirection: 'Tap: map · Double-tap: back',
   hintMoveRouteStart: 'Tap: find route · Double-tap: back',
   hintMoveRequesting: 'Routing… · Double-tap: back',
   hintMoveRerouting: 'Rerouting… · Double-tap: back',
@@ -169,8 +169,9 @@ export const en = {
   routeCheck: 'Check route',
   nearWord: 'Almost there',
   // v0.8.0 — inverted top band banner (off route) · auto-reroute limit demotion banner (5 languages)
-  routeBanner: 'Off route {dist} · Menu=reroute',
-  routeBannerLimit: 'Auto reroute 3/3 · Menu=reroute',
+  routeBanner: 'Off route {dist} · Reroute in menu',
+  routeBannerLimit: 'Auto reroute 3/3 · Reroute in menu',
+  hintLongPressMenu: 'Hold: menu',
   // v0.8.1 — direction-acquisition guidance · dial `Here` (5 languages)
   headingFinding: 'Finding direction',
   headingWalkHint: 'Walk a few steps',
@@ -182,6 +183,7 @@ export const en = {
 
   // v0.5.1 OS 컨텍스트 메뉴(menuObject) 라벨 — 32 UTF-8바이트 이하
   menuRefresh: 'Refresh',
+  menuRefreshLocation: 'Refresh location',
   menuExpand: 'Search 5 km',
   menuRetry: 'Try again',
   menuRetryAgain: 'Retry',

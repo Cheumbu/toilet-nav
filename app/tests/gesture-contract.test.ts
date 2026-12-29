@@ -269,7 +269,7 @@ describe('제스처 계약 v1 — 순수 규칙·메뉴 선언', () => {
       [{ kind: 'move-straight', hasKey: false }, ['뒤로', '직선 재탐색', '키 설정 안내']],
       [{ kind: 'move-straight', hasKey: true }, ['뒤로', '경로 탐색', '직선 재탐색']],
       [{ kind: 'move-requesting' }, ['요청 취소']],
-      [{ kind: 'move-route', arrived: false }, ['뒤로', '경로 재탐색', '상세', '새로고침']],
+      [{ kind: 'move-route', arrived: false }, ['뒤로', '경로 재탐색', '직선으로 전환', '위치 새로고침']],
       [{ kind: 'move-route', arrived: true }, ['직선으로 전환']],
       [{ kind: 'move-fallback' }, ['재시도', '직선 유지']],
     ]
@@ -349,7 +349,7 @@ describe('제스처 계약 v1 — 플러그인 화면 전이(탭·더블탭·롱
     expect(await tap(s.plugin)).toBe('routed')
     expect(s.calls).toHaveLength(1)
     expect(s.plugin.snapshot().moveMode).toBe('route')
-    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:뒤로', '2:경로 재탐색', '3:상세', '4:새로고침'])
+    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:뒤로', '2:경로 재탐색', '3:직선으로 전환', '4:위치 새로고침'])
     expect(hintText(s.plugin.buildSpec())).toBe('탭: 방향 보기 · 더블탭: 뒤로')
 
     // v0.9.1 — 30초 쿨다운 + 35m 이동 뒤에도 단일 탭은 보기 전환 고정(도보 API 호출 0)
@@ -613,12 +613,12 @@ describe('제스처 계약 v1 — 메뉴 항목별 행동', () => {
     expect(s.plugin.snapshot().view).toBe('detail')
   })
 
-  it('이동(길 따라·이동/이탈) 메뉴 — 1 뒤로 · 2 경로 재탐색(3회 제한 유지) · 3 상세 · 4 새로고침', async () => {
+  it('이동(길 따라·이동/이탈) 메뉴 — 1 뒤로 · 2 경로 재탐색(3회 제한 유지) · 3 직선으로 전환 · 4 위치 새로고침', async () => {
     const s = await setup()
     await toMove(s.plugin)
     await tap(s.plugin)
     expect(s.calls).toHaveLength(1)
-    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:뒤로', '2:경로 재탐색', '3:상세', '4:새로고침'])
+    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:뒤로', '2:경로 재탐색', '3:직선으로 전환', '4:위치 새로고침'])
 
     // 2 경로 재탐색 — 위치를 35m 옮기고 쿨다운(30초) 뒤 1회, 여정당 3회 제한 유지
     const moved = offset(BASE.lat, BASE.lon, 35, 0)
@@ -635,10 +635,13 @@ describe('제스처 계약 v1 — 메뉴 항목별 행동', () => {
     expect(s.plugin.snapshot().view).toBe('move')
     expect(s.plugin.snapshot().moveMode).toBe('route')
 
-    // 3 상세 — 시설 상세 화면으로(한 단계 뒤로 · 경로 유지)
-    expect(await menu(s.plugin, 3)).toBe('back')
-    expect(s.plugin.snapshot().view).toBe('detail')
-    expect(s.plugin.snapshot().routeActive).toBe(true)
+    // 3 직선으로 전환 — v0.9.2(D-09) 경로 안내를 끝내고 직선 안내로 복귀(도보 API 0회)
+    expect(await menu(s.plugin, 3)).toBe('switched')
+    expect(s.calls).toHaveLength(2)
+    expect(s.plugin.snapshot().view).toBe('move')
+    expect(s.plugin.snapshot().moveMode).toBe('straight')
+    expect(s.plugin.snapshot().routeActive).toBe(false)
+    expect(s.plugin.snapshot().routeStatus).toBe('idle')
   })
 
   it('이동(길 따라·도착) 메뉴 [1 직선으로 전환] → 직선 안내 복귀, 도착 상태 초기화', async () => {

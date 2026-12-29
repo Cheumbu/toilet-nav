@@ -58,6 +58,7 @@ import {
   LOC_CHECKING_MS,
   LOC_DELAY_MS,
   LOC_POLL_INTERVAL_MS,
+  MAP_POLICY,
   MOVE_LIVE_BUCKET_FAR_M,
   MOVE_LIVE_BUCKET_NEAR_M,
   MOVE_LIVE_NEAR_THRESHOLD_M,
@@ -100,6 +101,7 @@ import type { CompassSample, CompassSensorState, CompassSensorStats } from '../c
 import { RenderScheduler, type RenderTierIntervals, type RoadCoverage, type SketchAnchor } from './render-scheduler.ts'
 import { glassesLanguage, resolveLanguage, t, type MessageKey } from '../i18n/index.ts'
 import { isKorea } from '../data/loader.ts'
+import type { DetailLoadResult, DetailTileCoverage } from '../data/ofm-detail.ts'
 import { dialModelKey, dialRawBytes, renderDialGray4, type DialModel } from './dial.ts'
 import {
   EXIT_CONFIRM_MODE,
@@ -201,12 +203,17 @@ export interface ToiletPluginDeps {
     lon: number,
     opts?: { spanM?: number; signal?: AbortSignal },
   ) => Promise<RoadLine[] | null>
-  /** v0.9.1 — z14 상세 레이어(건물·골목·공원·라벨). 없거나 실패 → 기존 간선 약도만(무중단 폴백) */
+  /** v0.9.1 — z14 상세 레이어(건물·골목·공원·라벨). 없거나 실패 → 기존 간선 약도만(무중단 폴백).
+   *  v0.9.2 — 반환 계약: ready/partial/empty/failed/disabled (D-03·DX-02·DZ-34) */
   loadDetail?: (
     lat: number,
     lon: number,
     opts?: { spanM?: number; signal?: AbortSignal },
-  ) => Promise<SketchDetailSource | null>
+  ) => Promise<DetailLoadResult>
+  /** v0.9.2 — 자동 도로(자동 받기) ON/OFF 최신값 — OFF 면 상세를 아예 요청하지 않는다(DZ-33·DX-03). 없으면 ON */
+  detailAutoLive?: () => boolean
+  /** v0.9.2 — 진단용 상세 캐시 지표(폰/스냅샷 노출 — GM-21·GX-01) */
+  detailStats?: () => { memoEntries: number; memoBytes: number; cacheBytes: number; memoMaxBytes: number; cacheMaxBytes: number; retryKeys?: number }
   lang?: string
   now?: () => Date
   imperial?: boolean
@@ -684,13 +691,25 @@ export class ToiletGlassesPlugin {
   private detailFetchSeq = 0
   private detailPendingKey = ''
   private detailAbort: AbortController | null = null
-  private detailCoverage: { lat: number; lon: number; spanM: number; fetchSpanM: number; key: string; tag: string } | null = null
+  private detailCoverage: {
+    lat: number; lon: number; spanM: number; fetchSpanM: number; key: string; tag: string
+    /** v0.9.2 — 성공/빈 타일만 커버리지로 인정한다(실패 타일은 미커버) */
+    tiles: DetailTileCoverage[]
+  } | null = null
+  /** v0.9.2 — 명시적 상세 상태(idle | disabled | ok | partial | empty | failed) */
+  private detailState: 'idle' | 'disabled' | 'ok' | 'partial' | 'empty' | 'failed' = 'idle'
+  private detailMissing: string[] = []
+  /** v0.9.2 — 실패·부분 수신 백오프: 같은 요청 키는 retryAt 전까지 다시 보내지 않는다(D-03) */
+  private detailRetryKey = ''
+  private detailRetryAt = 0
   private dialModel: DialModel | null = null
   private prevArrowIndex: number | null = null
   private moveStartDistanceM: number | null = null
   /** v0.9.1 — 경로 보행 중 우측 288×144 보기 모드(지도 ↔ 방향) · 상호작용 세대 */
   private moveViewMode: MoveViewMode = 'map'
   private interactionEpoch = 0
+  /** v0.9.2(MX-01) — 메뉴(길게) 발견성 힌트를 이미 보여 준 뒤인가(메뉴를 한 번 열면 true) */
+  private menuHintSeen = false
 
   // 도보 경로 모드(v0.4.0 BYOK)
   private routingSettings: RoutingSettingsStore
@@ -818,6 +837,10 @@ export class ToiletGlassesPlugin {
       interactionEpoch: this.interactionEpoch,
       moveInteraction: this.view === 'move' ? this.moveInteraction() : null,
       detailTag: this.detailTag,
+      detailState: this.currentDetailState(),
+      detailMissingTiles: this.detailMissing.slice(),
+      detailRetryAt: this.detailRetryAt > 0 ? this.detailRetryAt : null,
+      detailCache: this.deps.detailStats ? this.deps.detailStats() : null,
       detailBuildings: this.sketch?.detail?.stats.buildingCount ?? 0,
       detailMinorLines: this.sketch?.detail?.stats.minorLines ?? 0,
       detailLabel: this.sketch?.detail?.label?.text ?? null,
@@ -2056,24 +2079,52 @@ export class ToiletGlassesPlugin {
     }
     if (!covered) this.requestRoadLines({ lat: loc.latitude, lon: loc.longitude }, span)
     // 상세는 기본 간선을 먼저 그린 뒤 나중에 합성한다 — 실패해도 기존 약도가 그대로 남는다
-    if (detailOk && !detailSrc) this.requestDetail({ lat: loc.latitude, lon: loc.longitude }, span)
+    // v0.9.2 — 커버된 빈 타일(정상 빈 영역)이나 실패 백오프 중이면 재요청하지 않는다(D-03·DX-02)
+    if (detailOk && !detailSrc && !this.detailCoveredAt(loc.latitude, loc.longitude, span)) {
+      this.requestDetail({ lat: loc.latitude, lon: loc.longitude }, span)
+    }
   }
 
-  /** v0.9.1 — 상세 약도 허용 여부(코드 게이트 · 의존성 · 한국 병행 플래그) */
+  /** v0.9.2 — 진단용 현재 상세 상태(게이트 OFF 는 disabled) */
+  private currentDetailState(): 'idle' | 'disabled' | 'ok' | 'partial' | 'empty' | 'failed' {
+    const loc = this.location
+    if (loc && !this.detailEnabledAt(loc.latitude, loc.longitude)) return 'disabled'
+    return this.detailState
+  }
+
+  /** v0.9.1 — 상세 약도 허용 여부(코드 게이트 · 의존성 · 자동 도로 ON · 한국 병행 플래그) */
   private detailEnabledAt(lat: number, lon: number): boolean {
     if (this.flags.detailSketchV1 !== true) return false
     if (typeof this.deps.loadDetail !== 'function') return false
+    // v0.9.2(DZ-33·DX-03) — autoLive OFF 면 no-op 로더를 부르지도 않는다
+    if (this.deps.detailAutoLive && this.deps.detailAutoLive() !== true) return false
     if (isKorea(lat, lon) && this.flags.ofmDetailKoreaV1 !== true) return false
     return true
   }
 
-  /** 현재 위치·표시 폭에 상세 소스가 유효한가(요청 폭의 1.5배 커버리지 재사용 — 도로선과 같은 규칙) */
+  /** 현재 위치·표시 폭에 상세 소스가 유효한가 — 실제 성공한 타일 bbox 안일 때만(DZ-34) */
   private detailFor(lat: number, lon: number, span: number): SketchDetailSource | null {
     const c = this.detailCoverage
     if (!c || !this.detailSource) return null
     if (c.spanM !== span) return null
-    const reuse = Math.max(0, (c.fetchSpanM - span) / 2)
-    return haversineM(c.lat, c.lon, lat, lon) <= reuse ? this.detailSource : null
+    return this.detailTileStatusAt(c, lat, lon) === 'ok' ? this.detailSource : null
+  }
+
+  /** 이 지점이 성공(또는 정상 빈) 타일 커버리지 안인가 — 그렇다면 상세를 다시 요청하지 않는다 */
+  private detailCoveredAt(lat: number, lon: number, span: number): boolean {
+    const c = this.detailCoverage
+    if (!c || c.spanM !== span) return false
+    const s = this.detailTileStatusAt(c, lat, lon)
+    return s === 'ok' || s === 'empty'
+  }
+
+  private detailTileStatusAt(
+    c: { tiles: DetailTileCoverage[] }, lat: number, lon: number,
+  ): DetailTileCoverage['status'] | null {
+    for (const t of c.tiles) {
+      if (lat >= t.bbox[0] && lat <= t.bbox[2] && lon >= t.bbox[1] && lon <= t.bbox[3]) return t.status
+    }
+    return null
   }
 
   /** 현재 anchor(+최신 routeState 스냅샷)로 SketchModel 재생성 — tracker.update 는 하지 않는다 */
@@ -2169,15 +2220,21 @@ export class ToiletGlassesPlugin {
   }
 
   /**
-   * v0.9.1 — z14 상세 레이어 비동기 요청(선택): 기본 간선 약도를 먼저 그린 뒤 나중에 합성한다.
-   *  · 실패·오프라인·0건 → null → 기존 roads/kr 또는 z13 약도를 그대로 유지(무중단 폴백).
-   *  · 요청 세대·AbortSignal·pageEpoch 3중 검사(roadLines 와 같은 규칙).
+   * v0.9.1 → v0.9.2 — z14 상세 레이어 비동기 요청(선택): 기본 간선 약도를 먼저 그린 뒤 나중에 합성한다.
+   *  · 반환 계약 ready/partial/empty/failed/disabled 를 그대로 상태로 반영한다(D-03·DX-02·GX-03).
+   *  · 실패·부분 수신은 같은 요청 키에 대해 retryAt(백오프) 전까지 다시 보내지 않는다(1Hz 재요청 루프 차단).
+   *  · partial 은 성공 타일 bbox 만 커버리지로 기록 → 미커버 구간으로 가면 보완 요청(DZ-34).
+   *  · 실패 시 기존 상세가 현재 위치를 덮고 있으면 유지한다(DX-04).
+   *  · 요청 세대·AbortSignal·pageEpoch 3중 검사(roadLines 와 같은 규칙) + 적용 직전 autoLive 재확인(DX-03).
    */
   private requestDetail(center: { lat: number; lon: number }, span: number): void {
     const load = this.deps.loadDetail
     if (!load) return
+    if (!this.detailEnabledAt(center.lat, center.lon)) return
     const key = this.scheduler.roadDataKey(center.lat, center.lon, span, DATA_TAG)
     if (this.detailPendingKey === key) return
+    const now0 = this.now().getTime()
+    if (this.detailRetryKey === key && now0 < this.detailRetryAt) return
     const fetchSpan = this.scheduler.roadFetchSpan(span)
     const seq = ++this.detailFetchSeq
     const epoch = this.pageEpoch
@@ -2194,20 +2251,81 @@ export class ToiletGlassesPlugin {
     void Promise.resolve()
       .then(() => load(center.lat, center.lon, opts))
       .catch(() => null)
-      .then((source) => {
+      .then((raw) => {
         if (ctrl?.signal.aborted) return
         if (seq !== this.detailFetchSeq) return
         if (epoch !== this.pageEpoch) return
         this.detailPendingKey = ''
         this.detailAbort = null
-        if (source && (source.buildings.length > 0 || source.minor.length > 0 || source.parks.length > 0 || source.water.length > 0 || source.label)) {
-          this.detailSource = source
-          this.detailTag = `${source.buildings.length}.${source.minor.length}.${source.parks.length}`
-          this.detailCoverage = { lat: center.lat, lon: center.lon, spanM: span, fetchSpanM: fetchSpan, key, tag: `G${this.detailTag}` }
-        } else {
+        const nowMs = this.now().getTime()
+        const result: DetailLoadResult = raw ?? {
+          status: 'failed', source: null, tiles: [], missing: [], retryAt: nowMs + MAP_POLICY.detailRetryBaseMs,
+        }
+        // DX-03 — 응답 적용 직전에도 최신 autoLive/게이트를 다시 확인한다(요청 중 OFF 전환 → 폐기)
+        if (result.status !== 'disabled' && !this.detailEnabledAt(center.lat, center.lon)) {
+          this.detailState = 'disabled'
           this.detailSource = null
           this.detailTag = ''
-          this.detailCoverage = { lat: center.lat, lon: center.lon, spanM: span, fetchSpanM: fetchSpan, key, tag: 'D' }
+          this.detailCoverage = null
+          this.detailMissing = []
+          this.detailRetryKey = ''
+          this.detailRetryAt = 0
+          if (this.view === 'move' && this.selectedFacility && this.navSnapshot) {
+            const anchor = this.sketchAnchor
+            if (anchor) {
+              const baseTag = this.roadLines && this.roadLines.length > 0 ? `R${this.roadLines.length}` : (this.roadCoverage?.linesTag ?? 'D')
+              this.sketchAnchor = { ...anchor, roadTag: `${baseTag}D` }
+              this.rebuildSketchModel(this.roadLines ?? null)
+            }
+            void this.renderPage()
+          }
+          return
+        }
+        const tiles = result.tiles ?? []
+        if (result.status === 'ready' || result.status === 'partial') {
+          if (result.source) {
+            this.detailSource = result.source
+            this.detailTag = `${result.source.buildings.length}.${result.source.minor.length}.${result.source.parks.length}`
+            const partial = result.status === 'partial'
+            this.detailCoverage = {
+              lat: center.lat, lon: center.lon, spanM: span, fetchSpanM: fetchSpan, key,
+              tag: `${partial ? 'P' : 'G'}${this.detailTag}`, tiles,
+            }
+            this.detailState = partial ? 'partial' : 'ok'
+            this.detailMissing = partial ? (result.missing ?? []).slice() : []
+            if (partial) {
+              this.detailRetryKey = key
+              this.detailRetryAt = result.retryAt ?? nowMs + MAP_POLICY.detailRetryBaseMs
+            } else {
+              this.detailRetryKey = ''
+              this.detailRetryAt = 0
+            }
+          } else {
+            this.applyEmptyDetail(center, span, fetchSpan, key, tiles)
+          }
+        } else if (result.status === 'empty') {
+          this.applyEmptyDetail(center, span, fetchSpan, key, tiles)
+        } else if (result.status === 'disabled') {
+          this.detailState = 'disabled'
+          this.detailSource = null
+          this.detailTag = ''
+          this.detailCoverage = null
+          this.detailMissing = []
+          this.detailRetryKey = ''
+          this.detailRetryAt = 0
+        } else {
+          // failed — 데이터 없음. 기존 상세가 현재 위치를 덮고 있으면 유지한다(DX-04)
+          this.detailState = 'failed'
+          this.detailMissing = (result.missing ?? []).slice()
+          this.detailRetryKey = key
+          this.detailRetryAt = result.retryAt ?? nowMs + MAP_POLICY.detailRetryBaseMs
+          const cur = this.location
+          const keep = cur != null && this.detailFor(cur.latitude, cur.longitude, span) != null
+          if (!keep) {
+            this.detailSource = null
+            this.detailTag = ''
+            this.detailCoverage = { lat: center.lat, lon: center.lon, spanM: span, fetchSpanM: fetchSpan, key, tag: 'F', tiles }
+          }
         }
         if (this.view !== 'move' || !this.selectedFacility || !this.navSnapshot) return
         const anchor = this.sketchAnchor
@@ -2215,10 +2333,24 @@ export class ToiletGlassesPlugin {
         const isRoute = this.moveMode === 'route' && this.routeTracker != null
         if (anchor.modal !== (isRoute ? 'route' : 'straight')) return
         const baseTag = this.roadLines && this.roadLines.length > 0 ? `R${this.roadLines.length}` : (this.roadCoverage?.linesTag ?? 'D')
-        this.sketchAnchor = { ...anchor, roadTag: `${baseTag}${this.detailCoverage.tag}` }
+        const detailSrc = this.detailFor(anchor.lat, anchor.lon, anchor.spanM)
+        this.sketchAnchor = { ...anchor, roadTag: `${baseTag}${detailSrc ? this.detailCoverage?.tag ?? 'D' : 'D'}` }
         this.rebuildSketchModel(this.roadLines ?? null)
         void this.renderPage()
       })
+  }
+
+  /** 정상 빈 영역 — 상세 없음(재시도 대상 아님). 커버된 타일은 empty 로 남긴다 */
+  private applyEmptyDetail(
+    center: { lat: number; lon: number }, span: number, fetchSpan: number, key: string, tiles: DetailTileCoverage[],
+  ): void {
+    this.detailState = 'empty'
+    this.detailSource = null
+    this.detailTag = ''
+    this.detailMissing = []
+    this.detailRetryKey = ''
+    this.detailRetryAt = 0
+    this.detailCoverage = { lat: center.lat, lon: center.lon, spanM: span, fetchSpanM: fetchSpan, key, tag: 'E', tiles }
   }
 
   /** 진행 중인 도로선·상세 요청 취소(화면을 떠날 때) */
@@ -2279,6 +2411,10 @@ export class ToiletGlassesPlugin {
     this.detailTag = ''
     this.detailCoverage = null
     this.detailPendingKey = ''
+    this.detailState = 'idle'
+    this.detailMissing = []
+    this.detailRetryKey = ''
+    this.detailRetryAt = 0
     this.moveViewMode = 'map'
     this.engine.resetTrip('straight')
   }
@@ -2706,6 +2842,8 @@ export class ToiletGlassesPlugin {
     const item = this.currentMenu().find((m) => m.id === itemID)
     if (!item) return 'ignored'
     if (t(this.langOf(), item.labelKey) !== shown.name) return 'ignored'
+    // v0.9.2(MX-01) — 메뉴를 실제로 연 뒤에는 발견성 문구(`길게: 메뉴`)를 다시 붙이지 않는다
+    this.menuHintSeen = true
     return this.runMenuAction(item.action)
   }
 
@@ -3153,7 +3291,12 @@ export class ToiletGlassesPlugin {
     }
     // v0.9.1 — 힌트는 MoveInteractionModel 단일 출처(상태·보기 모드·실오 유형을 모두 모델이 판단):
     //  더블탭은 항상 `뒤로` · 경로 보행 중 탭은 보기 전환(지도↔방향)으로 고정이다.
-    hint = fitLinePx(t(l, this.moveInteraction().hintKey), 572)
+    const inter = this.moveInteraction()
+    hint = fitLinePx(t(l, inter.hintKey), 572)
+    // v0.9.2(MX-01) — 이탈 배너가 뜨는 동안 메뉴(길게) 발견성 문구를 1회 노출한다. 메뉴를 한 번 열면 사라진다.
+    if (inter.bannerKey != null && !this.menuHintSeen) {
+      hint = fitLinePx(`${hint} · ${t(l, 'hintLongPressMenu')}`, 572)
+    }
     // v0.8.1 — 방향 없음/재획득 중이면 직선 화면 첫 본문 줄을 행동 유도(`몇 걸음 걸어 보세요`)로 바꿔
     //  `방향 잡는 중`(dirState 156px)과 함께 행동을 안내한다(우선순위 상태 문구가 있을 때는 그대로)
     if (
@@ -3582,7 +3725,8 @@ export class ToiletGlassesPlugin {
   /** 약도 이미지 키(O-1: 스케줄러가 만든 정책 통과 기준값만 들어 있다). v0.9.1 — 방향 보기 카드도 같은 컨테이너를 쓴다 */
   private sketchImageKey(im: { x: number; y: number; w: number; h: number }): string {
     if (this.directionViewActive() && this.dialModel) {
-      return `${directionCardKey(this.dialModel, im.w, im.h)}|${im.x},${im.y},${im.w},${im.h}`
+      // v0.9.2(D-07) — 이탈 배너 문구까지 키에 포함한다(이탈 중 방향 카드 = 상단 배너 + 축소 화살표)
+      return `${directionCardKey(this.dialModel, im.w, im.h, this.offRouteBannerText())}|${im.x},${im.y},${im.w},${im.h}`
     }
     return `${this.sketchKey}|${im.x},${im.y},${im.w},${im.h}`
   }
@@ -3627,8 +3771,10 @@ export class ToiletGlassesPlugin {
         const key = this.sketchImageKey(im)
         if (this.directionViewActive() && this.dialModel) {
           // v0.9.1 — 경로 보행 중 `방향 보기`: 같은 288×144 컨테이너에 큰 방향 화살표+다음 회전 거리 카드
+          // v0.9.2 — 이탈 중이면 카드 상단 배너를 포함해 그린다(D-07)
           const dial: DialModel = { ...this.dialModel }
-          this.queueImage({ id: im.id, name: im.name, key, raw: () => directionCardRawBytes(dial, im.w, im.h), epoch })
+          const banner = this.offRouteBannerText()
+          this.queueImage({ id: im.id, name: im.name, key, raw: () => directionCardRawBytes(dial, im.w, im.h, banner), epoch })
         } else {
           const model = this.sketch
           this.queueImage({ id: im.id, name: im.name, key, raw: () => sketchRawBytes(model, im.w, im.h), epoch })

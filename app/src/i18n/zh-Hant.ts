@@ -171,8 +171,9 @@ export const zhHant: Record<MessageKey, string> = {
   routeCheck: '確認路線',
   nearWord: '即將抵達',
   // v0.8.0 — 示意圖頂部反色帶橫幅(偏離路線) · 自動重新規劃上限橫幅(5語言)
-  routeBanner: '偏離路線 {dist} · 選單=重新規劃',
-  routeBannerLimit: '自動重新規劃 3次 · 選單=重新規劃',
+  routeBanner: '偏離路線 {dist} · 在選單中重新規劃',
+  routeBannerLimit: '自動重新規劃 3次 · 在選單中重新規劃',
+  hintLongPressMenu: '長按: 選單',
   // v0.8.1 — 方向取得引導 · 錶盤 `這裡` (5種語言)
   headingFinding: '正在確定方向',
   headingWalkHint: '請走幾步',
@@ -184,6 +185,7 @@ export const zhHant: Record<MessageKey, string> = {
 
   // v0.5.1 OS 內容選單(menuObject) 標籤 — 32 UTF-8 位元組以下
   menuRefresh: '重新整理',
+  menuRefreshLocation: '重新整理位置',
   menuExpand: '搜尋5公里',
   menuRetry: '重試',
   menuRetryAgain: '再試一次',

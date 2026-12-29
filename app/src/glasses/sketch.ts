@@ -74,6 +74,14 @@ function setPx(px: Uint8Array, w: number, h: number, x: number, y: number, v: nu
   if (v > px[i]) px[i] = v
 }
 
+/** v0.9.2(D-02) — 덮어쓰기(검정 백킹 등). setPx 는 최대값 전용이라 0 을 써도 아무 일이 없었다. */
+function setPxForce(px: Uint8Array, w: number, h: number, x: number, y: number, v: number): void {
+  const xi = Math.round(x)
+  const yi = Math.round(y)
+  if (xi < 0 || yi < 0 || xi >= w || yi >= h) return
+  px[yi * w + xi] = v
+}
+
 export interface Segment {
   x0: number
   y0: number
@@ -612,11 +620,11 @@ export function drawScaleBar(px: Uint8Array, w: number, h: number, spanM: number
   const x0 = SCALE_BAR_MARGIN_X
   const y = h - SCALE_BAR_MARGIN_BOTTOM
   const len = Math.max(8, Math.min(w - x0 - 40, bar.px))
-  // 검정 백킹 1px(어두운 도로 위에서도 보이도록) → 밝은 막대
+  // v0.9.2(D-02) — 검정 백킹 1px(덮어쓰기 — 밝기 15 경로선 위에서도 끊기지 않게) → 밝은 막대
   for (let x = x0; x <= x0 + len; x++) {
-    setPx(px, w, h, x, y - 1, 0)
-    setPx(px, w, h, x, y, 0)
-    setPx(px, w, h, x, y + 1, 0)
+    setPxForce(px, w, h, x, y - 1, 0)
+    setPxForce(px, w, h, x, y, 0)
+    setPxForce(px, w, h, x, y + 1, 0)
   }
   for (let x = x0; x <= x0 + len; x++) setPx(px, w, h, x, y, SCALE_BAR_BRIGHTNESS)
   for (let dy = -5; dy <= 5; dy++) {
@@ -681,10 +689,12 @@ export function drawMapLabel(
   text: string,
   anchorX: number,
   anchorY: number,
-  obstacles: { bannerH: number; compass: [number, number, number]; target: [number, number] | null; self: [number, number] | null },
+  obstacles: { bannerH: number; compass: [number, number, number]; target: [number, number] | null; self: [number, number] | null; alts?: string[] },
 ): Rect | null {
-  const s = String(text ?? '').trim()
-  if (!s || !labelTextSupported(s)) return null
+  // v0.9.2(D-06) — 대표 이름의 글리프가 없으면 폴백 이름(예: `name:en`)을 차례로 시도하고, 모두 미지원이면 안전 생략
+  const textCandidates = [text, ...(obstacles.alts ?? [])].map((t) => String(t ?? '').trim()).filter((t) => t.length > 0)
+  const s = textCandidates.find((t) => labelTextSupported(t)) ?? ''
+  if (!s) return null
   if (LABEL_FONT_HEIGHT < MAP_POLICY.labelMinPx) return null
   const tw = labelTextWidthPx(s)
   const bw = tw + MAP_LABEL_PADDING_X * 2
@@ -860,6 +870,7 @@ export function renderSketchGray4(model: SketchModel, width = SKETCH_WIDTH, heig
       compass: [COMPASS_CX, compassCy, COMPASS_R + 2],
       target: tx != null && ty != null ? [tx, ty] : null,
       self: model.self ? [model.self[0], bannerText ? Math.max(model.self[1], BANNER_MARKER_MIN_CY) : model.self[1]] : null,
+      alts: model.detail.label.alts,
     })
   }
   // v0.8.0 — 이탈 중 로컬 복귀 점선(API 호출 0회): self → 원래 경로의 가장 가까운 점(밝기 15 점선)

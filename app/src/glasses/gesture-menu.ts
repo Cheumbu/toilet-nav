@@ -71,15 +71,16 @@ export function contextMenuFor(state: ToiletMenuState): ToiletMenuItem[] {
       items = [{ action: 'cancelRoute', labelKey: 'menuCancelRoute' }]
       break
     case 'move-route':
-      // v0.9.1 — 경로 보행 중 메뉴 순서(4인 회의·브리프 정본): 뒤로 → 경로 재탐색 → 상세 → 새로고침.
+      // v0.9.2(D-09·D-08) — 경로 보행 중 메뉴 4항목: 뒤로 → 경로 재탐색 → 직선으로 전환 → 위치 새로고침.
+      //  중복(뒤로·상세 동일 goBack)을 없앴고, 직선 전환 탈출구를 복원했으며, 4번은 API 없음(위치만 새로고침).
       //  재탐색은 여기서만 일어난다(단일 탭은 보기 전환 고정).
       items = state.arrived
         ? [{ action: 'toDirect', labelKey: 'menuToDirect' }]
         : [
             { action: 'back', labelKey: 'menuBack' },
             { action: 'reroute', labelKey: 'menuReroute' },
-            { action: 'detail', labelKey: 'menuDetail' },
-            { action: 'refresh', labelKey: 'menuRefresh' },
+            { action: 'toDirect', labelKey: 'menuToDirect' },
+            { action: 'refresh', labelKey: 'menuRefreshLocation' },
           ]
       break
     case 'move-fallback':

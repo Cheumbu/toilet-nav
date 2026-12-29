@@ -157,6 +157,8 @@ export interface DetailLabel {
   lat: number
   lon: number
   kind: 'station' | 'road'
+  /** v0.9.2 — 글리프 미지원 시 폴백 이름(예: `name:en`) — D-06 */
+  alts?: string[]
 }
 
 export interface SketchDetailSource {
@@ -174,7 +176,7 @@ export interface SketchDetailGeometry {
   water: Array<Array<[number, number]>>
   minor: Array<{ kind: DetailLine['kind']; px: Array<[number, number]> }>
   /** 라벨(최대 1개) — 화면 좌표 앵커. 회전하지 않고 똑바로 그린다 */
-  label: { text: string; x: number; y: number; kind: DetailLabel['kind'] } | null
+  label: { text: string; alts?: string[]; x: number; y: number; kind: DetailLabel['kind'] } | null
   stats: {
     buildingCount: number
     buildingVertices: number
@@ -335,7 +337,10 @@ export function buildDetailGeometry(
   if (detail.label && detail.label.text) {
     const [lx, ly] = proj(detail.label.lat, detail.label.lon)
     if (lx >= 6 && lx <= width - 6 && ly >= 6 && ly <= height - 6) {
-      label = { text: detail.label.text, x: Math.round(lx), y: Math.round(ly), kind: detail.label.kind }
+      label = {
+        text: detail.label.text, x: Math.round(lx), y: Math.round(ly), kind: detail.label.kind,
+        ...(detail.label.alts && detail.label.alts.length > 0 ? { alts: detail.label.alts } : {}),
+      }
     }
   }
   if (buildings.length === 0 && parks.length === 0 && water.length === 0 && minor.length === 0 && !label) return null

@@ -638,7 +638,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     expect(textOf(spec, 'dirDist')).toBe('In 50m')
     expect(textOf(spec, 'dirState')).toBe('Find route\nTracking route')
     expect(textOf(spec, 'bodyInfo').split('\n')[1]).toBe('ORS · OSM walk route · ▲ You · [WC] Toilet · Bold=Route')
-    expect(textOf(spec, 'hintMove')).toBe('Tap: direction view · Double-tap: back')
+    expect(textOf(spec, 'hintMove')).toBe('Tap: direction · Double-tap: back')
     expectValidPage(en.plugin)
 
     const ja = await setup({ lang: 'ja' })

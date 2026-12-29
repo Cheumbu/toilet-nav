@@ -11,11 +11,29 @@
  *  - `QuotaExceededError` 는 일반 오류와 구분한다(내부에서 오래된 항목을 더 비우고 1회 재시도).
  *  - IndexedDB 열기·접근 실패(손상·프라이빗 브라우징 등)는 `ResilientLayerCache` 가 메모리 전용으로 강등한다.
  */
-import { CACHE_DB_NAME, CACHE_DB_VERSION, CACHE_MAX_BYTES } from '../config.ts'
+import { CACHE_DB_NAME, CACHE_DB_VERSION, CACHE_MAX_BYTES, MAP_POLICY } from '../config.ts'
 import type { LayerId } from './types.ts'
 import { idbKeyRange, isQuotaExceededError, reqToPromise, txDone } from './idb-util.ts'
 
 export type CacheLayer = LayerId | 'roads' | 'ofm' | 'ofm-detail'
+
+/**
+ * v0.9.2 — 레이어별 독립 예산(D-04·GM-20·GM-21·DZ-21·GX-01).
+ *  · 전역 20 MiB LRU 와 **별개로** 레이어마다 상한을 강제한다(주로 `ofm-detail` 6 MiB).
+ *  · 같은 레이어 안에서 가장 오래 안 쓴 항목부터 축출하고, 새 항목 하나가 상한을 넘으면
+ *    기존 항목을 비우지 않고 저장을 거부한다(자기축출 금지).
+ *  · 상한은 IndexedDB stats 의 layerBytes 로 재시작 뒤에도 유지된다.
+ */
+export type LayerCaps = Partial<Record<CacheLayer, number>>
+export const DEFAULT_LAYER_CAPS: LayerCaps = { 'ofm-detail': MAP_POLICY.detailCacheMaxBytes }
+
+/** v0.9.2 — 레이어 예산을 넘는 항목의 저장 거부(호출부는 롤백 후 계속 동작) */
+export class LayerBudgetExceededError extends Error {
+  constructor(readonly layer: string, readonly size: number, readonly maxBytes: number) {
+    super(`layer ${layer}: ${size}B exceeds layer cap ${maxBytes}B`)
+    this.name = 'LayerBudgetExceededError'
+  }
+}
 
 export interface LayerCacheStore {
   readonly maxBytes: number
@@ -28,6 +46,10 @@ export interface LayerCacheStore {
   bytesUsed(): Promise<number>
   layerBytes(layer: CacheLayer): Promise<number>
   clear(layer?: CacheLayer): Promise<void>
+  /** v0.9.2 — 레이어 상한을 지금 적용해 오래된 항목부터 정리한다(세션 시작 시 복원) */
+  enforceLayerCap?(layer: CacheLayer): Promise<void>
+  /** v0.9.2 — 이 레이어의 상한(없으면 undefined) */
+  layerMaxBytes?(layer: CacheLayer): number | undefined
   close?(): void
 }
 
@@ -58,11 +80,47 @@ export function cacheKey(layer: string, key: string): string {
 export class MemoryLayerCache implements LayerCacheStore {
   readonly kind = 'memory' as const
   readonly maxBytes: number
+  private layerCaps: LayerCaps
   private entries = new Map<string, { layer: CacheLayer; key: string; bytes: Uint8Array; at: number }>()
   private clock = 0
 
-  constructor(maxBytes = CACHE_MAX_BYTES) {
+  constructor(maxBytes = CACHE_MAX_BYTES, layerCaps: LayerCaps = DEFAULT_LAYER_CAPS) {
     this.maxBytes = maxBytes
+    this.layerCaps = { ...layerCaps }
+  }
+
+  layerMaxBytes(layer: CacheLayer): number | undefined {
+    return this.layerCaps[layer]
+  }
+
+  /** 이 레이어에 들어 있는 바이트 합(제외 키 옵션) */
+  private layerUsed(layer: CacheLayer, exclude?: string): number {
+    let s = 0
+    for (const [k, e] of this.entries) {
+      if (e.layer !== layer) continue
+      if (exclude != null && k === exclude) continue
+      s += e.bytes.byteLength
+    }
+    return s
+  }
+
+  /** 같은 레이어 안에서 오래된 항목부터 상한 이하로 줄인다 */
+  private trimLayer(layer: CacheLayer, cap: number, exclude?: string): void {
+    let used = this.layerUsed(layer, exclude)
+    if (used <= cap) return
+    const list = [...this.entries.entries()]
+      .filter(([k, e]) => e.layer === layer && k !== exclude)
+      .sort((a, b) => a[1].at - b[1].at)
+    for (const [k, e] of list) {
+      if (used <= cap) break
+      this.entries.delete(k)
+      used -= e.bytes.byteLength
+    }
+  }
+
+  async enforceLayerCap(layer: CacheLayer): Promise<void> {
+    const cap = this.layerCaps[layer]
+    if (cap != null) this.trimLayer(layer, cap)
   }
 
   async get(layer: CacheLayer, key: string): Promise<Uint8Array | null> {
@@ -74,12 +132,24 @@ export class MemoryLayerCache implements LayerCacheStore {
 
   async put(layer: CacheLayer, key: string, bytes: Uint8Array): Promise<void> {
     const k = cacheKey(layer, key)
+    const cap = this.layerCaps[layer]
+    // 레이어 상한보다 큰 항목은 기존 항목을 비우지 않고 저장을 거부한다(GM-20)
+    if (cap != null && bytes.byteLength > cap) throw new LayerBudgetExceededError(layer, bytes.byteLength, cap)
     if (this.entries.has(k)) this.entries.delete(k)
     if (bytes.byteLength > this.maxBytes) return
-    const list: EvictEntry[] = [...this.entries.entries()].map(([kk, e]) => ({ layer: e.layer, key: e.key, size: e.bytes.byteLength, at: e.at }))
-    const evict = planEviction(list, this.maxBytes, bytes.byteLength)
-    for (const e of evict) this.entries.delete(cacheKey(e.layer, e.key))
+    if (cap != null) this.trimLayer(layer, cap - bytes.byteLength, k)
+    if (this.totalUsed() + bytes.byteLength > this.maxBytes) {
+      const list: EvictEntry[] = [...this.entries.entries()].map(([kk, e]) => ({ layer: e.layer, key: e.key, size: e.bytes.byteLength, at: e.at }))
+      const evict = planEviction(list, this.maxBytes, bytes.byteLength)
+      for (const e of evict) this.entries.delete(cacheKey(e.layer, e.key))
+    }
     this.entries.set(k, { layer, key, bytes, at: ++this.clock })
+  }
+
+  private totalUsed(): number {
+    let s = 0
+    for (const e of this.entries.values()) s += e.bytes.byteLength
+    return s
   }
 
   async delete(layer: CacheLayer, key: string): Promise<void> {
@@ -197,8 +267,17 @@ export class IndexedDbLayerCache implements LayerCacheStore {
   private dbPromise: Promise<IDBDatabase> | null = null
   private lastAt = 0
 
-  constructor(private factory: IDBFactory, maxBytes = CACHE_MAX_BYTES, private dbName: string = CACHE_DB_NAME) {
+  constructor(
+    private factory: IDBFactory,
+    maxBytes = CACHE_MAX_BYTES,
+    private dbName: string = CACHE_DB_NAME,
+    private layerCaps: LayerCaps = DEFAULT_LAYER_CAPS,
+  ) {
     this.maxBytes = maxBytes
+  }
+
+  layerMaxBytes(layer: CacheLayer): number | undefined {
+    return this.layerCaps[layer]
   }
 
   private open(): Promise<IDBDatabase> {
@@ -345,6 +424,51 @@ export class IndexedDbLayerCache implements LayerCacheStore {
     }
   }
 
+  /** 한 레이어 안에서 오래된 항목부터 지워 layerBytes[layer] ≤ cap 으로 줄인다(같은 트랜잭션) */
+  private async evictLayerInTx(
+    tx: IDBTransaction,
+    stats: CacheStatsRecord,
+    layer: string,
+    capBytes: number,
+    excludeKey: string,
+  ): Promise<void> {
+    const entries = tx.objectStore(STORE_ENTRIES)
+    const meta = tx.objectStore(STORE_META)
+    const kr = idbKeyRange()
+    const walker = new IndexCursorWalker(meta.index(INDEX_BY_LAYER_AT), kr.bound([layer], [layer, []]))
+    let head = await walker.first()
+    while (head && head.k === excludeKey) head = await walker.advance()
+    while (head && (stats.layerBytes[layer] ?? 0) > capBytes) {
+      const rec = head
+      entries.delete(rec.k)
+      meta.delete(rec.k)
+      stats.bytesUsed = Math.max(0, stats.bytesUsed - rec.size)
+      stats.entries = Math.max(0, stats.entries - 1)
+      stats.layerBytes[rec.layer] = Math.max(0, (stats.layerBytes[rec.layer] ?? 0) - rec.size)
+      let next = await walker.advance()
+      while (next && next.k === excludeKey) next = await walker.advance()
+      head = next
+    }
+  }
+
+  /** v0.9.2 — 세션 시작 시 레이어 상한 초과분 정리(IndexedDB stats 복원 값 기준) */
+  async enforceLayerCap(layer: CacheLayer): Promise<void> {
+    const cap = this.layerCaps[layer]
+    if (cap == null) return
+    const db = await this.open()
+    const st0 = await this.ensureStats(db)
+    if ((st0.layerBytes[layer] ?? 0) <= cap) return
+    const tx = db.transaction([STORE_ENTRIES, STORE_META, STORE_STATS], 'readwrite')
+    const statsStore = tx.objectStore(STORE_STATS)
+    const st = (await reqToPromise(statsStore.get(STATS_KEY))) as CacheStatsRecord | undefined
+    if (st) {
+      st.layerBytes = { ...st.layerBytes }
+      await this.evictLayerInTx(tx, st, layer, cap, '')
+      statsStore.put(st)
+    }
+    await txDone(tx)
+  }
+
   private async putOnce(layer: CacheLayer, key: string, bytes: Uint8Array): Promise<void> {
     const db = await this.open()
     const st0 = await this.ensureStats(db)
@@ -361,6 +485,9 @@ export class IndexedDbLayerCache implements LayerCacheStore {
     st.bytesUsed = st.bytesUsed - prevSize + incoming
     if (!prev) st.entries += 1
     st.layerBytes[layer] = Math.max(0, (st.layerBytes[layer] ?? 0) - prevSize) + incoming
+    // v0.9.2 — 레이어 독립 예산(예: ofm-detail 6 MiB): 같은 레이어 안에서만 오래된 것부터 축출한다
+    const cap = this.layerCaps[layer]
+    if (cap != null && st.layerBytes[layer] > cap) await this.evictLayerInTx(tx, st, layer, cap, k)
     if (st.bytesUsed > this.maxBytes) await this.evictInTx(tx, st, this.maxBytes, k)
     const at = this.nextAt()
     meta.put({ k, layer, key, size: incoming, at } satisfies CacheMetaRecord)
@@ -399,6 +526,8 @@ export class IndexedDbLayerCache implements LayerCacheStore {
   }
 
   async put(layer: CacheLayer, key: string, bytes: Uint8Array): Promise<void> {
+    const cap = this.layerCaps[layer]
+    if (cap != null && bytes.byteLength > cap) throw new LayerBudgetExceededError(layer, bytes.byteLength, cap)
     if (bytes.byteLength > this.maxBytes) return
     try {
       await this.putOnce(layer, key, bytes)
@@ -514,12 +643,12 @@ export class ResilientLayerCache implements LayerCacheStore {
       try {
         return await op(this.primary)
       } catch (e) {
-        if (isQuotaExceededError(e)) throw e
+        if (isQuotaExceededError(e) || e instanceof LayerBudgetExceededError) throw e
         // 일시 오류 제한 재시도 — 한 번 더 시도하고, 그래도 실패하면 그때만 메모리로 강등한다
         try {
           return await op(this.primary)
         } catch (e2) {
-          if (isQuotaExceededError(e2)) throw e2
+          if (isQuotaExceededError(e2) || e2 instanceof LayerBudgetExceededError) throw e2
           this.degraded = true
           try {
             this.primary.close?.()
@@ -550,6 +679,12 @@ export class ResilientLayerCache implements LayerCacheStore {
   clear(layer?: CacheLayer): Promise<void> {
     return this.run((s) => s.clear(layer))
   }
+  layerMaxBytes(layer: CacheLayer): number | undefined {
+    return this.primary.layerMaxBytes?.(layer) ?? this.fallback.layerMaxBytes?.(layer)
+  }
+  enforceLayerCap(layer: CacheLayer): Promise<void> {
+    return this.run((s) => (s.enforceLayerCap ? s.enforceLayerCap(layer) : Promise.resolve()))
+  }
   close(): void {
     try {
       this.primary.close?.()
@@ -561,11 +696,15 @@ export class ResilientLayerCache implements LayerCacheStore {
 }
 
 /** 브라우저면 IndexedDB(+메모리 강등), 없으면 메모리 캐시 */
-export function createLayerCache(opts: { indexedDB?: IDBFactory | null; maxBytes?: number; dbName?: string } = {}): LayerCacheStore {
+export function createLayerCache(opts: { indexedDB?: IDBFactory | null; maxBytes?: number; dbName?: string; layerCaps?: LayerCaps } = {}): LayerCacheStore {
   const maxBytes = opts.maxBytes ?? CACHE_MAX_BYTES
+  const layerCaps = opts.layerCaps ?? DEFAULT_LAYER_CAPS
   const idb = opts.indexedDB !== undefined ? opts.indexedDB : (typeof indexedDB !== 'undefined' ? indexedDB : null)
   if (idb) {
-    return new ResilientLayerCache(new IndexedDbLayerCache(idb, maxBytes, opts.dbName ?? CACHE_DB_NAME), new MemoryLayerCache(maxBytes))
+    return new ResilientLayerCache(
+      new IndexedDbLayerCache(idb, maxBytes, opts.dbName ?? CACHE_DB_NAME, layerCaps),
+      new MemoryLayerCache(maxBytes, layerCaps),
+    )
   }
-  return new MemoryLayerCache(maxBytes)
+  return new MemoryLayerCache(maxBytes, layerCaps)
 }

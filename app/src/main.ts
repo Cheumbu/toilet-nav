@@ -335,8 +335,10 @@ export async function bootG2(): Promise<void> {
       loadRoadLines: (lat, lon, opts) =>
         loader.loadRoadLinesAround(lat, lon, { ...(opts ?? {}), autoLive: roadSettings.autoLive }),
       // v0.9.1 — z14 상세 약도(건물·골목·공원·라벨): 온라인 실시간(자동 받기) 허용 시에만, 기본 간선 위에 병행 합성
-      loadDetail: (lat, lon, opts) =>
-        roadSettings.autoLive ? loader.loadDetailSketchAround(lat, lon, opts) : Promise.resolve(null),
+      // v0.9.2 — autoLive 게이트는 플러그인이 최신값으로 판단(detailAutoLive) — OFF 면 요청 자체를 하지 않는다(DZ-33·DX-03)
+      loadDetail: (lat, lon, opts) => loader.loadDetailSketchAround(lat, lon, opts),
+      detailAutoLive: () => roadSettings.autoLive === true,
+      detailStats: () => loader.detailCacheStats(),
       // v0.7.1 F-16 — 로딩 중 `오프라인 도로 팩` 권장 안내는 첫 실행이거나 저장된 오프라인 팩이 없을 때만 보인다
       showLoadingNotice: async () => {
         const flagKey = 'tn.loading.notice.seen.v1'

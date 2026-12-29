@@ -65,6 +65,46 @@ export function emptyOfmDetailTile(): OfmDetailTile {
   return { buildings: [], parks: [], water: [], minor: [], stations: [], roads: [] }
 }
 
+/** v0.9.2 — 상세 로더 반환 계약(D-03·DX-02·DZ-34). 실패·빈 타일·부분 성공을 명시적으로 구분한다. */
+export type DetailTileStatus = 'ok' | 'empty' | 'failed'
+
+export interface DetailTileCoverage {
+  /** "z/x/y" */
+  key: string
+  z: number
+  x: number
+  y: number
+  /** [south, west, north, east] */
+  bbox: [number, number, number, number]
+  status: DetailTileStatus
+}
+
+export type DetailLoadStatus = 'ready' | 'partial' | 'empty' | 'failed' | 'disabled'
+
+export interface DetailLoadResult {
+  status: DetailLoadStatus
+  /** ready·partial 일 때만 상세 소스 */
+  source: SketchDetailSource | null
+  /** 요청 영역의 타일별 결과(커버리지 판정에 쓴다) */
+  tiles: DetailTileCoverage[]
+  /** 실패해 아직 못 받은 타일 키(추후 보완 요청 대상) */
+  missing: string[]
+  /** 이 시각(ms epoch)까지 실패 타일을 다시 요청하지 않는다 — 백오프 없으면 null */
+  retryAt: number | null
+}
+
+export function emptyDetailLoadResult(status: DetailLoadStatus = 'empty'): DetailLoadResult {
+  return { status, source: null, tiles: [], missing: [], retryAt: null }
+}
+
+/** 타일에 표시할 상세 객체가 하나라도 있는가(정상 빈 타일 판정) */
+export function detailTileHasContent(t: OfmDetailTile): boolean {
+  return (
+    t.buildings.length > 0 || t.parks.length > 0 || t.water.length > 0 || t.minor.length > 0 ||
+    t.stations.length > 0 || t.roads.length > 0
+  )
+}
+
 /** 링(위경도 [lat,lon])의 평면 면적(m²) — 중심 위도 기준 등장방형 근사 */
 export function ringAreaM2(ring: Array<[number, number]>): number {
   const n = ring.length
@@ -93,12 +133,19 @@ function ringCentroid(ring: Array<[number, number]>): [number, number] {
   return [la / ring.length, lo / ring.length]
 }
 
-function pickName(props: Record<string, unknown>): string | null {
+function pickNames(props: Record<string, unknown>): string[] {
+  const out: string[] = []
   for (const k of ['name:ko', 'name', 'name:en']) {
     const v = props[k]
-    if (typeof v === 'string' && v.trim().length > 0) return v.trim()
+    if (typeof v !== 'string') continue
+    const s = v.trim()
+    if (s.length > 0 && !out.includes(s)) out.push(s)
   }
-  return null
+  return out
+}
+
+function pickName(props: Record<string, unknown>): string | null {
+  return pickNames(props)[0] ?? null
 }
 
 function readRings(f: { loadGeometry(): unknown }, z: number, tx: number, ty: number, extent: number): Array<Array<[number, number]>> {
@@ -242,8 +289,8 @@ export function parseOfmDetailTile(bytes: Uint8Array, z: number, tx: number, ty:
       const sub = typeof props.subclass === 'string' ? props.subclass : ''
       const isStation = cls === 'railway' && (sub === 'subway' || sub === 'station' || sub === 'halt' || sub === 'tram_stop')
       if (!isStation) continue
-      const name = pickName(props)
-      if (!name) continue
+      const names = pickNames(props)
+      if (names.length === 0) continue
       let pos: [number, number] | null = null
       try {
         const geom = f.loadGeometry() as Array<Array<{ x: number; y: number }>>
@@ -252,7 +299,7 @@ export function parseOfmDetailTile(bytes: Uint8Array, z: number, tx: number, ty:
       } catch {
         pos = null
       }
-      if (pos) out.stations.push({ text: name, lat: pos[0], lon: pos[1], kind: 'station' })
+      if (pos) out.stations.push({ text: names[0], lat: pos[0], lon: pos[1], kind: 'station', ...(names.length > 1 ? { alts: names.slice(1) } : {}) })
     }
   }
   const tnLayer = vt.layers['transportation_name']
@@ -269,8 +316,8 @@ export function parseOfmDetailTile(bytes: Uint8Array, z: number, tx: number, ty:
       const cls = typeof props.class === 'string' ? props.class : ''
       const rank = DETAIL_ROAD_RANK[cls]
       if (rank == null) continue
-      const name = pickName(props)
-      if (!name) continue
+      const names = pickNames(props)
+      if (names.length === 0) continue
       let pos: [number, number] | null = null
       try {
         const geom = f.loadGeometry() as Array<Array<{ x: number; y: number }>>
@@ -282,7 +329,7 @@ export function parseOfmDetailTile(bytes: Uint8Array, z: number, tx: number, ty:
       } catch {
         pos = null
       }
-      if (pos) out.roads.push({ text: name, lat: pos[0], lon: pos[1], kind: 'road', rank })
+      if (pos) out.roads.push({ text: names[0], lat: pos[0], lon: pos[1], kind: 'road', rank, ...(names.length > 1 ? { alts: names.slice(1) } : {}) })
     }
   }
   return out
@@ -331,7 +378,10 @@ export function mergeOfmDetailTiles(tiles: OfmDetailTile[], bb: [number, number,
     label = stations[0]
   } else if (roads.length > 0) {
     roads.sort((a, b) => a.rank - b.rank || dist2(a.lat, a.lon) - dist2(b.lat, b.lon))
-    label = { text: roads[0].text, lat: roads[0].lat, lon: roads[0].lon, kind: 'road' }
+    label = {
+      text: roads[0].text, lat: roads[0].lat, lon: roads[0].lon, kind: 'road',
+      ...(roads[0].alts && roads[0].alts.length > 0 ? { alts: roads[0].alts } : {}),
+    }
   }
   return { buildings, parks, water, minor, label }
 }
@@ -347,7 +397,10 @@ export function detailSourceSummary(src: SketchDetailSource | null | undefined):
   }
 }
 
-/** 바이트 상한(LRU) — 상세 캐시(6 MiB IndexedDB) · 세션 메모리(8 MiB) 예산을 강제한다 */
+/** 바이트 상한(LRU) — 상세 세션 메모리(8 MiB) 예산을 강제한다.
+ *  v0.9.2 — 새 항목 하나가 상한을 넘으면 기존 항목을 축출하지 않고 저장을 거부한다(GM-20 자기축출 금지).
+ *  IndexedDB `ofm-detail` 6 MiB 예산은 cache.ts 의 레이어 상한이 직접 집행한다(D-04).
+ */
 export class DetailByteBudget {
   private order: Array<{ key: string; size: number }> = []
   private used = 0
@@ -357,13 +410,26 @@ export class DetailByteBudget {
     return this.used
   }
 
+  has(key: string): boolean {
+    return this.order.some((e) => e.key === key)
+  }
+
   keys(): string[] {
     return this.order.map((e) => e.key)
   }
 
-  /** 키를 넣고 상한을 넘으면 가장 오래된 키부터 돌려준다(호출부가 저장소에서 지운다) */
+  /** 키를 넣고 상한을 넘으면 가장 오래된 키부터 돌려준다(호출부가 저장소에서 지운다).
+   *  항목 자체가 상한보다 크면 기존 항목을 그대로 두고 거부한다(반환 [], has(key)=false). */
   admit(key: string, size: number): string[] {
     const s = Math.max(0, size)
+    if (s > this.maxBytes) {
+      const idx = this.order.findIndex((e) => e.key === key)
+      if (idx >= 0) {
+        this.used -= this.order[idx].size
+        this.order.splice(idx, 1)
+      }
+      return []
+    }
     const idx = this.order.findIndex((e) => e.key === key)
     if (idx >= 0) {
       this.used -= this.order[idx].size

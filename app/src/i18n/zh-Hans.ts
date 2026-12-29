@@ -171,8 +171,9 @@ export const zhHans: Record<MessageKey, string> = {
   routeCheck: '确认路线',
   nearWord: '即将到达',
   // v0.8.0 — 示意图顶部反色带横幅(偏离路线) · 自动重新规划上限横幅(5语言)
-  routeBanner: '偏离路线 {dist} · 菜单=重新规划',
-  routeBannerLimit: '自动重新规划 3次 · 菜单=重新规划',
+  routeBanner: '偏离路线 {dist} · 在菜单中重新规划',
+  routeBannerLimit: '自动重新规划 3次 · 在菜单中重新规划',
+  hintLongPressMenu: '长按: 菜单',
   // v0.8.1 — 方向获取引导 · 表盘 `这里` (5种语言)
   headingFinding: '正在确定方向',
   headingWalkHint: '请走几步',
@@ -184,6 +185,7 @@ export const zhHans: Record<MessageKey, string> = {
 
   // v0.5.1 OS 上下文菜单(menuObject) 标签 — 32 UTF-8 字节以下
   menuRefresh: '刷新',
+  menuRefreshLocation: '刷新位置',
   menuExpand: '搜索5公里',
   menuRetry: '重试',
   menuRetryAgain: '再试一次',

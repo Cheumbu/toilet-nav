@@ -112,6 +112,9 @@ export const MAP_POLICY = {
   detailCacheLayer: 'ofm-detail',
   detailCacheMaxBytes: 6 * 1024 * 1024,
   sessionMemMaxBytes: 8 * 1024 * 1024,
+  /** v0.9.2 — 상세 타일 실패 백오프(타일 키별 30s → 2배 → 최대 300s) */
+  detailRetryBaseMs: 30_000,
+  detailRetryMaxMs: 300_000,
   allowZoom15: false,
   /** 온라인 실시간(자동 받기)이 허용되면 한국에서도 roads/kr 위에 z14 상세를 병행한다 */
   allowDetailInKorea: true,
@@ -245,7 +248,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.9.1'
+export const APP_VERSION = '0.9.2'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100

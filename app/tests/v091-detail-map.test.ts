@@ -48,6 +48,7 @@ import {
   mergeOfmDetailTiles,
   parseOfmDetailTile,
   ringAreaM2,
+  type DetailLoadResult,
 } from '../src/data/ofm-detail.ts'
 import { MemoryLayerCache } from '../src/data/cache.ts'
 import { ToiletDataLoader } from '../src/data/loader.ts'
@@ -101,8 +102,8 @@ describe('v0.9.1 ① MoveInteractionModel — 5개 국어 힌트·배너·메뉴
     expect(route.tapAction).toBe('toggleView')
     expect(route.hintKey).toBe('hintMoveRoute')
     expect(route.bannerKey).toBeNull()
-    expect(route.menuActions.map((e) => e.action)).toEqual(['back', 'reroute', 'detail', 'refresh'])
-    expect(route.menuActions.map((e) => e.labelKey)).toEqual(['menuBack', 'menuReroute', 'menuDetail', 'menuRefresh'])
+    expect(route.menuActions.map((e) => e.action)).toEqual(['back', 'reroute', 'toDirect', 'refresh'])
+    expect(route.menuActions.map((e) => e.labelKey)).toEqual(['menuBack', 'menuReroute', 'menuToDirect', 'menuRefreshLocation'])
 
     // 방향 보기 중에는 반대 힌트
     const dir = resolveMoveInteraction({ ...baseInput, routeActive: true, routeStatus: 'active', viewMode: 'direction' })
@@ -121,7 +122,7 @@ describe('v0.9.1 ① MoveInteractionModel — 5개 국어 힌트·배너·메뉴
     })
     expect(lim.bannerKey).toBe('routeBannerLimit')
     expect(lim.tapAction).toBe('toggleView')
-    expect(lim.menuActions.map((e) => e.action)).toEqual(['back', 'reroute', 'detail', 'refresh'])
+    expect(lim.menuActions.map((e) => e.action)).toEqual(['back', 'reroute', 'toDirect', 'refresh'])
   })
 
   it('재탐색 중 · 도착 — 탭 무시, 힌트 `재탐색 중/도착 · 더블탭: 뒤로`', () => {
@@ -158,8 +159,9 @@ describe('v0.9.1 ① MoveInteractionModel — 5개 국어 힌트·배너·메뉴
     expect(abroad.hintKey).toBe('routeTmapAbroadHint')
   })
 
-  it('메뉴 순서 상수 — 뒤로 → 경로 재탐색 → 상세 → 새로고침', () => {
-    expect(ROUTE_MENU_ENTRIES.map((e) => e.labelKey)).toEqual(['menuBack', 'menuReroute', 'menuDetail', 'menuRefresh'])
+  it('v0.9.2 메뉴 순서 상수 — 뒤로 → 경로 재탐색 → 직선으로 전환 → 위치 새로고침', () => {
+    expect(ROUTE_MENU_ENTRIES.map((e) => e.labelKey)).toEqual(['menuBack', 'menuReroute', 'menuToDirect', 'menuRefreshLocation'])
+    expect(ROUTE_MENU_ENTRIES.map((e) => e.action)).toEqual(['back', 'reroute', 'toDirect', 'refresh'])
   })
 
   it('모든 힌트·배너·메뉴 문구가 5개 국어에 있고 572px 이내 · 잘림 0 · 메뉴 이름 32 UTF-8B 이하', () => {
@@ -167,7 +169,7 @@ describe('v0.9.1 ① MoveInteractionModel — 5개 국어 힌트·배너·메뉴
       'hintMove', 'hintMoveRoute', 'hintMoveRouteDirection', 'hintMoveRouteStart', 'hintMoveRequesting',
       'hintMoveRerouting', 'hintMoveArrived', 'hintMoveRetry', 'routeTmapAbroadHint',
     ]
-    const menuKeys: MessageKey[] = ['menuBack', 'menuDetail', 'menuReroute', 'menuRefresh', 'menuStartRoute', 'menuRefreshDirect', 'menuKeyHelp', 'menuCancelRoute', 'menuRetryAgain', 'menuKeepDirect', 'menuToDirect']
+    const menuKeys: MessageKey[] = ['menuBack', 'menuDetail', 'menuReroute', 'menuRefresh', 'menuRefreshLocation', 'menuStartRoute', 'menuRefreshDirect', 'menuKeyHelp', 'menuCancelRoute', 'menuRetryAgain', 'menuKeepDirect', 'menuToDirect']
     for (const lang of SUPPORTED_LANGUAGES) {
       expect(Object.keys(MESSAGES[lang]).sort(), lang).toEqual(Object.keys(MESSAGES.en).sort())
       const l = glassesLanguage(lang)
@@ -192,13 +194,13 @@ describe('v0.9.1 ① MoveInteractionModel — 5개 국어 힌트·배너·메뉴
 
   it('5개 국어 핵심 문구 — 더블탭: 뒤로 통일 · 보기 전환 힌트 · 배너 `메뉴=재탐색`', () => {
     expect(t('ko', 'hintMoveRoute')).toBe('탭: 방향 보기 · 더블탭: 뒤로')
-    expect(t('en', 'hintMoveRoute')).toBe('Tap: direction view · Double-tap: back')
+    expect(t('en', 'hintMoveRoute')).toBe('Tap: direction · Double-tap: back')
     expect(t('ja', 'hintMoveRoute')).toBe('タップ: 方向表示 · ダブルタップ: 戻る')
     expect(t('zh-Hans', 'hintMoveRoute')).toBe('点按: 方向视图 · 双击: 返回')
     expect(t('zh-Hant', 'hintMoveRoute')).toBe('點按: 方向檢視 · 雙擊: 返回')
 
     expect(t('ko', 'hintMoveRouteDirection')).toBe('탭: 지도 보기 · 더블탭: 뒤로')
-    expect(t('en', 'hintMoveRouteDirection')).toBe('Tap: map view · Double-tap: back')
+    expect(t('en', 'hintMoveRouteDirection')).toBe('Tap: map · Double-tap: back')
     expect(t('ja', 'hintMoveRouteDirection')).toBe('タップ: 地図表示 · ダブルタップ: 戻る')
     expect(t('zh-Hans', 'hintMoveRouteDirection')).toBe('点按: 地图视图 · 双击: 返回')
     expect(t('zh-Hant', 'hintMoveRouteDirection')).toBe('點按: 地圖檢視 · 雙擊: 返回')
@@ -214,12 +216,16 @@ describe('v0.9.1 ① MoveInteractionModel — 5개 국어 힌트·배너·메뉴
     expect(t('ko', 'hintMoveRetry')).toBe('탭: 재시도 · 더블탭: 뒤로')
     expect(t('ko', 'routeTmapAbroadHint')).toBe('ORS 또는 직선 안내 · 더블탭: 뒤로')
 
-    expect(t('ko', 'routeBanner', { dist: '45m' })).toBe('경로 이탈 45m · 메뉴=재탐색')
-    expect(t('en', 'routeBanner', { dist: '45m' })).toBe('Off route 45m · Menu=reroute')
-    expect(t('ja', 'routeBanner', { dist: '45m' })).toBe('経路逸脱 45m · メニュー=再検索')
-    expect(t('zh-Hans', 'routeBanner', { dist: '45m' })).toBe('偏离路线 45m · 菜单=重新规划')
-    expect(t('zh-Hant', 'routeBanner', { dist: '45m' })).toBe('偏離路線 45m · 選單=重新規劃')
-    expect(t('ko', 'routeBannerLimit')).toBe('자동 재탐색 3회 완료 · 메뉴=재탐색')
+    expect(t('ko', 'routeBanner', { dist: '45m' })).toBe('경로 이탈 45m · 메뉴에서 재탐색')
+    expect(t('en', 'routeBanner', { dist: '45m' })).toBe('Off route 45m · Reroute in menu')
+    expect(t('ja', 'routeBanner', { dist: '45m' })).toBe('経路逸脱 45m · メニューで再検索')
+    expect(t('zh-Hans', 'routeBanner', { dist: '45m' })).toBe('偏离路线 45m · 在菜单中重新规划')
+    expect(t('zh-Hant', 'routeBanner', { dist: '45m' })).toBe('偏離路線 45m · 在選單中重新規劃')
+    expect(t('ko', 'routeBannerLimit')).toBe('자동 재탐색 3회 완료 · 메뉴에서 재탐색')
+    expect(t('ko', 'hintLongPressMenu')).toBe('길게: 메뉴')
+    expect(t('ko', 'menuRefreshLocation')).toBe('위치 새로고침')
+    expect(t('en', 'menuRefreshLocation')).toBe('Refresh location')
+    expect(t('ko', 'menuToDirect')).toBe('직선으로 전환')
 
     expect(t('ko', 'menuBack')).toBe('뒤로')
     expect(t('ko', 'menuDetail')).toBe('상세')
@@ -269,7 +275,7 @@ describe('v0.9.1 ② MAP_POLICY — 상세 약도 정책 상수', () => {
     expect(DEFAULT_FEATURE_FLAGS.headingUp).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.detailSketchV1).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.ofmDetailKoreaV1).toBe(true)
-    expect(APP_VERSION).toBe('0.9.1')
+    expect(APP_VERSION).toBe('0.9.2')
   })
 })
 
@@ -674,7 +680,12 @@ describe('v0.9.1 ③ 상세 로더 — z14 제한 조회 · 6 MiB/8 MiB 예산 �
   it('z14 타일 1장 → 상세 소스(건물·골목·공원·물·라벨) · z15 요청 0', async () => {
     const sent: string[] = []
     const { loader, cache } = makeLoader({ sent })
-    const src = await loader.loadDetailSketchAround(CENTER_LL[0], CENTER_LL[1], { spanM: 300 })
+    const res = await loader.loadDetailSketchAround(CENTER_LL[0], CENTER_LL[1], { spanM: 300 })
+    expect(res.status).toBe('ready')
+    expect(res.missing).toEqual([])
+    expect(res.tiles.length).toBeGreaterThanOrEqual(1)
+    expect(res.tiles.some((t) => t.status === 'ok')).toBe(true)
+    const src = res.source
     expect(src).not.toBeNull()
     expect(src!.buildings.length).toBe(1)
     expect(src!.minor.length).toBe(2)
@@ -692,13 +703,18 @@ describe('v0.9.1 ③ 상세 로더 — z14 제한 조회 · 6 MiB/8 MiB 예산 �
     // 두 번째 호출은 세션 메모리 재사용 — 새 타일 요청 0
     const before = sent.length
     const again = await loader.loadDetailSketchAround(CENTER_LL[0], CENTER_LL[1], { spanM: 300 })
-    expect(again!.buildings.length).toBe(1)
+    expect(again.status).toBe('ready')
+    expect(again.source!.buildings.length).toBe(1)
     expect(sent.length).toBe(before)
   })
 
-  it('요청 실패 → null(기존 간선 약도 유지 — 예외 없음)', async () => {
+  it('요청 실패 → status failed · source null · missing 타일 · retryAt(백오프) — 예외 없음', async () => {
     const { loader } = makeLoader({ fail: true })
-    await expect(loader.loadDetailSketchAround(CENTER_LL[0], CENTER_LL[1], { spanM: 300 })).resolves.toBeNull()
+    const res = await loader.loadDetailSketchAround(CENTER_LL[0], CENTER_LL[1], { spanM: 300 })
+    expect(res.status).toBe('failed')
+    expect(res.source).toBeNull()
+    expect(res.missing.length).toBeGreaterThanOrEqual(1)
+    expect(res.retryAt).toBeGreaterThan(0)
   })
 
   it('DetailByteBudget — 상한을 넘으면 가장 오래된 키부터 돌려준다(상세 6 MiB · 세션 8 MiB)', () => {
@@ -711,9 +727,12 @@ describe('v0.9.1 ③ 상세 로더 — z14 제한 조회 · 6 MiB/8 MiB 예산 �
     expect(b.admit('c', 400)).toEqual([]) // 같은 키 갱신 — 여전히 800
     expect(b.admit('d', 400)).toEqual(['b']) // [c, d]
     expect(b.admit('e', 800)).toEqual(['c', 'd']) // 400+400+800 → 오래된 것부터
-    expect(b.admit('big', 1200)).toEqual(['e']) // 새 키 자체가 상한 초과 → 새 키까지 버려 비운다
-    expect(b.bytes).toBe(0)
-    expect(b.admit('d', 500)).toEqual([])
+    // v0.9.2(GM-20) — 새 항목 자체가 상한 초과 → 기존 항목을 비우지 않고 저장 거부
+    expect(b.admit('big', 1200)).toEqual([])
+    expect(b.has('big')).toBe(false)
+    expect(b.bytes).toBe(800) // e(800) 그대로 유지
+    expect(b.keys()).toEqual(['e'])
+    expect(b.admit('d', 500)).toEqual(['e']) // 기존 키 이름 e → d 교체(구 키가 먼저 나감)
     const six = new DetailByteBudget(MAP_POLICY.detailCacheMaxBytes)
     expect(six.admit('x', 6 * 1024 * 1024)).toEqual([]) // 정확히 6 MiB 허용
     expect(six.admit('y', 1)).toEqual(['x'])
@@ -764,7 +783,15 @@ const DETAIL_SOURCE: SketchDetailSource = {
   label: { text: '서면', lat: BASE.lat, lon: BASE.lon, kind: 'station' },
 }
 
-async function setupPlugin(opts: { detail?: SketchDetailSource | null; flags?: Record<string, boolean> } = {}) {
+function detailResultOk(source: SketchDetailSource): DetailLoadResult {
+  return {
+    status: 'ready', source,
+    tiles: [{ key: '14/0/0', z: 14, x: 0, y: 0, bbox: [BASE.lat - 0.05, BASE.lon - 0.05, BASE.lat + 0.05, BASE.lon + 0.05], status: 'ok' }],
+    missing: [], retryAt: null,
+  }
+}
+
+async function setupPlugin(opts: { detail?: SketchDetailSource | null; flags?: Record<string, boolean>; detailAutoLive?: () => boolean } = {}) {
   let nowMs = NOW0
   const now = () => new Date(nowMs)
   const fb = fakeBridge()
@@ -776,7 +803,14 @@ async function setupPlugin(opts: { detail?: SketchDetailSource | null; flags?: R
     initialLocation: { latitude: BASE.lat, longitude: BASE.lon, heading: 90, accuracy: 8, timestamp: NOW0 },
     loadFacilities: async () => ({ facilities: [F1], region: 'kr', regions: ['kr'] }),
     loadRoadLines: async () => { roadCalls++; return KR_LINES },
-    loadDetail: async () => { detailCalls++; return opts.detail === undefined ? DETAIL_SOURCE : opts.detail },
+    loadDetail: async () => {
+      detailCalls++
+      if (opts.detail === null) {
+        return { status: 'failed', source: null, tiles: [{ key: '14/0/0', z: 14, x: 0, y: 0, bbox: [BASE.lat - 0.05, BASE.lon - 0.05, BASE.lat + 0.05, BASE.lon + 0.05], status: 'failed' }], missing: ['14/0/0'], retryAt: NOW0 + 30_000 } as DetailLoadResult
+      }
+      return detailResultOk(opts.detail === undefined ? DETAIL_SOURCE : opts.detail)
+    },
+    ...(opts.detailAutoLive ? { detailAutoLive: opts.detailAutoLive } : {}),
     lang: 'ko',
     now,
     unlockDelayMs: 1,
@@ -860,7 +894,7 @@ describe('v0.9.1 ④⑥ plugin — 한국 roads/kr + OFM z14 병행 · 무중단
     expect(s.plugin.snapshot().moveInteraction!.mode).toBe('route')
     expect(s.plugin.snapshot().moveInteraction!.tapAction).toBe('toggleView')
     expect(textOf(spec, 'hintMove')).toBe('탭: 방향 보기 · 더블탭: 뒤로')
-    expect(spec.menu!.map((m) => m.name)).toEqual(['뒤로', '경로 재탐색', '상세', '새로고침'])
+    expect(spec.menu!.map((m) => m.name)).toEqual(['뒤로', '경로 재탐색', '직선으로 전환', '위치 새로고침'])
 
     // 탭 = 보기 전환(방향 보기) — hint 가 반대가 되고 같은 288×144 컨테이너가 방향 카드로 바뀐다
     const res = await s.plugin.handleEvent({ textEvent: { eventType: 0 } })
@@ -888,7 +922,7 @@ describe('v0.9.1 ④⑥ plugin — 한국 roads/kr + OFM z14 병행 · 무중단
     expect(s.plugin.snapshot().routeActive).toBe(true)
   })
 
-  it('이탈 배너 중에도 탭 = 보기 전환 · 배너 문구 `경로 이탈 45m · 메뉴=재탐색`', async () => {
+  it('이탈 배너 중에도 탭 = 보기 전환 · 배너 문구 `경로 이탈 45m · 메뉴에서 재탐색` · 힌트에 길게: 메뉴 1회', async () => {
     const s = await setupPlugin()
     await s.toMove()
     const p: any = s.plugin as any
@@ -904,12 +938,17 @@ describe('v0.9.1 ④⑥ plugin — 한국 roads/kr + OFM z14 병행 · 무중단
     p.dialModel = { mode: 'arrow', arrowDeg: 90, distanceText: '50m' }
     await p.renderPage()
     await sleep(5)
-    expect(s.plugin.snapshot().routeBanner).toBe('경로 이탈 45m · 메뉴=재탐색')
+    expect(s.plugin.snapshot().routeBanner).toBe('경로 이탈 45m · 메뉴에서 재탐색')
     const spec = s.plugin.buildSpec()
-    expect(textOf(spec, 'hintMove')).toBe('탭: 방향 보기 · 더블탭: 뒤로')
-    expect(spec.menu!.map((m) => m.name)).toEqual(['뒤로', '경로 재탐색', '상세', '새로고침'])
-    // 탭 → 보기 전환(재탐색 아님)
+    // v0.9.2(MX-01) — 이탈 배너 동안 메뉴(길게) 발견성 문구 1회
+    expect(textOf(spec, 'hintMove')).toBe('탭: 방향 보기 · 더블탭: 뒤로 · 길게: 메뉴')
+    expect(spec.menu!.map((m) => m.name)).toEqual(['뒤로', '경로 재탐색', '직선으로 전환', '위치 새로고침'])
+    // 탭 → 보기 전환(재탐색 아님) — 방향 카드는 이탈 배너 문구를 포함해 그린다(D-07)
     expect(await s.plugin.handleEvent({ textEvent: { eventType: 0 } })).toBe('updated')
+    await sleep(30)
     expect(s.plugin.snapshot().moveViewMode).toBe('direction')
+    const dirPushes = s.calls.images.filter((im: any) => im.containerName === 'sketch')
+    expect(dirPushes.length).toBeGreaterThanOrEqual(1)
+    expect(dirPushes[dirPushes.length - 1].imageData).toEqual(directionCardRawBytes(p.dialModel, 288, 144, '경로 이탈 45m · 메뉴에서 재탐색'))
   })
 })

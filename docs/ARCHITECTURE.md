@@ -135,6 +135,11 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
    50 MiB) → OpenFreeMap live z13 (`tiles.openfreemap.org`, 1–4 tiles per sketch, concurrency ≤ 2, parsed with `pbf` +
    `@mapbox/vector-tile`, 20 MiB LRU layer `ofm`, generation + AbortSignal) when the automatic road layer is on (`tn.roads.v1.autoLive`)
    → dot sketch. The phone `[오프라인 도로 팩]` section manages the toggle, usage, city packs and attribution.
+   **v0.9.1/v0.9.2 z14 detail layer** — a separate z14 detail request (`loadDetailSketchAround`, up to 4 tiles, own `ofm-detail` layer with a
+   layer-level 6 MiB cap enforced by `cache.ts`, restored from IndexedDB stats after a restart) runs in parallel **anywhere, including Korea**
+   while the automatic road layer is on (gated by `detailAutoLive`), and composites buildings/alleys/parks/label over the base sketch. Result contract
+   `ready · partial · empty · failed · disabled`; failed tiles back off per tile (30 s → 2× → 300 s) and are `missing`; only succeeded tile bboxes count
+   as coverage.
 9b. **Phone map (web companion build only)** — MapLibre GL JS with OpenFreeMap styles. Not part of the G2 package.
 9d. **v0.5.4 stability & clarity** — `plugin.ts` runs every SDK send (create · `rebuildPageContainer` · `textContainerUpgrade` · loading dot · `updateImageRawData`) through one serial executor (`requestRender` → `drainSdkQueue`), coalescing render requests by `renderEpoch` and guarding each call with the screen generation `pageEpoch` (failed rebuild/upgrade → `lastSpec = null` + full re-apply); list taps resolve against the drawn snapshot `displayedEntries`; reroute refusal/failure keeps the route and sets a 5 s `routeNotice` (third `bodyInfo` line); `requestWalkingRoute` is owned by `navEpoch` + `routeRequestSeq` and the manager clears `inFlight` only for its own request id; `onMenu` requires the shown menu's `pageEpoch` and matching label; move screen texts are now 7 containers (`dirWord` · `dirDist` · `dirState` · `dirBasis` · `bodyName` · `bodyInfo` · `hintMove`, ids 2/9/3/4/6/7/8, z-order 0..8); list rows `dist · name · status · tag` with `LIST_Y` 48; detail body order status → hours → tags; message card carries a next-action line; `noNearby` auto re-search at 100 m + 15 s; diagnostics copy in ko/en/ja (`diag-i18n.ts`); companion map keeps its DOM in `view === 'map'` and tries MapLibre styles in order.
 9e. **v0.6.0 cache & storage redesign** — `data/cache.ts` DB `toilet-nav-cache` v2: `entries` (bytes) · `meta` (key/layer/size/at) ·
@@ -341,7 +346,7 @@ The two layers are stored, cached (separate IndexedDB keys) and validated separa
 | Data hosting | GitHub Pages project site (~18 MB) + jsDelivr mirror | Free for public open-source repos; repo stays far below the 1 GB site allowance |
 | Deployment | GitHub Actions → Pages artifact | Free for public repositories; custom workflow avoids the 10 builds/hour soft limit of the built-in pipeline |
 | CI | GitHub Actions | Free for public repositories |
-| Overseas live road sketch (v0.5.2) | OpenFreeMap z13 tiles (same origin as the phone map; overseas only, ON/OFF toggle) | Free, no API key, no account |
+| Live road sketch (v0.5.2) + z14 detail (v0.9.1) | OpenFreeMap z13 road tiles (overseas; Korea fallback) + z14 detail tiles (anywhere incl. Korea) — same origin, ON/OFF toggle, separate 6 MiB `ofm-detail` layer cap (v0.9.2) | Free, no API key, no account |
 | Phone map | OpenFreeMap (single origin) — web companion build only | Free, no API key, no account |
 | Backend | none | Static files only — no server, database or scheduled job |
 | Data updates | local / scheduled pipeline run | Overpass API and official Korean open-data portals are free |

@@ -5,8 +5,8 @@
  *  - 직선 모드(아직 경로 없음): 탭 = 경로 탐색 시작(키 없으면 키 안내) · 더블탭 = 뒤로.
  *  - 경로 보행 중: **탭 = 방향 보기 ↔ 지도 보기(보기 전환) 고정**. 이탈 배너 유무로 탭 의미가 바뀌지 않는다
  *    → 오발·의도치 않은 (유료) 도보 경로 API 재탐색을 원천 차단한다.
- *  - 재탐색은 OS 컨텍스트 메뉴(`menuObject`, 탭 후 길게)에서만 — 순서: 뒤로 → 경로 재탐색 → 상세 → 새로고침.
- *  - 배너 문구도 이 모델의 bannerKey 에서 나온다: `경로 이탈 45m · 메뉴=재탐색`(5개 국어).
+  *  - 재탐색은 OS 컨텍스트 메뉴(`menuObject`, 탭 후 길게)에서만 — 순서: 뒤로 → 경로 재탐색 → 직선으로 전환 → 위치 새로고침(v0.9.2).
+ *  - 배너 문구도 이 모델의 bannerKey 에서 나온다: `경로 이탈 45m · 메뉴에서 재탐색`(5개 국어).
  *  - 서로 다른 렌더 티어(5초 약도·배너)에서 문구와 동작이 따로 바뀌지 않도록 pageEpoch·interactionEpoch 를 함께 싣는다.
  */
 import type { MessageKey } from '../i18n/index.ts'
@@ -68,12 +68,12 @@ export interface MoveInteractionModel {
   rerouteViaMenuOnly: true
 }
 
-/** 경로 보행 중(도착 전) OS 컨텍스트 메뉴 — 브리프 순서: 뒤로 → 경로 재탐색 → 상세 → 새로고침 */
+/** 경로 보행 중(도착 전) OS 컨텍스트 메뉴 — v0.9.2(D-09·D-08): 뒤로 → 경로 재탐색 → 직선으로 전환 → 위치 새로고침 */
 export const ROUTE_MENU_ENTRIES: ReadonlyArray<MoveMenuEntry> = [
   { action: 'back', labelKey: 'menuBack' },
   { action: 'reroute', labelKey: 'menuReroute' },
-  { action: 'detail', labelKey: 'menuDetail' },
-  { action: 'refresh', labelKey: 'menuRefresh' },
+  { action: 'toDirect', labelKey: 'menuToDirect' },
+  { action: 'refresh', labelKey: 'menuRefreshLocation' },
 ]
 
 /**
