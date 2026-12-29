@@ -1,6 +1,6 @@
 # Privacy Policy — Toilet Nav (Even Realities G2 companion app)
 
-- Effective date: 2026-12-28 · This version: 2026-12-29 (v0.9.5, data `2026.12.27.4` — no change to what is sent or stored since v0.9.2; the last-location fallback list is session memory only, never stored)
+- Effective date: 2026-12-28 · This version: 2026-12-29 (v0.9.6, data `2026.12.27.4` — no change to what is sent or stored since v0.9.2; the last-location fallback list is session memory only, never stored)
 - App: Toilet Nav (공공 화장실 내비) — an unofficial, non-commercial open-source
   companion app for Even Realities G2 smart glasses. Not affiliated with or
   endorsed by Even Realities, any government body, HeiGIT / openrouteservice or SK open API.

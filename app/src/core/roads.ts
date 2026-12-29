@@ -8,7 +8,7 @@
  *  - class: 1 motorway · 2 trunk · 3 primary · 4 secondary · 5 tertiary · 11~15 각 _link
  */
 import { haversineM, normalizeDeg } from './geo.ts'
-import { MAP_POLICY, SKETCH_SPAN_MAX_M, SKETCH_SPAN_MIN_M, ROUTE_SKETCH_SPAN_MAX_M, ROUTE_SKETCH_SPAN_MIN_M } from '../config.ts'
+import { MAP_POLICY, SKETCH_SPAN_MAX_M, SKETCH_SPAN_MIN_M, SKETCH_PASSED_TAIL_M, ROUTE_SKETCH_SPAN_MAX_M, ROUTE_SKETCH_SPAN_MIN_M } from '../config.ts'
 import type { RouteTracker, TrackerState } from './routing/tracker.ts'
 
 export const ROAD_TILE_DEG = 0.05
@@ -137,7 +137,7 @@ export interface SketchLine {
 }
 
 export interface SketchRouteOverlay {
-  /** 지나온 경로(현재 위치 투영점까지) — 밝기 7 · 2px */
+  /** 지나온 경로(현재 위치 투영점까지) — 밝기 7 · 2px. v0.9.6 — 현재 위치에서 거꾸로 25m 꼬리만 */
   passed: Array<[number, number]>
   /** 앞으로 갈 경로 — 밝기 15 · 3px + 검정 헤일로 1px + 진행 방향 쉐브론 절단 */
   ahead: Array<[number, number]>
@@ -481,6 +481,45 @@ export function routeSketchSpanForDistance(distanceM: number): number {
   return Math.round(raw / 50) * 50
 }
 
+/**
+ * v0.9.6 — 지나온 길(passed) 꼬리 자르기: 마지막 점(현재 위치·진행 지점)에서 거꾸로 maxM(m, 실제 지리 거리)까지만 남긴다.
+ *  · 픽셀 거리가 아니라 haversine 미터 누적으로 자르므로 줌/축척(heading-up·north-up·spanM)이 바뀌어도 꼬리 길이가 같다.
+ *  · 경로 전체(출발점부터)가 maxM 이내면 출발점까지 전부 유지한다.
+ *  · 잘리는 지점은 그 선분 위를 선형 보간해 정확히 maxM 이 되는 새 점으로 만든다.
+ *  · 길이 0(출발 직후 — 시작점과 현재 위치가 같음) 또는 점이 2개 미만이면 빈 배열(그릴 선 없음).
+ */
+export function trimPassedTail(
+  points: ReadonlyArray<{ lat: number; lon: number }>,
+  maxM: number = SKETCH_PASSED_TAIL_M,
+): Array<{ lat: number; lon: number }> {
+  const n = Array.isArray(points) ? points.length : 0
+  if (n < 2 || !(maxM > 0)) return []
+  const tail: Array<{ lat: number; lon: number }> = [{ lat: points[n - 1].lat, lon: points[n - 1].lon }]
+  let acc = 0
+  for (let i = n - 1; i > 0; i--) {
+    const b = points[i]
+    const a = points[i - 1]
+    if (!Number.isFinite(a.lat) || !Number.isFinite(a.lon) || !Number.isFinite(b.lat) || !Number.isFinite(b.lon)) break
+    const d = haversineM(a.lat, a.lon, b.lat, b.lon)
+    if (!(d > 0)) continue // 중복점 — 길이가 없으므로 건너뛴다
+    if (acc + d <= maxM) {
+      tail.push({ lat: a.lat, lon: a.lon })
+      acc += d
+      continue
+    }
+    const remaining = maxM - acc
+    if (remaining > 1e-6) {
+      const f = remaining / d // b 에서 a 쪽으로 remaining 만큼
+      tail.push({ lat: b.lat + (a.lat - b.lat) * f, lon: b.lon + (a.lon - b.lon) * f })
+      acc = maxM
+    }
+    break
+  }
+  if (!(acc > 0)) return [] // 0m — 그릴 선 없음
+  tail.reverse() // 출발 쪽(오래된 점) → 현재 위치 순
+  return tail
+}
+
 export interface RouteSketchOpts {
   center: { lat: number; lon: number }
   target?: { lat: number; lon: number } | null
@@ -551,7 +590,8 @@ export function buildRouteSketchModel(opts: RouteSketchOpts): SketchModel {
   }
   const pts = opts.tracker.points
   const seg = Math.max(0, Math.min(opts.state.segIndex, Math.max(0, pts.length - 2)))
-  const passedPts = [...pts.slice(0, seg + 1), opts.state.snapped]
+  // v0.9.6 — 지나온 길은 현재 위치(진행 지점)에서 거꾸로 25m 꼬리만 남긴다(앞으로 갈 경로 ahead 는 그대로)
+  const passedPts = trimPassedTail([...pts.slice(0, seg + 1), opts.state.snapped], SKETCH_PASSED_TAIL_M)
   const aheadPts = [opts.state.snapped, ...pts.slice(seg + 1)]
   const toPx = (arr: Array<{ lat: number; lon: number }>): Array<[number, number]> => arr.map((p) => proj(p.lat, p.lon))
   let nextTurn: [number, number] | null = null

@@ -206,6 +206,12 @@ export const MOVE_START_PROGRESS_MIN_M = 15
 export const SKETCH_SPAN_MIN_M = 300
 export const SKETCH_SPAN_MAX_M = 1000
 
+/**
+ * v0.9.6 — 지나온 길(passed) 꼬리 길이(m). 현재 위치(진행 지점)에서 거꾸로 실제 지리 거리 25m 까지만 남긴다.
+ * (픽셀 거리가 아니라 미터 기준 — 줌/축척이 바뀌어도 꼬리 길이가 일관된다. 시작점이 25m 이내면 시작점까지 전부 유지.)
+ */
+export const SKETCH_PASSED_TAIL_M = 25
+
 /** 롤백용 기능 플래그(v0.3.0 B안) — 기본 모두 true */
 export interface FeatureFlags {
   /** 이동 화면 큰 화살표 다이얼 + 분할 텍스트 레이아웃. false → v0.2.1 이동 화면(글리프 화살표 + 약도 중앙) */
@@ -248,7 +254,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.9.5'
+export const APP_VERSION = '0.9.6'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
