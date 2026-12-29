@@ -106,6 +106,12 @@ function fakeBridge() {
   return { bridge, calls, loc: (l: any) => locCb?.(l) }
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** v0.9.1 — OS 컨텍스트 메뉴 선택(itemID) — 경로 재탐색은 메뉴 2번에서만 */
+async function pickMenu(plugin: any, id: number): Promise<any> {
+  await sleep(5)
+  return plugin.handleEvent({ menuItemClickEvent: { itemID: id } })
+}
 const withAcc = (l: any) => (l && l.accuracy === undefined ? { ...l, accuracy: 8 } : l)
 const textOf = (spec: PageSpec, name: string): string => spec.texts.find((x) => x.name === name)?.content ?? ''
 
@@ -524,8 +530,8 @@ describe('v0.8.0 옵트인 자동 재탐색 — 3중 안전장치 (AutoRerouteGu
 
 // =========================================================================== 4. 플러그인 통합 — 배너·탭·더블탭·자동 재탐색 차단·카운터
 describe('v0.8.0 플러그인 통합 — 반자동 배너 · 자동 재탐색 기본 OFF/옵트인 · 제스처', () => {
-  it('버전 0.9.0 · 진단 카운터 초기값 0', () => {
-    expect(APP_VERSION).toBe('0.9.0')
+  it('버전 0.9.1 · 진단 카운터 초기값 0', () => {
+    expect(APP_VERSION).toBe('0.9.1')
     const d = createPluginDiag()
     expect(d.autoRerouteCount).toBe(0)
     expect(d.manualRerouteCount).toBe(0)
@@ -555,7 +561,7 @@ describe('v0.8.0 플러그인 통합 — 반자동 배너 · 자동 재탐색 �
     expect(diag.offRouteEvents).toBe(1)
     // 반자동 배너 문구 + 약도 픽셀(상단 반전 띠) + N 나침반 하향 + 복귀 점선
     const banner = s.plugin.snapshot().routeBanner
-    expect(banner).toMatch(/^경로 이탈 \d+m · 탭=재탐색$/)
+    expect(banner).toMatch(/^경로 이탈 \d+m · 메뉴=재탐색$/)
     const sketch = (s.plugin as any).sketch as SketchModel
     expect(sketch.banner).toBe(banner)
     expect(sketch.returnPoint).not.toBeNull()
@@ -565,14 +571,19 @@ describe('v0.8.0 플러그인 통합 — 반자동 배너 · 자동 재탐색 �
     for (let y = 0; y < 24; y++) for (let x = 0; x < 288; x++) if (img.pixels[y * 288 + x] === 0) bandZeros++
     expect(bandZeros).toBeGreaterThan(100)
     expect(img.pixels[(COMPASS_CY_BANNER - 6) * 288 + COMPASS_CX]).toBe(15) // N 나침반 배너 아래
-    // 화면 문구: 경로 이탈 상태 표시 + 탭 재탐색 · 더블탭 상세(경로 유지)
+    // 화면 문구: 경로 이탈 상태 표시 + 탭=방향 보기 고정 · 더블탭=뒤로(재탐색은 OS 메뉴에서만)
     const spec = s.plugin.buildSpec()
     expect(textOf(spec, 'dirState')).toBe('경로 탐색\n경로 이탈 · 재탐색')
-    expect(textOf(spec, 'hintMove')).toBe('탭: 재탐색 · 더블탭: 상세 (경로 유지)')
+    expect(textOf(spec, 'hintMove')).toBe('탭: 방향 보기 · 더블탭: 뒤로')
     expect(validateEvenHubPageContainer(toSdkPage(spec))).toEqual({ valid: true })
-    // 단일 탭 = 즉시 재탐색 (30초 간격 경과) — manualRerouteCount +1, 자동 카운터는 0
+    // v0.9.1 — 이탈 배너 중에도 단일 탭은 보기 전환 고정(오발 재탐색 0회)
     s.advance(31_000)
-    expect(await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('routed')
+    expect(await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('updated')
+    expect(s.calls).toHaveLength(1)
+    expect(s.plugin.snapshot().moveViewMode).toBe('direction')
+    expect(s.plugin.snapshot().manualRerouteCount).toBe(0)
+    // 재탐색은 OS 컨텍스트 메뉴 2번에서만 (30초 간격 경과) — manualRerouteCount +1, 자동 카운터는 0
+    expect(await pickMenu(s.plugin, 2)).toBe('routed')
     expect(s.calls).toHaveLength(2)
     expect(s.plugin.snapshot().manualRerouteCount).toBe(1)
     expect(s.plugin.snapshot().autoRerouteCount).toBe(0)
@@ -646,7 +657,7 @@ describe('v0.8.0 플러그인 통합 — 반자동 배너 · 자동 재탐색 �
     expect(s2.plugin.snapshot().autoRerouteCount).toBe(0)
   })
 
-  it('옵트인 ON 이어도 3회 상한에 닿으면 자동 호출을 멈추고 `자동 재탐색 3회 완료 · 탭=재탐색` 배너로 강등된다', async () => {
+  it('옵트인 ON 이어도 3회 상한에 닿으면 자동 호출을 멈추고 `자동 재탐색 3회 완료 · 메뉴=재탐색` 배너로 강등된다', async () => {
     const s = await setup({ autoReroute: true })
     await startRoute(s)
     expect(s.calls).toHaveLength(1)
@@ -679,19 +690,19 @@ describe('v0.8.0 플러그인 통합 — 반자동 배너 · 자동 재탐색 �
     expect(s.calls).toHaveLength(4) // 자동 3 + 초기 1 그대로
     expect(s.plugin.snapshot().autoRerouteCount).toBe(3)
     expect(s.plugin.snapshot().routeOffRoute).toBe(true)
-    expect(s.plugin.snapshot().routeBanner).toBe('자동 재탐색 3회 완료 · 탭=재탐색')
+    expect(s.plugin.snapshot().routeBanner).toBe('자동 재탐색 3회 완료 · 메뉴=재탐색')
     const sketch = (s.plugin as any).sketch as SketchModel
-    expect(sketch.banner).toBe('자동 재탐색 3회 완료 · 탭=재탐색')
-    // 반자동 강등 — 30초 이상 지난 뒤 탭하면 수동 재탐색이 그대로 동작한다(수동 예산 미소진)
+    expect(sketch.banner).toBe('자동 재탐색 3회 완료 · 메뉴=재탐색')
+    // 반자동 강등 — 30초 이상 지난 뒤 OS 메뉴 2번으로 수동 재탐색이 그대로 동작한다(수동 예산 미소진)
     s.advance(31_000)
-    expect(await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('routed')
+    expect(await pickMenu(s.plugin, 2)).toBe('routed')
     expect(s.calls).toHaveLength(5)
     expect(s.plugin.snapshot().manualRerouteCount).toBe(1)
     expect(s.manager.manualReroutesUsed()).toBe(1)
     expect(totalSteps).toBeGreaterThan(0)
   })
 
-  it('재탐색 중 문구 — 요청 중에는 `재탐색 중 · 더블탭: 상세 (경로 유지)` 와 경로 유지', async () => {
+  it('재탐색 중 문구 — 요청 중에는 `재탐색 중 · 더블탭: 뒤로` 와 경로 유지', async () => {
     let release!: (r: RouteResult) => void
     const s = await setup({ autoReroute: false })
     // 두 번째 요청만 지연시킨다
@@ -706,11 +717,11 @@ describe('v0.8.0 플러그인 통합 — 반자동 배너 · 자동 재탐색 �
     expect(s.calls).toHaveLength(1)
     s.advance(31_000)
     s.manager.invalidateCache() // 캐시 적중이 아닌 실제 재요청이 되도록
-    const pending = s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
+    const pending = s.plugin.handleEvent({ menuItemClickEvent: { itemID: 2 } })
     await sleep(10)
     expect(s.plugin.snapshot().routeStatus).toBe('requesting')
     const spec = s.plugin.buildSpec()
-    expect(textOf(spec, 'hintMove')).toBe('재탐색 중 · 더블탭: 상세 (경로 유지)')
+    expect(textOf(spec, 'hintMove')).toBe('재탐색 중 · 더블탭: 뒤로')
     expect(textOf(spec, 'dirState')).toContain('재탐색 중…')
     expect(s.plugin.snapshot().routeActive).toBe(true) // 기존 경로 유지
     release(syntheticRoute({ origin: [0, 0], destination: F1_COORD.map(Number) as unknown as Coord }))
@@ -740,31 +751,42 @@ describe('v0.8.0 i18n — 이탈 배너 · 자동 재탐색 상한 · 이동 화
       expect(b).toContain('40m')
       expect(b).not.toContain('{dist}')
     }
-    expect(t('ko', 'routeBanner', { dist: '40m' })).toBe('경로 이탈 40m · 탭=재탐색')
-    expect(t('ko', 'routeBannerLimit')).toBe('자동 재탐색 3회 완료 · 탭=재탐색')
+    expect(t('ko', 'routeBanner', { dist: '40m' })).toBe('경로 이탈 40m · 메뉴=재탐색')
+    expect(t('ko', 'routeBannerLimit')).toBe('자동 재탐색 3회 완료 · 메뉴=재탐색')
   })
 
-  it('시작 지시 #55511 — hintMoveRoute · hintMoveRouteStart 에 `더블탭: 상세` 를 정확히 적는다(5개 국어)', () => {
-    expect(t('ko', 'hintMoveRoute')).toBe('탭: 재탐색 · 더블탭: 상세 (경로 유지)')
-    expect(t('ko', 'hintMoveRouteStart')).toBe('탭: 경로 탐색 · 더블탭: 상세')
-    expect(t('en', 'hintMoveRoute')).toBe('Tap: reroute · Double-tap: details (route kept)')
-    expect(t('en', 'hintMoveRouteStart')).toBe('Tap: find route · Double-tap: details')
-    expect(t('ja', 'hintMoveRoute')).toBe('タップ: 再検索 · ダブルタップ: 詳細 (経路維持)')
-    expect(t('ja', 'hintMoveRouteStart')).toBe('タップ: ルート検索 · ダブルタップ: 詳細')
-    expect(t('zh-Hans', 'hintMoveRoute')).toBe('点按: 重新搜索 · 双击: 详情 (保留路线)')
-    expect(t('zh-Hans', 'hintMoveRouteStart')).toBe('点按: 搜索路线 · 双击: 详情')
-    expect(t('zh-Hant', 'hintMoveRoute')).toBe('點按: 重新搜尋 · 雙擊: 詳情 (保留路線)')
-    expect(t('zh-Hant', 'hintMoveRouteStart')).toBe('點按: 搜尋路線 · 雙擊: 詳情')
-    // 더블탭은 앱 종료가 아니라 `상세`(요청 중에는 `뒤로`) — 5개 국어 모두 종료 문구가 아니다
+  it('v0.9.1 — 이동 화면 힌트 통일: `더블탭: 뒤로` · 경로 보행 중 탭은 보기 전환(방향 ↔ 지도) — 5개 국어', () => {
+    expect(t('ko', 'hintMoveRoute')).toBe('탭: 방향 보기 · 더블탭: 뒤로')
+    expect(t('ko', 'hintMoveRouteDirection')).toBe('탭: 지도 보기 · 더블탭: 뒤로')
+    expect(t('ko', 'hintMoveRouteStart')).toBe('탭: 경로 탐색 · 더블탭: 뒤로')
+    expect(t('ko', 'hintMove')).toBe('탭: 키 안내 · 더블탭: 뒤로')
+    expect(t('ko', 'hintMoveRerouting')).toBe('재탐색 중 · 더블탭: 뒤로')
+    expect(t('ko', 'hintMoveArrived')).toBe('도착 · 더블탭: 뒤로')
+    expect(t('ko', 'hintMoveRetry')).toBe('탭: 재시도 · 더블탭: 뒤로')
+    expect(t('ko', 'routeTmapAbroadHint')).toBe('ORS 또는 직선 안내 · 더블탭: 뒤로')
+    expect(t('en', 'hintMoveRoute')).toBe('Tap: direction view · Double-tap: back')
+    expect(t('en', 'hintMoveRouteDirection')).toBe('Tap: map view · Double-tap: back')
+    expect(t('en', 'hintMoveRouteStart')).toBe('Tap: find route · Double-tap: back')
+    expect(t('ja', 'hintMoveRoute')).toBe('タップ: 方向表示 · ダブルタップ: 戻る')
+    expect(t('ja', 'hintMoveRouteDirection')).toBe('タップ: 地図表示 · ダブルタップ: 戻る')
+    expect(t('ja', 'hintMoveRouteStart')).toBe('タップ: ルート検索 · ダブルタップ: 戻る')
+    expect(t('zh-Hans', 'hintMoveRoute')).toBe('点按: 方向视图 · 双击: 返回')
+    expect(t('zh-Hans', 'hintMoveRouteDirection')).toBe('点按: 地图视图 · 双击: 返回')
+    expect(t('zh-Hans', 'hintMoveRouteStart')).toBe('点按: 搜索路线 · 双击: 返回')
+    expect(t('zh-Hant', 'hintMoveRoute')).toBe('點按: 方向檢視 · 雙擊: 返回')
+    expect(t('zh-Hant', 'hintMoveRouteDirection')).toBe('點按: 地圖檢視 · 雙擊: 返回')
+    expect(t('zh-Hant', 'hintMoveRouteStart')).toBe('點按: 搜尋路線 · 雙擊: 返回')
+    // 더블탭은 앱 종료가 아니라 `뒤로` — 5개 국어 모두 종료 문구가 아니다
     for (const lang of SUPPORTED_LANGUAGES) {
-      expect(t(lang, 'hintMoveRoute')).not.toMatch(/종료|exit|終了|退出|結束/i)
-      expect(t(lang, 'hintMoveRouteStart')).not.toMatch(/종료|exit|終了|退出|結束/i)
+      for (const k of ['hintMove', 'hintMoveRoute', 'hintMoveRouteDirection', 'hintMoveRouteStart', 'hintMoveRerouting', 'hintMoveArrived', 'hintMoveRetry', 'routeTmapAbroadHint'] as const) {
+        expect(t(lang, k), `${lang}.${k}`).not.toMatch(/종료|exit|終了|退出|結束/i)
+      }
     }
   })
 
   it('모든 이동 화면 힌트에 더블탭 안내가 있고 5개 국어 모두 572px 이내 · 잘림 0', () => {
     const keys: MessageKey[] = [
-      'hintMove', 'hintMoveRoute', 'hintMoveRouteStart', 'hintMoveRequesting', 'hintMoveRerouting',
+      'hintMove', 'hintMoveRoute', 'hintMoveRouteDirection', 'hintMoveRouteStart', 'hintMoveRequesting', 'hintMoveRerouting',
       'hintMoveArrived', 'hintMoveRetry', 'routeTmapAbroadHint',
     ]
     const doubleTap: Record<string, RegExp> = {

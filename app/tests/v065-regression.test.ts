@@ -155,6 +155,12 @@ function fakeBridge(opts: { locResponse?: any } = {}) {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** v0.9.1 — OS 컨텍스트 메뉴 선택(itemID) — 경로 재탐색은 메뉴 2번에서만 */
+async function pickMenu(plugin: any, id: number) {
+  await sleep(5)
+  return plugin.handleEvent({ menuItemClickEvent: { itemID: id } })
+}
 const withAcc = (l: any) => (l && l.accuracy === undefined ? { ...l, accuracy: 8 } : l)
 
 const textOf = (spec: PageSpec, name: string): string => spec.texts.find((x) => x.name === name)?.content ?? ''
@@ -567,7 +573,7 @@ describe('v0.6.5 openMove · 재탐색 — 최신 위치를 먼저 시도', () =
     await sleep(5)
     const p6 = east(6)
     s.fb.setLocResponse({ latitude: p6.latitude, longitude: p6.longitude, heading: 90, timestamp: s.nowMs() })
-    expect(await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('routed')
+    expect(await pickMenu(s.plugin, 2)).toBe('routed')
     expect(s.calls).toHaveLength(2)
     expect(s.calls[1].req.origin[0]).toBeCloseTo(p6.longitude, 6)
     expect(s.calls[1].req.origin[1]).toBeCloseTo(p6.latitude, 6)
@@ -589,7 +595,7 @@ describe('v0.6.5 openMove · 재탐색 — 최신 위치를 먼저 시도', () =
     s.fb.bridge.getAppLocation = async () => {
       throw new Error('location bridge down')
     }
-    expect(await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('routed')
+    expect(await pickMenu(s.plugin, 2)).toBe('routed')
     expect(s.calls).toHaveLength(2)
     // 최신 조회는 실패했으니 마지막으로 받은 푸시를 반영한 추정 위치(EMA α 0.65 — p6 에서 2m 안쪽)를 출발지로 쓴다
     expect(haversineM(BASE.lat, BASE.lon, s.calls[1].req.origin[1], s.calls[1].req.origin[0])).toBeGreaterThan(1)

@@ -266,10 +266,10 @@ describe('제스처 계약 v1 — 순수 규칙·메뉴 선언', () => {
       [{ kind: 'list', expanded: false }, ['새로고침', '5km 확장 검색']],
       [{ kind: 'list', expanded: true }, ['새로고침']],
       [{ kind: 'detail' }, ['목록으로', '이동 시작', '도보 경로 시작']],
-      [{ kind: 'move-straight', hasKey: false }, ['상세로', '직선 재탐색', '키 설정 안내']],
-      [{ kind: 'move-straight', hasKey: true }, ['상세로', '경로 탐색', '직선 재탐색']],
+      [{ kind: 'move-straight', hasKey: false }, ['뒤로', '직선 재탐색', '키 설정 안내']],
+      [{ kind: 'move-straight', hasKey: true }, ['뒤로', '경로 탐색', '직선 재탐색']],
       [{ kind: 'move-requesting' }, ['요청 취소']],
-      [{ kind: 'move-route', arrived: false }, ['상세로', '경로 재탐색', '직선으로 전환']],
+      [{ kind: 'move-route', arrived: false }, ['뒤로', '경로 재탐색', '상세', '새로고침']],
       [{ kind: 'move-route', arrived: true }, ['직선으로 전환']],
       [{ kind: 'move-fallback' }, ['재시도', '직선 유지']],
     ]
@@ -341,28 +341,38 @@ describe('제스처 계약 v1 — 플러그인 화면 전이(탭·더블탭·롱
     expect(s.plugin.snapshot().view).toBe('detail')
   })
 
-  it('이동(직선·키 있음) 탭 = 길 따라 시작(도보 경로 요청) — 이후 탭 = 수동 재탐색', async () => {
+  it('이동(직선·키 있음) 탭 = 길 따라 시작(도보 경로 요청) — 이후 탭은 보기 전환(재탐색은 메뉴에서만)', async () => {
     const s = await setup()
     await toMove(s.plugin)
-    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:경로 탐색', '3:직선 재탐색'])
-    expect(hintText(s.plugin.buildSpec())).toBe('탭: 경로 탐색 · 더블탭: 상세')
+    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:뒤로', '2:경로 탐색', '3:직선 재탐색'])
+    expect(hintText(s.plugin.buildSpec())).toBe('탭: 경로 탐색 · 더블탭: 뒤로')
     expect(await tap(s.plugin)).toBe('routed')
     expect(s.calls).toHaveLength(1)
     expect(s.plugin.snapshot().moveMode).toBe('route')
-    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:경로 재탐색', '3:직선으로 전환'])
-    expect(hintText(s.plugin.buildSpec())).toBe('탭: 재탐색 · 더블탭: 상세 (경로 유지)')
+    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:뒤로', '2:경로 재탐색', '3:상세', '4:새로고침'])
+    expect(hintText(s.plugin.buildSpec())).toBe('탭: 방향 보기 · 더블탭: 뒤로')
 
-    // 30초 쿨다운 + 35m 이동(캐시 밖) 뒤 탭 = 수동 재탐색(여정당 3회 제한 유지)
+    // v0.9.1 — 30초 쿨다운 + 35m 이동 뒤에도 단일 탭은 보기 전환 고정(도보 API 호출 0)
     const moved = offset(BASE.lat, BASE.lon, 35, 0)
     s.fb.loc({ latitude: moved[1], longitude: moved[0], heading: 90, timestamp: s.nowMs() })
     await sleep(12)
     s.advance(31_000)
-    expect(await tap(s.plugin)).toBe('routed')
+    expect(await tap(s.plugin)).toBe('updated')
+    expect(s.calls).toHaveLength(1)
+    expect(s.plugin.snapshot().moveViewMode).toBe('direction')
+    expect(hintText(s.plugin.buildSpec())).toBe('탭: 지도 보기 · 더블탭: 뒤로')
+    expect(await tap(s.plugin)).toBe('updated')
+    expect(s.plugin.snapshot().moveViewMode).toBe('map')
+    expect(hintText(s.plugin.buildSpec())).toBe('탭: 방향 보기 · 더블탭: 뒤로')
+    expect(s.calls).toHaveLength(1)
+
+    // 재탐색은 OS 컨텍스트 메뉴 2번에서만 — 여정당 3회 제한 유지
+    expect(await menu(s.plugin, 2)).toBe('routed')
     expect(s.calls).toHaveLength(2)
     expect(s.manager.manualReroutesUsed()).toBe(1)
   })
 
-  it('이동(길 따라) 도착 — 탭 무시, 메뉴는 [직선으로 전환] 하나, 힌트 `도착 · 더블탭: 상세`', async () => {
+  it('이동(길 따라) 도착 — 탭 무시, 메뉴는 [직선으로 전환] 하나, 힌트 `도착 · 더블탭: 뒤로`', async () => {
     const s = await setup()
     await toMove(s.plugin)
     await tap(s.plugin)
@@ -378,7 +388,7 @@ describe('제스처 계약 v1 — 플러그인 화면 전이(탭·더블탭·롱
     expect(s.plugin.snapshot().routeArrived).toBe(true)
     const spec = s.plugin.buildSpec()
     expect(menuOf(spec)).toEqual(['1:직선으로 전환'])
-    expect(hintText(spec)).toBe('도착 · 더블탭: 상세')
+    expect(hintText(spec)).toBe('도착 · 더블탭: 뒤로')
     expectValidPayload(spec)
     const callsBefore = s.calls.length
     expect(await tap(s.plugin)).toBe('ignored') // 도착 후 탭 무시(불필요한 API 호출 없음)
@@ -407,7 +417,7 @@ describe('제스처 계약 v1 — 플러그인 화면 전이(탭·더블탭·롱
     expect(await menu(s.plugin, 1)).toBe('cancelled')
     expect(s.plugin.snapshot().view).toBe('move')
     expect(s.plugin.snapshot().routeStatus).toBe('idle')
-    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:경로 탐색', '3:직선 재탐색'])
+    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:뒤로', '2:경로 탐색', '3:직선 재탐색'])
     rel.fn?.(syntheticRoute({ origin: [BASE.lon, BASE.lat], destination: [F1.lon, F1.lat] }))
     expect(await p).toBe('ignored')
     expect(s.plugin.snapshot().moveMode).toBe('straight') // 늦은 응답은 쓰지 않는다
@@ -436,7 +446,7 @@ describe('제스처 계약 v1 — 플러그인 화면 전이(탭·더블탭·롱
     expect(s.plugin.snapshot().routeStatus).toBe('fallback')
     let spec = s.plugin.buildSpec()
     expect(menuOf(spec)).toEqual(['1:재시도', '2:직선 유지'])
-    expect(hintText(spec)).toBe('탭: 재시도 · 더블탭: 상세')
+    expect(hintText(spec)).toBe('탭: 재시도 · 더블탭: 뒤로')
     expectValidPayload(spec)
 
     // 메뉴 `직선 유지` — 실패 안내를 닫고 직선 방향 안내로 복귀(API 호출 0)
@@ -446,8 +456,8 @@ describe('제스처 계약 v1 — 플러그인 화면 전이(탭·더블탭·롱
     expect(s.plugin.snapshot().routeFallbackKind).toBeNull()
     expect(s.calls).toHaveLength(callsBefore)
     spec = s.plugin.buildSpec()
-    expect(menuOf(spec)).toEqual(['1:상세로', '2:경로 탐색', '3:직선 재탐색'])
-    expect(hintText(spec)).toBe('탭: 경로 탐색 · 더블탭: 상세')
+    expect(menuOf(spec)).toEqual(['1:뒤로', '2:경로 탐색', '3:직선 재탐색'])
+    expect(hintText(spec)).toBe('탭: 경로 탐색 · 더블탭: 뒤로')
   })
 
   it('롱프레스(9·10)·스크롤(1·2)·IMU(8)는 기록만 하고 아무 행동도 하지 않는다', async () => {
@@ -562,11 +572,11 @@ describe('제스처 계약 v1 — 메뉴 항목별 행동', () => {
     expect(s.plugin.snapshot().entries).toBe(1)
   })
 
-  it('이동(직선·키 없음) 메뉴 — 1 상세로 · 2 직선 재탐색(로컬 재계산, API 0) · 3 키 설정 안내', async () => {
+  it('이동(직선·키 없음) 메뉴 — 1 뒤로 · 2 직선 재탐색(로컬 재계산, API 0) · 3 키 설정 안내', async () => {
     const s = await setup({ key: null })
     await toMove(s.plugin)
-    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:직선 재탐색', '3:키 설정 안내'])
-    expect(hintText(s.plugin.buildSpec())).toBe('탭: 키 안내 · 더블탭: 상세')
+    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:뒤로', '2:직선 재탐색', '3:키 설정 안내'])
+    expect(hintText(s.plugin.buildSpec())).toBe('탭: 키 안내 · 더블탭: 뒤로')
     expectValidPayload(s.plugin.buildSpec())
 
     expect(await menu(s.plugin, 2)).toBe('updated')
@@ -582,16 +592,16 @@ describe('제스처 계약 v1 — 메뉴 항목별 행동', () => {
     // 2 직선 유지 → 직선·키 없음 상태로 복귀
     expect(await menu(s.plugin, 2)).toBe('updated')
     expect(s.plugin.snapshot().routeStatus).toBe('idle')
-    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:직선 재탐색', '3:키 설정 안내'])
-    // 1 상세로
+    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:뒤로', '2:직선 재탐색', '3:키 설정 안내'])
+    // 1 뒤로
     expect(await menu(s.plugin, 1)).toBe('back')
     expect(s.plugin.snapshot().view).toBe('detail')
   })
 
-  it('이동(직선·키 있음) 메뉴 — 1 상세로 · 2 길 따라 시작 · 3 직선 재탐색', async () => {
+  it('이동(직선·키 있음) 메뉴 — 1 뒤로 · 2 길 따라 시작 · 3 직선 재탐색', async () => {
     const s = await setup()
     await toMove(s.plugin)
-    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:경로 탐색', '3:직선 재탐색'])
+    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:뒤로', '2:경로 탐색', '3:직선 재탐색'])
     expect(await menu(s.plugin, 3)).toBe('updated')
     expect(s.calls).toHaveLength(0)
     expect(s.plugin.snapshot().view).toBe('move')
@@ -603,12 +613,12 @@ describe('제스처 계약 v1 — 메뉴 항목별 행동', () => {
     expect(s.plugin.snapshot().view).toBe('detail')
   })
 
-  it('이동(길 따라·이동/이탈) 메뉴 — 1 상세로 · 2 경로 재탐색(3회 제한 유지) · 3 직선으로 전환', async () => {
+  it('이동(길 따라·이동/이탈) 메뉴 — 1 뒤로 · 2 경로 재탐색(3회 제한 유지) · 3 상세 · 4 새로고침', async () => {
     const s = await setup()
     await toMove(s.plugin)
     await tap(s.plugin)
     expect(s.calls).toHaveLength(1)
-    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:경로 재탐색', '3:직선으로 전환'])
+    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:뒤로', '2:경로 재탐색', '3:상세', '4:새로고침'])
 
     // 2 경로 재탐색 — 위치를 35m 옮기고 쿨다운(30초) 뒤 1회, 여정당 3회 제한 유지
     const moved = offset(BASE.lat, BASE.lon, 35, 0)
@@ -619,14 +629,16 @@ describe('제스처 계약 v1 — 메뉴 항목별 행동', () => {
     expect(s.calls).toHaveLength(2)
     expect(s.manager.manualReroutesUsed()).toBe(1)
 
-    // 3 직선으로 전환 — 대상 유지, 직선 안내로 복귀(추가 API 0)
-    expect(await menu(s.plugin, 3)).toBe('switched')
-    expect(s.plugin.snapshot().view).toBe('move')
-    expect(s.plugin.snapshot().moveMode).toBe('straight')
-    expect(s.plugin.snapshot().routeStatus).toBe('idle')
+    // 4 새로고침 — 위치·약도만 갱신, 도보 API 0회
+    expect(await menu(s.plugin, 4)).toBe('updated')
     expect(s.calls).toHaveLength(2)
-    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:경로 탐색', '3:직선 재탐색'])
-    expect(hintText(s.plugin.buildSpec())).toBe('탭: 경로 탐색 · 더블탭: 상세')
+    expect(s.plugin.snapshot().view).toBe('move')
+    expect(s.plugin.snapshot().moveMode).toBe('route')
+
+    // 3 상세 — 시설 상세 화면으로(한 단계 뒤로 · 경로 유지)
+    expect(await menu(s.plugin, 3)).toBe('back')
+    expect(s.plugin.snapshot().view).toBe('detail')
+    expect(s.plugin.snapshot().routeActive).toBe(true)
   })
 
   it('이동(길 따라·도착) 메뉴 [1 직선으로 전환] → 직선 안내 복귀, 도착 상태 초기화', async () => {
@@ -645,7 +657,7 @@ describe('제스처 계약 v1 — 메뉴 항목별 행동', () => {
     expect(await menu(s.plugin, 1)).toBe('switched')
     expect(s.plugin.snapshot().moveMode).toBe('straight')
     expect(s.plugin.snapshot().routeStatus).toBe('idle')
-    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:상세로', '2:경로 탐색', '3:직선 재탐색'])
+    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:뒤로', '2:경로 탐색', '3:직선 재탐색'])
   })
 
   it('메뉴 선택은 현재 화면의 itemID 와 다시 대조한다 — 없는 ID·다른 화면 ID 는 무시', async () => {
@@ -768,7 +780,7 @@ describe('제스처 계약 v1 — 종료 대화상자·수명 가드·menuObject
     const menus = s.fb.calls.rebuild.map((r: any) => r.menuObject.menuItems.map((m: any) => `${m.itemID}:${m.itemName}`))
     expect(menus[0]).toEqual(['1:새로고침', '2:5km 확장 검색']) // 목록
     expect(menus).toContainEqual(['1:목록으로', '2:이동 시작', '3:도보 경로 시작']) // 상세
-    expect(menus).toContainEqual(['1:상세로', '2:경로 탐색', '3:직선 재탐색']) // 이동(직선·키 있음)
+    expect(menus).toContainEqual(['1:뒤로', '2:경로 탐색', '3:직선 재탐색']) // 이동(직선·키 있음)
     expect(menus.at(-1)).toEqual(['1:새로고침', '2:5km 확장 검색']) // 다시 목록
   })
 
@@ -817,10 +829,10 @@ describe('제스처 계약 v1 — 종료 대화상자·수명 가드·menuObject
       list: '탭: 열기 · 더블탭: 종료',
       detail: '탭: 이동 · 더블탭: 뒤로',
       message: '탭: 다시 시도 · 더블탭: 종료',
-      straightNoKey: '탭: 키 안내 · 더블탭: 상세',
-      straightKey: '탭: 경로 탐색 · 더블탭: 상세',
+      straightNoKey: '탭: 키 안내 · 더블탭: 뒤로',
+      straightKey: '탭: 경로 탐색 · 더블탭: 뒤로',
       routing: '경로 요청 중 · 더블탭: 뒤로', // v0.7.0 — 탐색 중 더블탭 뒤로가기 표시
-      route: '탭: 재탐색 · 더블탭: 상세 (경로 유지)',
+      route: '탭: 방향 보기 · 더블탭: 뒤로',
     }
     for (const lang of ['ko', 'en', 'ja'] as const) {
       // 로딩

@@ -9,11 +9,13 @@
 import type { MessageKey } from '../i18n/index.ts'
 
 export type ToiletMenuAction =
-  | 'refresh' // 새로고침 (로딩·목록)
+  | 'refresh' // 새로고침 (로딩·목록·이동)
   | 'expand' // 5km 확장 검색
   | 'retry' // 다시 시도 (안내·오류) · 재시도 (폴백)
   | 'toList' // 목록으로 (상세)
   | 'toDetail' // 상세로 (이동)
+  | 'back' // v0.9.1 — 뒤로 (이동: 한 단계 뒤로 = 상세 화면, 경로 유지)
+  | 'detail' // v0.9.1 — 상세 (이동: 시설 상세 화면)
   | 'startMove' // 이동 시작 (상세)
   | 'walkRoute' // 도보 경로 시작 (상세 — 이동 후 바로 도보 경로 요청)
   | 'startRoute' // 경로 탐색 (이동 직선·키 있음)
@@ -69,12 +71,15 @@ export function contextMenuFor(state: ToiletMenuState): ToiletMenuItem[] {
       items = [{ action: 'cancelRoute', labelKey: 'menuCancelRoute' }]
       break
     case 'move-route':
+      // v0.9.1 — 경로 보행 중 메뉴 순서(4인 회의·브리프 정본): 뒤로 → 경로 재탐색 → 상세 → 새로고침.
+      //  재탐색은 여기서만 일어난다(단일 탭은 보기 전환 고정).
       items = state.arrived
         ? [{ action: 'toDirect', labelKey: 'menuToDirect' }]
         : [
-            { action: 'toDetail', labelKey: 'menuToDetail' },
+            { action: 'back', labelKey: 'menuBack' },
             { action: 'reroute', labelKey: 'menuReroute' },
-            { action: 'toDirect', labelKey: 'menuToDirect' },
+            { action: 'detail', labelKey: 'menuDetail' },
+            { action: 'refresh', labelKey: 'menuRefresh' },
           ]
       break
     case 'move-fallback':
@@ -86,12 +91,12 @@ export function contextMenuFor(state: ToiletMenuState): ToiletMenuItem[] {
     case 'move-straight':
       items = state.hasKey
         ? [
-            { action: 'toDetail', labelKey: 'menuToDetail' },
+            { action: 'back', labelKey: 'menuBack' },
             { action: 'startRoute', labelKey: 'menuStartRoute' },
             { action: 'refreshDirect', labelKey: 'menuRefreshDirect' },
           ]
         : [
-            { action: 'toDetail', labelKey: 'menuToDetail' },
+            { action: 'back', labelKey: 'menuBack' },
             { action: 'refreshDirect', labelKey: 'menuRefreshDirect' },
             { action: 'keyHelp', labelKey: 'menuKeyHelp' },
           ]

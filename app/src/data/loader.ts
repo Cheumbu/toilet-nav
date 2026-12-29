@@ -23,6 +23,7 @@ import {
   GEOINDEX_DEFAULT_FILE,
   HOST_TIMEOUT_MS,
   LAYER_PATHS,
+  MAP_POLICY,
   NEARBY_SEARCH_RADIUS_M,
   OFM_CACHE_LAYER,
   OFM_MAX_TILES,
@@ -43,10 +44,17 @@ import { haversineM, validLatLon } from '../core/geo.ts'
 import { BoundedLru } from '../core/lru.ts'
 import { decodePack, gunzipJson, type DecodedPack } from '../core/pack.ts'
 import {
-  bundleKeyForTile, linesAround, tileIndex, type RoadLine, type RoadsBundle, type RoadsManifest, type RoadsManifestBundle,
+  bundleKeyForTile, linesAround, tileIndex, type RoadLine, type RoadsBundle, type RoadsManifest, type RoadsManifestBundle, type SketchDetailSource,
 } from '../core/roads.ts'
 import { createLayerCache, type CacheLayer, type LayerCacheStore } from './cache.ts'
 import { parseGeoIndex, selectGeoPacks, type GeoIndex, type GeoPack } from './geoindex.ts'
+import {
+  DetailByteBudget,
+  mergeOfmDetailTiles,
+  parseOfmDetailTile,
+  emptyOfmDetailTile,
+  type OfmDetailTile,
+} from './ofm-detail.ts'
 import {
   OFM_DEFAULT_SPAN_M,
   clipRoadLinesToBbox,
@@ -214,6 +222,11 @@ export class ToiletDataLoader {
   private krBundleInflight = new Map<string, Promise<RoadsBundle | null>>()
   /** v0.6.2 — 저장된 주변 핀 타일 디코드 메모 LRU(핀|타일 키 → 도로선) */
   private localPinTileMemo: BoundedLru<string, RoadLine[]>
+  /** v0.9.1 — z14 상세 타일 디코드 세션 메모리(상한 8 MiB · 원본 바이트 기준 LRU) */
+  private detailTileMemo = new Map<string, OfmDetailTile>()
+  private detailMemoBudget = new DetailByteBudget(MAP_POLICY.sessionMemMaxBytes)
+  /** v0.9.1 — 상세 전용 캐시 레이어(`ofm-detail`) 논리 상한 6 MiB — 넘으면 오래된 키부터 지운다 */
+  private detailIdbBudget = new DetailByteBudget(MAP_POLICY.detailCacheMaxBytes)
 
   constructor(opts: LoaderOpts = {}) {
     this.sources = opts.sources ?? DATA_SOURCES
@@ -801,5 +814,97 @@ export class ToiletDataLoader {
       }
     }
     return null
+  }
+
+  // --------------------------------------------------------------------------- v0.9.1 z14 상세 약도(선택)
+  /** 진단용 — 상세 타일 캐시 규모 */
+  detailCacheStats(): { memoEntries: number; memoBytes: number; cacheBytes: number; memoMaxBytes: number; cacheMaxBytes: number } {
+    return {
+      memoEntries: this.detailTileMemo.size,
+      memoBytes: this.detailMemoBudget.bytes,
+      cacheBytes: this.detailIdbBudget.bytes,
+      memoMaxBytes: MAP_POLICY.sessionMemMaxBytes,
+      cacheMaxBytes: MAP_POLICY.detailCacheMaxBytes,
+    }
+  }
+
+  /** 상세 타일 1장 — 메모 LRU(8 MiB) → IndexedDB 상세 레이어(6 MiB) → · 저장소(네트워크). 실패는 null. */
+  private async fetchOfmDetailTile(
+    tile: OfmTile, template: string, deadline: number, signal?: AbortSignal,
+  ): Promise<OfmDetailTile | null> {
+    const key = `${tile.z}/${tile.x}/${tile.y}`
+    const memo = this.detailTileMemo.get(key)
+    if (memo) return memo
+    let bytes: Uint8Array | null = null
+    try {
+      bytes = await this.cache.get(MAP_POLICY.detailCacheLayer as CacheLayer, key)
+    } catch {
+      bytes = null
+    }
+    if (!bytes) {
+      const remaining = deadline - this.now()
+      if (remaining <= 0 || signal?.aborted) return null
+      const timeout = Math.min(this.hostTimeoutMs ?? HOST_TIMEOUT_MS, remaining)
+      try {
+        const res = await this.fetchWithTimeout(ofmTileUrl(template, tile.z, tile.x, tile.y), timeout, signal)
+        if (!res || !res.ok) return null
+        bytes = new Uint8Array(await res.arrayBuffer())
+      } catch {
+        return null
+      }
+      if (bytes.byteLength === 0) return null
+      // 상세 캐시 상한(6 MiB) — 넘으면 오래된 상세 키부터 지운다
+      for (const evict of this.detailIdbBudget.admit(key, bytes.byteLength)) {
+        try {
+          await this.cache.delete?.(MAP_POLICY.detailCacheLayer as CacheLayer, evict)
+        } catch {
+          /* 지우기 실패는 무시 */
+        }
+      }
+      try {
+        await this.cache.put(MAP_POLICY.detailCacheLayer as CacheLayer, key, bytes)
+      } catch {
+        /* 캐시 쓰기 실패는 무시 */
+      }
+    }
+    const parsed = parseOfmDetailTile(bytes, tile.z, tile.x, tile.y)
+    // 세션 메모리 상한(8 MiB) — 오래된 타일부터 버린다
+    for (const evict of this.detailMemoBudget.admit(key, bytes.byteLength)) this.detailTileMemo.delete(evict)
+    this.detailTileMemo.set(key, parsed)
+    return parsed
+  }
+
+  /**
+   * v0.9.1 — 현재 위치 주변 z14 상세 레이어(건물·골목·보행로·공원·라벨 후보).
+   *  · 상세 전용 제한 조회: z14 고정(allowZoom15=false) · bbox 교차 타일 최대 4장 · 동시 2 · 4s/15s 타임아웃.
+   *  · 실패·0건 → null(호출부는 기존 z13 · roads/kr 간선 약도를 그대로 유지한다 — 빈 화면 금지).
+   *  · 한국에서도 이 경로로 상세를 받아 기본 roads/kr 간선 위에 병행 합성한다(회의 핵심 결정).
+   */
+  async loadDetailSketchAround(
+    lat: number, lon: number, opts: { spanM?: number; signal?: AbortSignal } = {},
+  ): Promise<SketchDetailSource | null> {
+    const spanM = opts.spanM && Number.isFinite(opts.spanM) ? opts.spanM : OFM_DEFAULT_SPAN_M
+    const bbox = sketchBbox(lat, lon, spanM)
+    const z = MAP_POLICY.allowZoom15 ? Math.min(15, MAP_POLICY.detailZoom + 1) : MAP_POLICY.detailZoom
+    const tiles = tilesForBbox(bbox, z, MAP_POLICY.maxTiles)
+    if (tiles.length === 0) return null
+    const template = await this.resolveOfmTemplate(opts.signal)
+    const deadline = this.now() + (this.totalTimeoutMs ?? TOTAL_TIMEOUT_MS)
+    const results: OfmDetailTile[] = []
+    let idx = 0
+    const worker = async (): Promise<void> => {
+      while (idx < tiles.length) {
+        if (opts.signal?.aborted || this.now() > deadline) return
+        const tile = tiles[idx++]
+        const detail = await this.fetchOfmDetailTile(tile, template, deadline, opts.signal)
+        if (detail) results.push(detail)
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(MAP_POLICY.concurrency, tiles.length) }, () => worker()))
+    if (results.length === 0) return null
+    const merged = mergeOfmDetailTiles(results, bbox)
+    const empty =
+      merged.buildings.length === 0 && merged.parks.length === 0 && merged.water.length === 0 && merged.minor.length === 0 && !merged.label
+    return empty ? null : merged
   }
 }

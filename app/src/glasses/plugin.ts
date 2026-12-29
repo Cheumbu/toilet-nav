@@ -83,7 +83,7 @@ import { diagText } from '../diag-i18n.ts'
 import type { DisplayFacility } from '../core/dedupe.ts'
 import { arrivalState, bearingDeg, formatDistance, haversineM, headingIsFresh, smoothHeading } from '../core/geo.ts'
 import { sortByDistance, type NearbyFacility } from '../core/pack.ts'
-import { buildRouteSketchModel, buildSketchModel, routeSketchSpanForDistance, sketchSpanForDistance, type RoadLine, type SketchModel } from '../core/roads.ts'
+import { buildRouteSketchModel, buildSketchModel, routeSketchSpanForDistance, sketchSpanForDistance, type RoadLine, type SketchDetailSource, type SketchModel } from '../core/roads.ts'
 import { RoutingManager } from '../core/routing/manager.ts'
 import { AutoRerouteGuard } from '../core/routing/auto-reroute.ts'
 import { redactSecrets } from '../core/routing/redact.ts'
@@ -127,6 +127,8 @@ import {
   type RouteNoticeKind,
 } from './route-view.ts'
 import { renderSketchGray4, sketchRawBytes } from './sketch.ts'
+import { directionCardKey, directionCardRawBytes } from './direction-view.ts'
+import { resolveMoveInteraction, type MoveInteractionModel, type MoveViewMode } from './move-interaction.ts'
 import { guardText } from './text-guard.ts'
 import {
   LIST_Y,
@@ -199,6 +201,12 @@ export interface ToiletPluginDeps {
     lon: number,
     opts?: { spanM?: number; signal?: AbortSignal },
   ) => Promise<RoadLine[] | null>
+  /** v0.9.1 — z14 상세 레이어(건물·골목·공원·라벨). 없거나 실패 → 기존 간선 약도만(무중단 폴백) */
+  loadDetail?: (
+    lat: number,
+    lon: number,
+    opts?: { spanM?: number; signal?: AbortSignal },
+  ) => Promise<SketchDetailSource | null>
   lang?: string
   now?: () => Date
   imperial?: boolean
@@ -670,9 +678,19 @@ export class ToiletGlassesPlugin {
   private roadFetchSeq = 0
   private roadPendingKey = ''
   private roadAbort: AbortController | null = null
+  /** v0.9.1 — z14 상세 레이어(건물·골목·공원·라벨) — 기본 간선 약도 위에 병행 합성 */
+  private detailSource: SketchDetailSource | null = null
+  private detailTag = ''
+  private detailFetchSeq = 0
+  private detailPendingKey = ''
+  private detailAbort: AbortController | null = null
+  private detailCoverage: { lat: number; lon: number; spanM: number; fetchSpanM: number; key: string; tag: string } | null = null
   private dialModel: DialModel | null = null
   private prevArrowIndex: number | null = null
   private moveStartDistanceM: number | null = null
+  /** v0.9.1 — 경로 보행 중 우측 288×144 보기 모드(지도 ↔ 방향) · 상호작용 세대 */
+  private moveViewMode: MoveViewMode = 'map'
+  private interactionEpoch = 0
 
   // 도보 경로 모드(v0.4.0 BYOK)
   private routingSettings: RoutingSettingsStore
@@ -758,6 +776,34 @@ export class ToiletGlassesPlugin {
     })
   }
 
+  /**
+   * v0.9.1 — 이동 화면 입력 모델(힌트·배너·메뉴·탭의 단일 출처).
+   *  routeActive 는 moveSpec 과 같은 기준(경로 활성 + 경로 상태 존재)을 쓴다.
+   */
+  moveInteraction(): MoveInteractionModel {
+    const routeActive = this.routeActive() && this.routeState != null
+    return resolveMoveInteraction({
+      pageEpoch: this.pageEpoch,
+      interactionEpoch: this.interactionEpoch,
+      routeActive,
+      routeStatus: this.routeStatus,
+      arrived: this.routeState?.arrived === true,
+      offRoute: this.routeState?.offRoute === true,
+      autoLimitReached: this.autoRerouteActive() && this.autoGuard.limitReached,
+      routingAvailable: this.routingAvailable(),
+      viewMode: this.moveViewMode,
+      fallbackKind: this.routeFallbackKind,
+    })
+  }
+
+  /** 경로 보행 중(도착 전) 우측 288×144 영역이 `방향 보기` 로 전환됐는가 */
+  private directionViewActive(): boolean {
+    if (this.view !== 'move') return false
+    if (!this.routeActive() || this.routeState == null || this.routeState.arrived) return false
+    if (this.routeStatus === 'requesting') return false
+    return this.moveViewMode === 'direction' && this.dialModel != null
+  }
+
   snapshot() {
     return {
       view: this.view, created: this.created, locked: this.locked,
@@ -767,6 +813,15 @@ export class ToiletGlassesPlugin {
       displayedEntries: this.displayedEntries.length,
       pageEpoch: this.pageEpoch,
       sketchMode: this.sketch?.mode ?? null,
+      // v0.9.1 — 보기 전환(지도↔방향) · 입력 모델 · 상세 약도
+      moveViewMode: this.moveViewMode,
+      interactionEpoch: this.interactionEpoch,
+      moveInteraction: this.view === 'move' ? this.moveInteraction() : null,
+      detailTag: this.detailTag,
+      detailBuildings: this.sketch?.detail?.stats.buildingCount ?? 0,
+      detailMinorLines: this.sketch?.detail?.stats.minorLines ?? 0,
+      detailLabel: this.sketch?.detail?.label?.text ?? null,
+      detailParkCount: this.sketch?.detail?.stats.parkCount ?? 0,
       messageLines: this.messageLines(),
       lastKind: this.lastSpec?.kind ?? null,
       region: this.region, expanded: this.expanded, searchRadiusM: this.searchRadiusM,
@@ -1793,14 +1848,18 @@ export class ToiletGlassesPlugin {
 
   /**
    * v0.8.0 A안 — 이탈 중 상단 반전 띠 배너 문구(없으면 null).
-   *  · 반자동: `경로 이탈 40m · 탭=재탐색` (거리는 100m 미만 5m · 이상 10m 단위로 양자화)
-   *  · 자동 재탐색 3회 상한 도달 뒤 반자동 강등: `자동 재탐색 3회 완료 · 탭=재탐색`
+   * v0.9.1 — 문구의 출처도 MoveInteractionModel.bannerKey 다(힌트·메뉴·동작과 100% 정합):
+   *  · 반자동: `경로 이탈 40m · 메뉴=재탐색` (단일 탭은 보기 전환 고정 · 재탐색은 OS 메뉴에서만)
+   *  · 자동 재탐색 3회 상한 도달 뒤: `자동 재탐색 3회 완료 · 메뉴=재탐색`
+   * 거리는 100m 미만 5m · 이상 10m 단위로 양자화한다.
    */
   private offRouteBannerText(): string | null {
-    if (this.view !== 'move' || !this.routeActive() || !this.routeState?.offRoute) return null
+    if (this.view !== 'move') return null
+    const key = this.moveInteraction().bannerKey
+    if (!key) return null
     const l = this.langOf()
-    if (this.autoRerouteActive() && this.autoGuard.limitReached) return t(l, 'routeBannerLimit')
-    const raw = this.routeState.offRouteDistanceM ?? 0
+    if (key === 'routeBannerLimit') return t(l, key)
+    const raw = this.routeState?.offRouteDistanceM ?? 0
     const q = !Number.isFinite(raw) || raw <= 0 ? 0 : raw < 100 ? Math.max(5, Math.round(raw / 5) * 5) : Math.round(raw / 10) * 10
     const dist = formatDistance(q, { accuracyM: 0, imperial: this.deps.imperial === true })
     return t(l, 'routeBanner', { dist })
@@ -1901,9 +1960,10 @@ export class ToiletGlassesPlugin {
     return 'retried'
   }
 
-  /** 새로고침 — 목록·로딩·안내 화면에서 현재 위치·반경 그대로 다시 불러온다. */
+  /** 새로고침 — 목록·로딩·이동 화면에서 현재 위치·반경 그대로 다시 불러온다. */
   async refresh(): Promise<PluginEventResult> {
     if (this.view === 'message') return this.retryOnly()
+    if (this.view === 'move') return this.refreshMove()
     if (this.view !== 'list' && this.view !== 'loading') return 'ignored'
     if (!(await this.ensureLocation())) {
       if (this.view === 'loading') return 'ignored'
@@ -1922,6 +1982,18 @@ export class ToiletGlassesPlugin {
   async retry(): Promise<PluginEventResult> {
     if (this.view === 'message' && this.messageAction === 'expand' && !this.expanded) return this.expandSearch()
     return this.retryOnly()
+  }
+
+  /**
+   * v0.9.1 — 이동 화면 새로고침(OS 메뉴 4번째 슬롯): 현재 위치를 한 번 다시 읽어 앵커·약도·표시를 갱신한다.
+   *  도보 경로 API 호출은 0회(재탐색이 아니다 — 경로가 있으면 그대로 둔다).
+   */
+  private async refreshMove(): Promise<PluginEventResult> {
+    if (this.view !== 'move') return 'ignored'
+    await this.refreshLocationFromBridge('manual', MOVE_LOCATION_POLL_TIMEOUT_MS)
+    await this.updateNavigation(this.now().getTime(), { forceAnchor: true })
+    await this.renderPage()
+    return 'updated'
   }
 
   /** v0.5.4 BUG-10 — 열 인덱스는 항상 화면에 그린 스냅샷(displayedEntries)으로 푼다 */
@@ -1958,7 +2030,10 @@ export class ToiletGlassesPlugin {
       : this.scheduler.stableSpanForDistance(baseDistance, prevSpan)
     const covered = this.scheduler.roadCovers(this.roadCoverage, loc.latitude, loc.longitude, span, DATA_TAG)
     const lines: RoadLine[] | null = covered ? this.roadLines ?? null : null
-    const roadTag = covered && lines && lines.length > 0 ? `R${lines.length}` : 'D'
+    // v0.9.1 — 상세 약도(건물·골목·공원·라벨)는 기본 간선 위에 병행 합성한다(온라인 허용 + 상세 게이트)
+    const detailOk = this.detailEnabledAt(loc.latitude, loc.longitude)
+    const detailSrc = detailOk ? this.detailFor(loc.latitude, loc.longitude, span) : null
+    const roadTag = `${covered && lines && lines.length > 0 ? `R${lines.length}` : 'D'}${detailSrc ? this.detailCoverage?.tag ?? 'D' : 'D'}`
     const candidate: SketchAnchor = {
       lat: loc.latitude,
       lon: loc.longitude,
@@ -1980,6 +2055,25 @@ export class ToiletGlassesPlugin {
       this.rebuildSketchModel(lines)
     }
     if (!covered) this.requestRoadLines({ lat: loc.latitude, lon: loc.longitude }, span)
+    // 상세는 기본 간선을 먼저 그린 뒤 나중에 합성한다 — 실패해도 기존 약도가 그대로 남는다
+    if (detailOk && !detailSrc) this.requestDetail({ lat: loc.latitude, lon: loc.longitude }, span)
+  }
+
+  /** v0.9.1 — 상세 약도 허용 여부(코드 게이트 · 의존성 · 한국 병행 플래그) */
+  private detailEnabledAt(lat: number, lon: number): boolean {
+    if (this.flags.detailSketchV1 !== true) return false
+    if (typeof this.deps.loadDetail !== 'function') return false
+    if (isKorea(lat, lon) && this.flags.ofmDetailKoreaV1 !== true) return false
+    return true
+  }
+
+  /** 현재 위치·표시 폭에 상세 소스가 유효한가(요청 폭의 1.5배 커버리지 재사용 — 도로선과 같은 규칙) */
+  private detailFor(lat: number, lon: number, span: number): SketchDetailSource | null {
+    const c = this.detailCoverage
+    if (!c || !this.detailSource) return null
+    if (c.spanM !== span) return null
+    const reuse = Math.max(0, (c.fetchSpanM - span) / 2)
+    return haversineM(c.lat, c.lon, lat, lon) <= reuse ? this.detailSource : null
   }
 
   /** 현재 anchor(+최신 routeState 스냅샷)로 SketchModel 재생성 — tracker.update 는 하지 않는다 */
@@ -1988,6 +2082,7 @@ export class ToiletGlassesPlugin {
     const f = this.selectedFacility
     if (!anchor || !f) return
     const center = { lat: anchor.lat, lon: anchor.lon }
+    const detail = this.detailEnabledAt(anchor.lat, anchor.lon) ? this.detailFor(anchor.lat, anchor.lon, anchor.spanM) : null
     if (anchor.modal === 'route' && this.routeTracker && this.routeState) {
       this.sketch = buildRouteSketchModel({
         center,
@@ -2000,6 +2095,7 @@ export class ToiletGlassesPlugin {
         tracker: this.routeTracker,
         state: this.routeState,
         banner: anchor.bannerText ?? null,
+        detail,
       })
     } else {
       this.sketch = buildSketchModel({
@@ -2011,6 +2107,7 @@ export class ToiletGlassesPlugin {
         height: SKETCH_HEIGHT,
         spanM: anchor.spanM,
         headingDeg: anchor.headingDeg,
+        detail,
       })
     }
     this.sketchFacilityId = f.id
@@ -2065,13 +2162,66 @@ export class ToiletGlassesPlugin {
         const isRoute = this.moveMode === 'route' && this.routeTracker != null
         if (!anchor || anchor.modal !== (isRoute ? 'route' : 'straight')) return
         // 도로선만 교체 — 같은 기준점으로 약도만 다시 만든다(경로 추적기 update 없음 → fix 당 1회 계약 유지)
-        this.sketchAnchor = { ...anchor, roadTag: linesTag }
+        this.sketchAnchor = { ...anchor, roadTag: `${linesTag}${this.detailFor(anchor.lat, anchor.lon, anchor.spanM) ? this.detailCoverage?.tag ?? 'D' : 'D'}` }
         this.rebuildSketchModel(this.roadLines)
         void this.renderPage()
       })
   }
 
-  /** 진행 중인 도로선 요청 취소(화면을 떠날 때) */
+  /**
+   * v0.9.1 — z14 상세 레이어 비동기 요청(선택): 기본 간선 약도를 먼저 그린 뒤 나중에 합성한다.
+   *  · 실패·오프라인·0건 → null → 기존 roads/kr 또는 z13 약도를 그대로 유지(무중단 폴백).
+   *  · 요청 세대·AbortSignal·pageEpoch 3중 검사(roadLines 와 같은 규칙).
+   */
+  private requestDetail(center: { lat: number; lon: number }, span: number): void {
+    const load = this.deps.loadDetail
+    if (!load) return
+    const key = this.scheduler.roadDataKey(center.lat, center.lon, span, DATA_TAG)
+    if (this.detailPendingKey === key) return
+    const fetchSpan = this.scheduler.roadFetchSpan(span)
+    const seq = ++this.detailFetchSeq
+    const epoch = this.pageEpoch
+    this.detailPendingKey = key
+    try {
+      this.detailAbort?.abort()
+    } catch {
+      /* ignore */
+    }
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null
+    this.detailAbort = ctrl
+    const opts: { spanM?: number; signal?: AbortSignal } = { spanM: fetchSpan }
+    if (ctrl) opts.signal = ctrl.signal
+    void Promise.resolve()
+      .then(() => load(center.lat, center.lon, opts))
+      .catch(() => null)
+      .then((source) => {
+        if (ctrl?.signal.aborted) return
+        if (seq !== this.detailFetchSeq) return
+        if (epoch !== this.pageEpoch) return
+        this.detailPendingKey = ''
+        this.detailAbort = null
+        if (source && (source.buildings.length > 0 || source.minor.length > 0 || source.parks.length > 0 || source.water.length > 0 || source.label)) {
+          this.detailSource = source
+          this.detailTag = `${source.buildings.length}.${source.minor.length}.${source.parks.length}`
+          this.detailCoverage = { lat: center.lat, lon: center.lon, spanM: span, fetchSpanM: fetchSpan, key, tag: `G${this.detailTag}` }
+        } else {
+          this.detailSource = null
+          this.detailTag = ''
+          this.detailCoverage = { lat: center.lat, lon: center.lon, spanM: span, fetchSpanM: fetchSpan, key, tag: 'D' }
+        }
+        if (this.view !== 'move' || !this.selectedFacility || !this.navSnapshot) return
+        const anchor = this.sketchAnchor
+        if (!anchor) return
+        const isRoute = this.moveMode === 'route' && this.routeTracker != null
+        if (anchor.modal !== (isRoute ? 'route' : 'straight')) return
+        const baseTag = this.roadLines && this.roadLines.length > 0 ? `R${this.roadLines.length}` : (this.roadCoverage?.linesTag ?? 'D')
+        this.sketchAnchor = { ...anchor, roadTag: `${baseTag}${this.detailCoverage.tag}` }
+        this.rebuildSketchModel(this.roadLines ?? null)
+        void this.renderPage()
+      })
+  }
+
+  /** 진행 중인 도로선·상세 요청 취소(화면을 떠날 때) */
   private cancelRoadFetch(): void {
     this.roadFetchSeq++
     this.roadPendingKey = ''
@@ -2081,6 +2231,14 @@ export class ToiletGlassesPlugin {
       /* ignore */
     }
     this.roadAbort = null
+    this.detailFetchSeq++
+    this.detailPendingKey = ''
+    try {
+      this.detailAbort?.abort()
+    } catch {
+      /* ignore */
+    }
+    this.detailAbort = null
   }
 
   private resetRouteState(): void {
@@ -2116,6 +2274,12 @@ export class ToiletGlassesPlugin {
     this.sketchKey = ''
     this.roadCoverage = null
     this.roadLines = null
+    // v0.9.1 — 상세 레이어·보기 모드도 이동 세션과 함께 초기화
+    this.detailSource = null
+    this.detailTag = ''
+    this.detailCoverage = null
+    this.detailPendingKey = ''
+    this.moveViewMode = 'map'
     this.engine.resetTrip('straight')
   }
 
@@ -2158,6 +2322,9 @@ export class ToiletGlassesPlugin {
     this.sketchKey = ''
     this.roadCoverage = null
     this.roadLines = null
+    // v0.9.1 — 이동 화면에 들어올 때 보기 모드는 지도(기본)로 돌린다(상세 소스는 커버리지로 재사용).
+    this.moveViewMode = 'map'
+    this.interactionEpoch++
     this.navSnapshot = null
     this.engine.resetTrip(resumingRoute ? 'route' : 'straight')
     this.scheduler.reset()
@@ -2174,6 +2341,8 @@ export class ToiletGlassesPlugin {
       this.navEpoch++
       this.pageEpoch++
       this.cancelRoadFetch()
+      this.moveViewMode = 'map'
+      this.interactionEpoch++
       this.routeRequestSeq++
       this.routingManager.cancelRoute()
       this.pendingRequest = null
@@ -2477,10 +2646,18 @@ export class ToiletGlassesPlugin {
         await this.renderPage()
         return 'ignored'
       }
-      if (this.routeActive()) {
-        // 경로 탐색 — 이동·이탈이면 수동 재탐색(여정당 3회 제한 유지), 도착이면 무시
-        if (this.routeState?.arrived) return 'ignored'
-        return this.requestWalkingRoute('reroute')
+      // v0.9.1 — MoveInteractionModel 단일 출처: 경로 보행 중 탭은 **항상 보기 전환**(지도 ↔ 방향) 고정.
+      //  이탈 배너 유무로 탭 의미가 바뀌지 않는다 → 오발·의도치 않은 도보 경로 API 재탐색 0회(4인 회의 1순위).
+      const inter = this.moveInteraction()
+      if (inter.tapAction === 'toggleView') {
+        this.moveViewMode = this.moveViewMode === 'map' ? 'direction' : 'map'
+        this.interactionEpoch++
+        await this.renderPage()
+        return 'updated'
+      }
+      if (inter.tapAction === 'none') {
+        await this.renderPage()
+        return 'ignored'
       }
       // 직선 — 키 있으면 경로 탐색, 키 없으면 키 설정 안내(같은 요청이 no_key 폴백 안내를 띄운다)
       return this.requestWalkingRoute('initial')
@@ -2544,6 +2721,10 @@ export class ToiletGlassesPlugin {
         return 'ignored'
       case 'toList':
       case 'toDetail':
+        return this.goBack()
+      // v0.9.1 — 이동 화면 메뉴: 뒤로(한 단계 뒤로 = 상세 화면 · 경로 유지) · 상세(시설 상세 화면)
+      case 'back':
+      case 'detail':
         return this.goBack()
       case 'startMove': {
         if (this.view !== 'detail') return 'ignored'
@@ -2970,6 +3151,9 @@ export class ToiletGlassesPlugin {
         hint = fitLinePx(t(l, 'hintMoveRouteStart'), 572) // 직선·키 있음: 탭: 경로 탐색
       }
     }
+    // v0.9.1 — 힌트는 MoveInteractionModel 단일 출처(상태·보기 모드·실오 유형을 모두 모델이 판단):
+    //  더블탭은 항상 `뒤로` · 경로 보행 중 탭은 보기 전환(지도↔방향)으로 고정이다.
+    hint = fitLinePx(t(l, this.moveInteraction().hintKey), 572)
     // v0.8.1 — 방향 없음/재획득 중이면 직선 화면 첫 본문 줄을 행동 유도(`몇 걸음 걸어 보세요`)로 바꿔
     //  `방향 잡는 중`(dirState 156px)과 함께 행동을 안내한다(우선순위 상태 문구가 있을 때는 그대로)
     if (
@@ -3395,8 +3579,11 @@ export class ToiletGlassesPlugin {
     return `${w}x${h}|${dialModelKey(this.dialModel)}|${this.flags.largeArrow ? 'B' : 'L'}`
   }
 
-  /** 약도 이미지 키(O-1: 스케줄러가 만든 정책 통과 기준값만 들어 있다) */
+  /** 약도 이미지 키(O-1: 스케줄러가 만든 정책 통과 기준값만 들어 있다). v0.9.1 — 방향 보기 카드도 같은 컨테이너를 쓴다 */
   private sketchImageKey(im: { x: number; y: number; w: number; h: number }): string {
+    if (this.directionViewActive() && this.dialModel) {
+      return `${directionCardKey(this.dialModel, im.w, im.h)}|${im.x},${im.y},${im.w},${im.h}`
+    }
     return `${this.sketchKey}|${im.x},${im.y},${im.w},${im.h}`
   }
 
@@ -3437,9 +3624,15 @@ export class ToiletGlassesPlugin {
         const key = this.dialImageKey(im.w, im.h) ?? `${im.w}x${im.h}|${dialModelKey(model)}|${this.flags.largeArrow ? 'B' : 'L'}`
         this.queueImage({ id: im.id, name: im.name, key, raw: () => dialRawBytes(model, im.w, im.h), epoch, urgent: this.dialUrgentPending })
       } else if (im.name === 'sketch' && this.sketch) {
-        const model = this.sketch
         const key = this.sketchImageKey(im)
-        this.queueImage({ id: im.id, name: im.name, key, raw: () => sketchRawBytes(model, im.w, im.h), epoch })
+        if (this.directionViewActive() && this.dialModel) {
+          // v0.9.1 — 경로 보행 중 `방향 보기`: 같은 288×144 컨테이너에 큰 방향 화살표+다음 회전 거리 카드
+          const dial: DialModel = { ...this.dialModel }
+          this.queueImage({ id: im.id, name: im.name, key, raw: () => directionCardRawBytes(dial, im.w, im.h), epoch })
+        } else {
+          const model = this.sketch
+          this.queueImage({ id: im.id, name: im.name, key, raw: () => sketchRawBytes(model, im.w, im.h), epoch })
+        }
       } else if (im.name === 'loadingArt') {
         // v0.5.3 — 로딩 1안 핀 아트(96×110 4-bit, 5,280B) — 한 번만 보내면 되므로 크기 키로 중복 전송을 건넌다
         const key = `loadingArt|${im.w}x${im.h}`

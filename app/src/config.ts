@@ -93,6 +93,56 @@ export const OFM_TILE_CONCURRENCY = 2
 export const OFM_SIMPLIFY_TOL_M = 20
 /** 실시간 타일 IndexedDB 캐시 레이어 이름(일반 20 MiB LRU 공용). */
 export const OFM_CACHE_LAYER = 'ofm'
+
+/**
+ * v0.9.1 — z14 상세 약도 정책(MAP_POLICY) — 4인 회의 REPORT.md 정본.
+ *  · 상세 약도(건물·골목·보행로·공원)는 기본 z13(z13 간선·한국 roads/kr) 위에 **병행 합성**하는 제한 조회다.
+ *  · z14 전면 상시 조회·z15 금지. 상세 캐시는 공용 20 MiB LRU 와 별도 레이어(`ofm-detail`)로 두고
+ *    6 MiB 상한을 강제한다(detailCacheMaxBytes). 세션 메모리(원본 타일 바이트)는 8 MiB 상한(sessionMemMaxBytes).
+ *  · 요청 실패·오프라인·고밀도 초과 시 즉시 기존 z13/roads/kr 간선 약도로 무중단 폴백한다.
+ *  · 렌더 상한: 건물 최소 면적 20~50㎡(30㎡)·화면 면적 ≥9px²·최대 120개·전체 정점 8,000개,
+ *    골목/보행로 최소 2px·밝기 5~6·단순화 5m, 공원 채움 1, 건물 채움 2·외곽선 4,
+ *    POI 제외, 라벨(역 이름 또는 핵심 도로명) 최대 1개·최소 11px·회전 없음, 적응형 축척바(25/50/100m) 1개.
+ */
+export const MAP_POLICY = {
+  baseZoom: 13,
+  detailZoom: 14,
+  maxTiles: 4,
+  concurrency: 2,
+  detailCacheLayer: 'ofm-detail',
+  detailCacheMaxBytes: 6 * 1024 * 1024,
+  sessionMemMaxBytes: 8 * 1024 * 1024,
+  allowZoom15: false,
+  /** 온라인 실시간(자동 받기)이 허용되면 한국에서도 roads/kr 위에 z14 상세를 병행한다 */
+  allowDetailInKorea: true,
+  /** 배경 선반입 없음 — 화면에 보이는 약도 기준으로만 상세를 요청한다 */
+  allowBackgroundPrefetch: false,
+  // 건물
+  buildingMinAreaM2: 30,
+  buildingMinScreenPx2: 9,
+  buildingMaxCount: 120,
+  buildingMaxVertices: 8000,
+  buildingFillBrightness: 2,
+  buildingOutlineBrightness: 4,
+  // 골목·이면·보행로
+  detailSimplifyTolM: 5,
+  minorMinPx: 2,
+  minorBrightness: 5,
+  minorFootwayBrightness: 6,
+  minorMaxLines: 240,
+  minorMaxVertices: 6000,
+  // 공원·물
+  parkBrightness: 1,
+  parkMinScreenPx2: 4,
+  parkMaxCount: 40,
+  waterBrightness: 2,
+  // 라벨·축척바
+  labelMaxCount: 1,
+  labelMinPx: 11,
+  scaleBarStepsM: [25, 50, 100] as const,
+  scaleBarMinPx: 24,
+  scaleBarMaxPx: 64,
+} as const
 /** 실시간 도로 자동 받기 기본값(켜짐). 설정 OFF → 저장된 오프라인 팩만 사용. */
 export const DEFAULT_AUTO_LIVE_ROADS = true
 
@@ -170,6 +220,10 @@ export interface FeatureFlags {
    * 실제 동작은 사용자 opt-in 토글 `compassEnabled`(기본 OFF)와 함께일 때만 시작한다.
    */
   compassFusionV1: boolean
+  /** v0.9.1 — z14 상세 약도(건물·골목·공원·축척·라벨) 합성. false → 기존 간선 약도만 */
+  detailSketchV1: boolean
+  /** v0.9.1 — 한국 roads/kr 위에 OFM z14 상세 병행(온라인 허용 시). false → 한국은 상세 없음 */
+  ofmDetailKoreaV1: boolean
 }
 export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   largeArrow: true,
@@ -178,6 +232,8 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   headingEngineV2: true,
   headingDisplacement: false,
   compassFusionV1: true,
+  detailSketchV1: true,
+  ofmDetailKoreaV1: true,
 }
 
 /** Arrival thresholds — never claims "at the entrance"; shows "Arrived · look around" */
@@ -189,7 +245,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.9.0'
+export const APP_VERSION = '0.9.1'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100

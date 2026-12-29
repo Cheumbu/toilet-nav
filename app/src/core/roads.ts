@@ -8,7 +8,7 @@
  *  - class: 1 motorway · 2 trunk · 3 primary · 4 secondary · 5 tertiary · 11~15 각 _link
  */
 import { haversineM, normalizeDeg } from './geo.ts'
-import { SKETCH_SPAN_MAX_M, SKETCH_SPAN_MIN_M, ROUTE_SKETCH_SPAN_MAX_M, ROUTE_SKETCH_SPAN_MIN_M } from '../config.ts'
+import { MAP_POLICY, SKETCH_SPAN_MAX_M, SKETCH_SPAN_MIN_M, ROUTE_SKETCH_SPAN_MAX_M, ROUTE_SKETCH_SPAN_MIN_M } from '../config.ts'
 import type { RouteTracker, TrackerState } from './routing/tracker.ts'
 
 export const ROAD_TILE_DEG = 0.05
@@ -145,6 +145,203 @@ export interface SketchRouteOverlay {
   nextTurn: [number, number] | null
 }
 
+// --------------------------------------------------------------------------- v0.9.1 z14 상세 약도(건물·골목·공원·라벨)
+/** 상세 레이어 원시 지오메트리(위경도 [lat, lon]) — 약도 모델이 화면 좌표로 투영·필터·클램프한다 */
+export interface DetailLine {
+  kind: 'minor' | 'service' | 'footway' | 'pedestrian' | 'path'
+  points: Array<[number, number]>
+}
+
+export interface DetailLabel {
+  text: string
+  lat: number
+  lon: number
+  kind: 'station' | 'road'
+}
+
+export interface SketchDetailSource {
+  buildings: Array<Array<[number, number]>>
+  parks: Array<Array<[number, number]>>
+  water: Array<Array<[number, number]>>
+  minor: DetailLine[]
+  label: DetailLabel | null
+}
+
+/** 화면 좌표로 투영·필터·클램프를 마친 상세 지오메트리 */
+export interface SketchDetailGeometry {
+  buildings: Array<Array<[number, number]>>
+  parks: Array<Array<[number, number]>>
+  water: Array<Array<[number, number]>>
+  minor: Array<{ kind: DetailLine['kind']; px: Array<[number, number]> }>
+  /** 라벨(최대 1개) — 화면 좌표 앵커. 회전하지 않고 똑바로 그린다 */
+  label: { text: string; x: number; y: number; kind: DetailLabel['kind'] } | null
+  stats: {
+    buildingCount: number
+    buildingVertices: number
+    parkCount: number
+    waterCount: number
+    minorLines: number
+    minorVertices: number
+    buildingsClampedByCount: boolean
+    buildingsClampedByVertices: boolean
+    minorClamped: boolean
+  }
+}
+
+function ringAreaPx(ring: Array<[number, number]>): number {
+  let s = 0
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]
+    const b = ring[(i + 1) % ring.length]
+    s += a[0] * b[1] - b[0] * a[1]
+  }
+  return Math.abs(s) / 2
+}
+
+function ringBboxOverlaps(ring: Array<[number, number]>, w: number, h: number, margin: number): boolean {
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const [x, y] of ring) {
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (y < minY) minY = y
+    if (y > maxY) maxY = y
+  }
+  return maxX >= -margin && minX <= w + margin && maxY >= -margin && minY <= h + margin
+}
+
+/**
+ * v0.9.1 — 상세 지오메트리 투영 + 선택적 렌더링 + 고밀도 방어 상한(MAP_POLICY).
+ *  · 건물: 화면 면적 ≥9px² · 큰 것부터 최대 120개 · 전체 정점 8,000개 상한.
+ *  · 공원/물: 채움(밝기 1~2) — 화면 면적 ≥4px² · 최대 40개.
+ *  · 골목: 최대 240줄 · 정점 6,000개.
+ *  · 라벨: 최대 1개(역 이름 또는 핵심 도로명) — 화면 안일 때만.
+ */
+export function buildDetailGeometry(
+  detail: SketchDetailSource | null | undefined,
+  proj: (lat: number, lon: number) => [number, number],
+  width: number,
+  height: number,
+  margin = 12,
+): SketchDetailGeometry | null {
+  if (!detail) return null
+  const stats: SketchDetailGeometry['stats'] = {
+    buildingCount: 0,
+    buildingVertices: 0,
+    parkCount: 0,
+    waterCount: 0,
+    minorLines: 0,
+    minorVertices: 0,
+    buildingsClampedByCount: false,
+    buildingsClampedByVertices: false,
+    minorClamped: false,
+  }
+  const projectPolygons = (rings: Array<Array<[number, number]>>): Array<{ ring: Array<[number, number]>; area: number }> => {
+    const out: Array<{ ring: Array<[number, number]>; area: number }> = []
+    for (const ring of rings ?? []) {
+      if (!Array.isArray(ring) || ring.length < 3) continue
+      const px: Array<[number, number]> = []
+      for (const [la, lo] of ring) {
+        const [x, y] = proj(la, lo)
+        px.push([Math.round(x * 10) / 10, Math.round(y * 10) / 10])
+      }
+      if (!ringBboxOverlaps(px, width, height, margin)) continue
+      const area = ringAreaPx(px)
+      if (area < MAP_POLICY.buildingMinScreenPx2) continue
+      out.push({ ring: px, area })
+    }
+    out.sort((a, b) => b.area - a.area)
+    return out
+  }
+
+  // 건물 — 면적 필터(≥9px²) + 큰 것부터 최대 120개 + 정점 8,000개 상한
+  const bCandidates = projectPolygons(detail.buildings ?? [])
+  const buildings: Array<Array<[number, number]>> = []
+  let bVerts = 0
+  for (const c of bCandidates) {
+    if (buildings.length >= MAP_POLICY.buildingMaxCount) {
+      stats.buildingsClampedByCount = true
+      break
+    }
+    if (bVerts + c.ring.length > MAP_POLICY.buildingMaxVertices) {
+      stats.buildingsClampedByVertices = true
+      continue
+    }
+    buildings.push(c.ring)
+    bVerts += c.ring.length
+  }
+  stats.buildingCount = buildings.length
+  stats.buildingVertices = bVerts
+
+  // 공원 · 물 — 가벼운 채움(밝기 1~2)
+  const parks: Array<Array<[number, number]>> = []
+  let pVerts = 0
+  for (const c of projectPolygons(detail.parks ?? [])) {
+    if (parks.length >= MAP_POLICY.parkMaxCount) break
+    if (c.area < MAP_POLICY.parkMinScreenPx2) continue
+    if (pVerts + c.ring.length > MAP_POLICY.buildingMaxVertices) break
+    parks.push(c.ring)
+    pVerts += c.ring.length
+  }
+  stats.parkCount = parks.length
+  const water: Array<Array<[number, number]>> = []
+  let wVerts = 0
+  for (const c of projectPolygons(detail.water ?? [])) {
+    if (water.length >= MAP_POLICY.parkMaxCount) break
+    if (wVerts + c.ring.length > MAP_POLICY.buildingMaxVertices) break
+    water.push(c.ring)
+    wVerts += c.ring.length
+  }
+  stats.waterCount = water.length
+
+  // 골목·이면·보행로 — 최대 240줄 · 정점 6,000개
+  const minor: Array<{ kind: DetailLine['kind']; px: Array<[number, number]> }> = []
+  let mVerts = 0
+  for (const ln of detail.minor ?? []) {
+    if (minor.length >= MAP_POLICY.minorMaxLines) {
+      stats.minorClamped = true
+      break
+    }
+    const pts = ln.points ?? []
+    if (pts.length < 2) continue
+    let minX = Infinity
+    let maxX = -Infinity
+    let minY = Infinity
+    let maxY = -Infinity
+    const px: Array<[number, number]> = []
+    for (const [la, lo] of pts) {
+      const [x, y] = proj(la, lo)
+      px.push([x, y])
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+    }
+    if (maxX < -margin || minX > width + margin || maxY < -margin || minY > height + margin) continue
+    if (mVerts + px.length > MAP_POLICY.minorMaxVertices) {
+      stats.minorClamped = true
+      break
+    }
+    minor.push({ kind: ln.kind, px })
+    mVerts += px.length
+  }
+  stats.minorLines = minor.length
+  stats.minorVertices = mVerts
+
+  // 라벨 — 최대 1개(역 이름 또는 핵심 도로명). 화면 안일 때만.
+  let label: SketchDetailGeometry['label'] = null
+  if (detail.label && detail.label.text) {
+    const [lx, ly] = proj(detail.label.lat, detail.label.lon)
+    if (lx >= 6 && lx <= width - 6 && ly >= 6 && ly <= height - 6) {
+      label = { text: detail.label.text, x: Math.round(lx), y: Math.round(ly), kind: detail.label.kind }
+    }
+  }
+  if (buildings.length === 0 && parks.length === 0 && water.length === 0 && minor.length === 0 && !label) return null
+  return { buildings, parks, water, minor, label, stats }
+}
+
 export interface SketchModel {
   mode: 'roads' | 'dots'
   width: number
@@ -167,6 +364,8 @@ export interface SketchModel {
   banner?: string | null
   /** v0.8.0 — 이탈 중 원래 경로의 가장 가까운 점(화면 px) — self → 이 점으로 로컬 복귀 점선(API 0회) */
   returnPoint?: [number, number] | null
+  /** v0.9.1 — z14 상세 약도(건물·골목·공원·라벨). 없으면 기존 간선 약도만 */
+  detail?: SketchDetailGeometry | null
 }
 
 export interface SketchOpts {
@@ -181,6 +380,8 @@ export interface SketchOpts {
   spanM?: number
   /** heading-up 회전(도, 0=북) — null/없으면 north-up(북쪽 고정) */
   headingDeg?: number | null
+  /** v0.9.1 — z14 상세 레이어(건물·골목·공원·라벨). 없으면 기존 간선 약도만 */
+  detail?: SketchDetailSource | null
 }
 
 /** 시설 거리에 맞춘 약도 표시 폭(m) — 거리 × 4, 300~1000m (50m 단위) */
@@ -244,6 +445,7 @@ export function buildSketchModel(opts: SketchOpts): SketchModel {
     }
   }
   const mode: SketchModel['mode'] = lines.length > 0 ? 'roads' : 'dots'
+  const detail = buildDetailGeometry(opts.detail ?? null, proj, width, height, margin)
   return {
     mode,
     width,
@@ -255,6 +457,7 @@ export function buildSketchModel(opts: SketchOpts): SketchModel {
     self: opts.self ? proj(opts.self.lat, opts.self.lon) : null,
     headingDeg: hasHeading ? normalizeDeg(opts.headingDeg as number) : null,
     northDeg: hasHeading ? normalizeDeg(-(opts.headingDeg as number)) : 0,
+    detail,
     reason: mode === 'dots' ? (hasLines ? 'no-lines-in-view' : 'roads-unavailable') : undefined,
   }
 }
@@ -285,6 +488,8 @@ export interface RouteSketchOpts {
   state: TrackerState
   /** v0.8.0 — 상단 반전 띠 배너 문구(이탈 중일 때 안경 플러그인이 i18n 으로 만든다) */
   banner?: string | null
+  /** v0.9.1 — z14 상세 레이어(건물·골목·공원·라벨). 없으면 기존 간선 약도만 */
+  detail?: SketchDetailSource | null
 }
 
 /** 도보 경로 약도 모델 — 간선도로(희미하게) + 지나온/남은 경로 + 다음 회전 지점 + ◎/◆ */
@@ -352,6 +557,7 @@ export function buildRouteSketchModel(opts: RouteSketchOpts): SketchModel {
   const returnPoint: [number, number] | null =
     opts.state.offRoute && opts.state.nearestPoint ? proj(opts.state.nearestPoint.lat, opts.state.nearestPoint.lon) : null
   const mode: SketchModel['mode'] = lines.length > 0 ? 'roads' : 'dots'
+  const detail = buildDetailGeometry(opts.detail ?? null, proj, width, height, margin)
   return {
     mode,
     width,
@@ -366,6 +572,7 @@ export function buildRouteSketchModel(opts: RouteSketchOpts): SketchModel {
     route: { passed: toPx(passedPts), ahead: toPx(aheadPts), nextTurn },
     banner: opts.banner ?? null,
     returnPoint,
+    detail,
     reason: mode === 'dots' ? (hasLines ? 'no-lines-in-view' : 'roads-unavailable') : undefined,
   }
 }

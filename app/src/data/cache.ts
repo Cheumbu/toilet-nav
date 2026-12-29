@@ -15,7 +15,7 @@ import { CACHE_DB_NAME, CACHE_DB_VERSION, CACHE_MAX_BYTES } from '../config.ts'
 import type { LayerId } from './types.ts'
 import { idbKeyRange, isQuotaExceededError, reqToPromise, txDone } from './idb-util.ts'
 
-export type CacheLayer = LayerId | 'roads' | 'ofm'
+export type CacheLayer = LayerId | 'roads' | 'ofm' | 'ofm-detail'
 
 export interface LayerCacheStore {
   readonly maxBytes: number

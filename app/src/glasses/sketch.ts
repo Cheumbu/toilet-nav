@@ -14,9 +14,11 @@
  *  - 화면 밖 시설은 경계 방향에 [WC] 뱃지 · 도로 데이터 없음 → 점 약도 fallback
  *  - 결과는 4-bit 팩: 픽셀 2개를 한 바이트(상위 니블=앞 픽셀, 하위 니블=뒤 픽셀) → 288×144/2 = 20,736B
  */
-import { COMPASS_CY_OFFROUTE, SKETCH_BANNER_H, SKETCH_HEIGHT, SKETCH_WIDTH } from '../config.ts'
-import type { SketchModel } from '../core/roads.ts'
+import { COMPASS_CY_OFFROUTE, MAP_POLICY, SKETCH_BANNER_H, SKETCH_HEIGHT, SKETCH_WIDTH } from '../config.ts'
+import type { SketchDetailGeometry, SketchModel } from '../core/roads.ts'
 import { BANNER_FONT, BANNER_FONT_HEIGHT } from './banner-font.generated.ts'
+import { DIGIT_GLYPHS } from './dial.ts'
+import { LABEL_FONT, LABEL_FONT_HEIGHT } from './label-font.generated.ts'
 
 export const SKETCH_LEVELS: Record<number, number> = {
   1: 11, 2: 11, 3: 10, 4: 8, 5: 7,
@@ -488,12 +490,283 @@ export function drawCompassBadge(px: Uint8Array, w: number, h: number, cx: numbe
   }
 }
 
+// --------------------------------------------------------------------------- v0.9.1 z14 상세 레이어 렌더
+/** 다각형 채움(스캔라인, even-odd) — 기존 픽셀보다 밝은 값으로만 올린다(비파괴) */
+function fillPolygon(px: Uint8Array, w: number, h: number, ring: Array<[number, number]>, v: number): void {
+  const n = ring.length
+  if (n < 3) return
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const p of ring) {
+    if (p[1] < minY) minY = p[1]
+    if (p[1] > maxY) maxY = p[1]
+  }
+  const y0 = Math.max(0, Math.floor(minY))
+  const y1 = Math.min(h - 1, Math.ceil(maxY))
+  for (let y = y0; y <= y1; y++) {
+    const yc = y + 0.5
+    const xs: number[] = []
+    for (let i = 0; i < n; i++) {
+      const a = ring[i]
+      const b = ring[(i + 1) % n]
+      if ((a[1] <= yc && b[1] > yc) || (b[1] <= yc && a[1] > yc)) {
+        xs.push(a[0] + ((yc - a[1]) / (b[1] - a[1])) * (b[0] - a[0]))
+      }
+    }
+    xs.sort((p, q) => p - q)
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      const xa = Math.max(0, Math.ceil(xs[i] - 0.5))
+      const xb = Math.min(w - 1, Math.floor(xs[i + 1] - 0.5))
+      for (let x = xa; x <= xb; x++) {
+        const k = y * w + x
+        if (v > px[k]) px[k] = v
+      }
+    }
+  }
+}
+
+/** 닫힌 링 외곽선 — drawClippedLine(비파괴 setPx 최대값) */
+function strokeRing(px: Uint8Array, w: number, h: number, ring: Array<[number, number]>, v: number, thick = 1): void {
+  const n = ring.length
+  for (let i = 0; i < n; i++) {
+    const a = ring[i]
+    const b = ring[(i + 1) % n]
+    drawClippedLine(px, w, h, a[0], a[1], b[0], b[1], v, thick)
+  }
+}
+
+/** 골목·이면·보행로의 현실 폭(m) 근사 — 최소 2px(MAP_POLICY.minorMinPx)로 빛번짐 소실을 막는다 */
+export const DETAIL_MINOR_WIDTH_M: Record<string, number> = {
+  minor: 5,
+  service: 3.5,
+  footway: 2.5,
+  pedestrian: 5,
+  path: 2.5,
+}
+
+/** v0.9.1 — 상세 레이어 렌더: 공원(1) → 물(2) → 건물(채움 2·외곽선 4) → 골목·보행로(5~6 · 최소 2px) */
+export function drawDetailLayer(px: Uint8Array, w: number, h: number, detail: SketchDetailGeometry, mPerPx: number): void {
+  for (const ring of detail.parks) fillPolygon(px, w, h, ring, MAP_POLICY.parkBrightness)
+  for (const ring of detail.water) fillPolygon(px, w, h, ring, MAP_POLICY.waterBrightness)
+  for (const ring of detail.buildings) fillPolygon(px, w, h, ring, MAP_POLICY.buildingFillBrightness)
+  for (const ring of detail.buildings) strokeRing(px, w, h, ring, MAP_POLICY.buildingOutlineBrightness, 1)
+  for (const ln of detail.minor) {
+    const meters = DETAIL_MINOR_WIDTH_M[ln.kind] ?? 3
+    const thick = Math.max(MAP_POLICY.minorMinPx, Math.min(6, Math.round(meters / Math.max(0.001, mPerPx))))
+    const v = ln.kind === 'minor' || ln.kind === 'service' || ln.kind === 'pedestrian' ? MAP_POLICY.minorBrightness : MAP_POLICY.minorFootwayBrightness
+    for (let i = 0; i < ln.px.length - 1; i++) {
+      const a = ln.px[i]
+      const b = ln.px[i + 1]
+      drawClippedLine(px, w, h, a[0], a[1], b[0], b[1], v, thick)
+    }
+  }
+}
+
+/** v0.9.1 — 적응형 축척바 단계(25/50/100m) — 막대 길이 24~64px 안에 드는 가장 큰 단계 */
+export function adaptiveScaleBar(spanM: number, width = SKETCH_WIDTH): { meters: number; px: number } {
+  const mPerPx = Math.max(0.001, (Number.isFinite(spanM) && spanM > 0 ? spanM : 500) / width)
+  const steps: readonly number[] = MAP_POLICY.scaleBarStepsM
+  let best: { meters: number; px: number } | null = null
+  for (const meters of steps) {
+    const px = meters / mPerPx
+    if (px >= MAP_POLICY.scaleBarMinPx && px <= MAP_POLICY.scaleBarMaxPx) best = { meters, px: Math.round(px) }
+  }
+  if (best) return best
+  // 범위 밖이면 44px 에 가장 가까운 단계
+  let pick: number = steps[steps.length - 1]
+  let bestDiff = Infinity
+  for (const meters of steps) {
+    const d = Math.abs(meters / mPerPx - 44)
+    if (d < bestDiff) {
+      bestDiff = d
+      pick = meters
+    }
+  }
+  return { meters: pick, px: Math.max(8, Math.min(96, Math.round(pick / mPerPx))) }
+}
+
+/** 작은 픽셀 글자(축척 숫자용) — DIGIT_GLYPHS(0-9 m k f t . ~ 공백) */
+function drawSmallPixelText(px: Uint8Array, w: number, h: number, left: number, top: number, text: string, scale: number, v: number): void {
+  let x = left
+  for (const ch of text) {
+    const g = DIGIT_GLYPHS[ch] ?? DIGIT_GLYPHS[' ']
+    const gw = g[0].length * scale
+    for (let ry = 0; ry < g.length; ry++) {
+      for (let rx = 0; rx < g[ry].length; rx++) {
+        if (g[ry][rx] !== '1') continue
+        for (let sy = 0; sy < scale; sy++) for (let sx = 0; sx < scale; sx++) setPx(px, w, h, x + rx * scale + sx, top + ry * scale + sy, v)
+      }
+    }
+    x += gw + scale
+  }
+}
+
+export const SCALE_BAR_MARGIN_X = 8
+export const SCALE_BAR_MARGIN_BOTTOM = 8
+export const SCALE_BAR_BRIGHTNESS = 12
+export const SCALE_BAR_TEXT_SCALE = 2
+
+/** 하단 좌측 적응형 축척바 — 막대 + 양끝 눈금 + 거리 숫자(예: 50m) */
+export function drawScaleBar(px: Uint8Array, w: number, h: number, spanM: number, sketchWidth = SKETCH_WIDTH): { meters: number; px: number } {
+  const bar = adaptiveScaleBar(spanM, sketchWidth)
+  const x0 = SCALE_BAR_MARGIN_X
+  const y = h - SCALE_BAR_MARGIN_BOTTOM
+  const len = Math.max(8, Math.min(w - x0 - 40, bar.px))
+  // 검정 백킹 1px(어두운 도로 위에서도 보이도록) → 밝은 막대
+  for (let x = x0; x <= x0 + len; x++) {
+    setPx(px, w, h, x, y - 1, 0)
+    setPx(px, w, h, x, y, 0)
+    setPx(px, w, h, x, y + 1, 0)
+  }
+  for (let x = x0; x <= x0 + len; x++) setPx(px, w, h, x, y, SCALE_BAR_BRIGHTNESS)
+  for (let dy = -5; dy <= 5; dy++) {
+    setPx(px, w, h, x0, y + dy, SCALE_BAR_BRIGHTNESS)
+    setPx(px, w, h, x0 + len, y + dy, SCALE_BAR_BRIGHTNESS)
+  }
+  const txt = `${bar.meters}m`
+  const textTop = y - 5 * SCALE_BAR_TEXT_SCALE
+  let textLeft = x0 + len + 4
+  let textW = 0
+  for (const ch of txt) textW += ((DIGIT_GLYPHS[ch] ?? DIGIT_GLYPHS[' '])[0].length * SCALE_BAR_TEXT_SCALE) + SCALE_BAR_TEXT_SCALE
+  textW -= SCALE_BAR_TEXT_SCALE
+  if (textLeft + textW > w - 2) textLeft = Math.max(2, x0 + len - textW - 4)
+  drawSmallPixelText(px, w, h, textLeft, textTop, txt, SCALE_BAR_TEXT_SCALE, SCALE_BAR_BRIGHTNESS)
+  return bar
+}
+
+// --------------------------------------------------------------------------- v0.9.1 라벨(최대 1개 · 12px · 회전 없음)
+export const MAP_LABEL_PADDING_X = 3
+export const MAP_LABEL_PADDING_Y = 1
+export const MAP_LABEL_BG_V = 0
+export const MAP_LABEL_BORDER_V = 10
+export const MAP_LABEL_TEXT_V = 12
+
+/** 라벨에 쓸 글자 중 비트맵 글리프가 없는 글자가 있으면 false(그 라벨은 그리지 않는다) */
+export function labelTextSupported(text: string): boolean {
+  const s = String(text ?? '').trim()
+  if (!s) return false
+  for (const ch of s) {
+    if (ch === ' ') continue
+    if (!LABEL_FONT[ch]) return false
+  }
+  return true
+}
+
+export function labelTextWidthPx(text: string): number {
+  let w = 0
+  for (const ch of text) w += (LABEL_FONT[ch] ?? LABEL_FONT[' ']).w
+  return w
+}
+
+interface Rect {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+}
+
+function rectsOverlap(a: Rect, b: Rect): boolean {
+  return a.x0 <= b.x1 && a.x1 >= b.x0 && a.y0 <= b.y1 && a.y1 >= b.y0
+}
+
+/**
+ * v0.9.1 — 라벨을 약도 픽셀 안에 직접 그린다(검정 알약 배경 + 밝은 글자 · 회전 없음 · 최소 11px).
+ * 앵커는 지점 위·아래·오른쪽·왼쪽 순으로 자리를 옮겨 배너·나침반·[WC]·내 위치와 겹치면 피한다.
+ * 피할 자리가 없거나 글리프가 없는 글자면 그리지 않는다(겹침 회피 · 과밀 방지).
+ */
+export function drawMapLabel(
+  px: Uint8Array,
+  w: number,
+  h: number,
+  text: string,
+  anchorX: number,
+  anchorY: number,
+  obstacles: { bannerH: number; compass: [number, number, number]; target: [number, number] | null; self: [number, number] | null },
+): Rect | null {
+  const s = String(text ?? '').trim()
+  if (!s || !labelTextSupported(s)) return null
+  if (LABEL_FONT_HEIGHT < MAP_POLICY.labelMinPx) return null
+  const tw = labelTextWidthPx(s)
+  const bw = tw + MAP_LABEL_PADDING_X * 2
+  const bh = LABEL_FONT_HEIGHT + MAP_LABEL_PADDING_Y * 2
+  const clampRect = (x0: number, y0: number): Rect => {
+    const cx0 = Math.max(2, Math.min(w - 2 - bw, Math.round(x0)))
+    const cy0 = Math.max(obstacles.bannerH + 2, Math.min(h - 2 - bh, Math.round(y0)))
+    return { x0: cx0, y0: cy0, x1: cx0 + bw, y1: cy0 + bh }
+  }
+  const candidates: Rect[] = [
+    clampRect(anchorX - bw / 2, anchorY - bh - 5),
+    clampRect(anchorX - bw / 2, anchorY + 5),
+    clampRect(anchorX + 6, anchorY - bh / 2),
+    clampRect(anchorX - bw - 6, anchorY - bh / 2),
+  ]
+  const [ccx, ccy, cr] = obstacles.compass
+  const compassRect: Rect = { x0: ccx - cr, y0: ccy - cr, x1: ccx + cr, y1: ccy + cr }
+  const targetRect: Rect | null = obstacles.target ? { x0: obstacles.target[0] - 12, y0: obstacles.target[1] - 9, x1: obstacles.target[0] + 12, y1: obstacles.target[1] + 9 } : null
+  const selfRect: Rect | null = obstacles.self ? { x0: obstacles.self[0] - 9, y0: obstacles.self[1] - 9, x1: obstacles.self[0] + 9, y1: obstacles.self[1] + 9 } : null
+  const scaleRect: Rect = { x0: 0, y0: h - 22, x1: 110, y1: h }
+  const ok = (r: Rect): boolean => {
+    if (r.x1 > w - 2 || r.y1 > h - 2) return false
+    if (obstacles.bannerH > 0 && r.y0 < obstacles.bannerH + 1) return false
+    if (rectsOverlap(r, compassRect)) return false
+    if (targetRect && rectsOverlap(r, targetRect)) return false
+    if (selfRect && rectsOverlap(r, selfRect)) return false
+    if (rectsOverlap(r, scaleRect)) return false
+    return true
+  }
+  const chosen = candidates.find(ok)
+  if (!chosen) return null
+  // 1) 검정 알약 배경(비파괴 최대값이 아니라 덮어쓰기 — 도로 위에서도 읽히게)
+  for (let y = chosen.y0; y < chosen.y1; y++) {
+    for (let x = chosen.x0; x < chosen.x1; x++) {
+      if (x < 0 || y < 0 || x >= w || y >= h) continue
+      px[y * w + x] = MAP_LABEL_BG_V
+    }
+  }
+  // 2) 1px 테두리(밝기 10)
+  for (let x = chosen.x0; x < chosen.x1; x++) {
+    const top = chosen.y0 * w + x
+    const bot = (chosen.y1 - 1) * w + x
+    px[top] = MAP_LABEL_BORDER_V
+    px[bot] = MAP_LABEL_BORDER_V
+  }
+  for (let y = chosen.y0; y < chosen.y1; y++) {
+    px[y * w + chosen.x0] = MAP_LABEL_BORDER_V
+    px[y * w + chosen.x1 - 1] = MAP_LABEL_BORDER_V
+  }
+  // 3) 글리프(밝기 12)
+  let gx = chosen.x0 + MAP_LABEL_PADDING_X
+  const gy = chosen.y0 + MAP_LABEL_PADDING_Y
+  for (const ch of s) {
+    const g = LABEL_FONT[ch]
+    if (!g) {
+      gx += 3
+      continue
+    }
+    for (let r = 0; r < g.rows.length; r++) {
+      const row = g.rows[r]
+      for (let c = 0; c < g.w && c < row.length; c++) {
+        if (row[c] !== '1') continue
+        const xi = gx + c
+        const yi = gy + r
+        if (xi >= 0 && yi >= 0 && xi < w && yi < h) px[yi * w + xi] = MAP_LABEL_TEXT_V
+      }
+    }
+    gx += g.w
+  }
+  return chosen
+}
+
 /** SketchModel → 288×144 4-bit 그레이스케일 픽셀(0..15) */
 export function renderSketchGray4(model: SketchModel, width = SKETCH_WIDTH, height = SKETCH_HEIGHT): Uint8Array {
   const px = new Uint8Array(width * height)
   const cx = width / 2
   const cy = height / 2
   const route = model.route
+  // v0.9.1 — z14 상세 레이어(공원 → 물 → 건물 → 골목)를 기본 간선 약도 아래에 합성한다.
+  //  · 공원 채움 1 · 물 2 · 건물 채움 2/외곽선 4 · 골목 5(보행로 6) · 최소 두께 2px(빛번짐 방지)
+  //  · 렌더 상한(건물 120개·정점 8,000 등)은 buildDetailGeometry 가 이미 강제했다.
+  if (model.detail) drawDetailLayer(px, width, height, model.detail, model.spanM / width)
   if (model.mode === 'roads') {
     // v0.7.1 #55347(2안) — 실제 도로폭(m→px) 비례 렌더링 + 2-pass 연석(케이싱) + 중앙 점선.
     //  넓은 도로가 위(교차로에서 자연스러운 합류)로 오도록 좁은→넓은 순서로 두 pass 를 그린다.
@@ -577,6 +850,18 @@ export function renderSketchGray4(model: SketchModel, width = SKETCH_WIDTH, heig
     if (!route) drawDotted(px, width, height, cx, cy, tx, ty, 8, 6)
   }
   const bannerText = typeof model.banner === 'string' && model.banner.trim().length > 0 ? model.banner.trim() : null
+  // v0.9.1 — 적응형 축척바(25/50/100m · 하단 좌측) — 지도 약도가 그려질 때만
+  if (model.mode === 'roads') drawScaleBar(px, width, height, model.spanM, width)
+  // v0.9.1 — 라벨(최대 1개 · 회전 없음 · 겹침 회피) — 배너·나침반·표식과 겹치면 자리를 옮기거나 생략한다
+  if (model.detail?.label) {
+    const compassCy = bannerText ? COMPASS_CY_BANNER : COMPASS_CY
+    drawMapLabel(px, width, height, model.detail.label.text, model.detail.label.x, model.detail.label.y, {
+      bannerH: bannerText ? BANNER_H : 0,
+      compass: [COMPASS_CX, compassCy, COMPASS_R + 2],
+      target: tx != null && ty != null ? [tx, ty] : null,
+      self: model.self ? [model.self[0], bannerText ? Math.max(model.self[1], BANNER_MARKER_MIN_CY) : model.self[1]] : null,
+    })
+  }
   // v0.8.0 — 이탈 중 로컬 복귀 점선(API 호출 0회): self → 원래 경로의 가장 가까운 점(밝기 15 점선)
   if (model.returnPoint && model.self) {
     const rx = model.returnPoint[0]

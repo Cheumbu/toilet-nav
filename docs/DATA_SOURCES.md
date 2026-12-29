@@ -107,7 +107,7 @@ both original dates are quoted):
 | Item | License / terms | Notes |
 |---|---|---|
 | Even Hub SDK (`@evenrealities/even_hub_sdk` 0.0.16) | Even Realities terms | glasses bridge — the only runtime dependency of the G2 build |
-| OpenFreeMap (`https://tiles.openfreemap.org`) | free, no key; their terms | **G2 build since v0.5.2: overseas road sketch live z13 tiles (automatic road layer ON; tile JSON + `/planet/{z}/{x}/{y}.pbf`; attribution `© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles`)**; and web companion build (source only) map style, tiles, glyphs, sprites |
+| OpenFreeMap (`https://tiles.openfreemap.org`) | free, no key; their terms | **G2 build since v0.5.2: overseas road sketch live z13 tiles; since v0.9.1 also z14 detail tiles (buildings · alleys/footways · parks · water · a station/road label — overseas AND Korea while the automatic road layer is ON, cached in the separate on-device `ofm-detail` store capped at 6 MiB; tile JSON + `/planet/{z}/{x}/{y}.pbf`; attribution `© OpenStreetMap contributors (ODbL) · OpenFreeMap · OpenMapTiles`)**; and web companion build (source only) map style, tiles, glyphs, sprites |
 | pbf · @mapbox/vector-tile | BSD-3-Clause | MVT reader for the OpenFreeMap z13 tiles (G2 build, v0.5.2) — no MapLibre |
 | MapLibre GL JS | BSD-3-Clause | **web companion build only** — phone map renderer |
 

@@ -784,10 +784,10 @@ describe('v0.8.1 ⑩ plugin 통합 — 긴급 다이얼 · 안내 문구 · `여
   })
 
   it('v0.8.0 무회귀 — 이탈 배너 문구 · 자동 재탐색 기본 OFF · 더블탭 힌트 5개 국어', () => {
-    expect(t('ko', 'routeBanner', { dist: '40m' })).toBe('경로 이탈 40m · 탭=재탐색')
-    expect(t('ko', 'hintMoveRoute')).toBe('탭: 재탐색 · 더블탭: 상세 (경로 유지)')
+    expect(t('ko', 'routeBanner', { dist: '40m' })).toBe('경로 이탈 40m · 메뉴=재탐색')
+    expect(t('ko', 'hintMoveRoute')).toBe('탭: 방향 보기 · 더블탭: 뒤로')
     expect(t('en', 'hintMoveRoute')).toContain('Double-tap')
-    expect(t('ko', 'routeBannerLimit')).toBe('자동 재탐색 3회 완료 · 탭=재탐색')
+    expect(t('ko', 'routeBannerLimit')).toBe('자동 재탐색 3회 완료 · 메뉴=재탐색')
     const g = new AutoRerouteGuard()
     const v = g.evaluate({
       nowMs: 1000, tripEpoch: 1, enabled: false, routeActive: true, arrived: false, offRoute: true,

@@ -561,11 +561,11 @@ describe('v0.7.1 F-01 — 요청 취소 ↔ 이동 세션 수명 분리', () => 
     for (let i = 0; i < 80 && s.plugin.snapshot().locked; i++) await sleep(20)
     s.advance(31_000)
     await sleep(15)
-    const p = s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
+    const p = s.plugin.handleEvent({ menuItemClickEvent: { itemID: 2 } })
     await sleep(30)
     expect(s.plugin.snapshot().routeStatus).toBe('requesting')
-    // 힌트에 `재탐색 중 · 더블탭: 상세 (경로 유지)` — 5개 국어 572px
-    expect(textOf(s.plugin.buildSpec(), 'hintMove')).toBe('재탐색 중 · 더블탭: 상세 (경로 유지)')
+    // 힌트에 `재탐색 중 · 더블탭: 뒤로` — 5개 국어 572px
+    expect(textOf(s.plugin.buildSpec(), 'hintMove')).toBe('재탐색 중 · 더블탭: 뒤로')
     for (const lang of SUPPORTED_LANGUAGES) {
       const h = t(glassesLanguage(lang), 'hintMoveRerouting')
       expect(textWidthPx(h), `${lang} ${h}`).toBeLessThanOrEqual(572)
@@ -672,7 +672,7 @@ describe('v0.7.1 F-05 — 동의 철회·키 삭제·provider 변경·타임아�
     expect(s.plugin.snapshot().routeActive).toBe(false)
     expect(s.routeCalls).toHaveLength(1) // 추가 전송 0
     expect(s.plugin.snapshot().view).toBe('move')
-    expect(textOf(s.plugin.buildSpec(), 'hintMove')).toBe('탭: 키 안내 · 더블탭: 상세')
+    expect(textOf(s.plugin.buildSpec(), 'hintMove')).toBe('탭: 키 안내 · 더블탭: 뒤로')
   })
 
   it('진행 중 요청에 키 삭제 → 요청 취소 · 늦은 응답 폐기 · 모드 basic 전환 후 힌트 즉시 반영', async () => {
@@ -693,7 +693,7 @@ describe('v0.7.1 F-05 — 동의 철회·키 삭제·provider 변경·타임아�
     expect(s.plugin.snapshot().moveMode).toBe('straight')
     expect(s.plugin.snapshot().routeActive).toBe(false)
     expect(s.routeCalls).toHaveLength(1)
-    expect(textOf(s.plugin.buildSpec(), 'hintMove')).toBe('탭: 키 안내 · 더블탭: 상세')
+    expect(textOf(s.plugin.buildSpec(), 'hintMove')).toBe('탭: 키 안내 · 더블탭: 뒤로')
   })
 
   it('진행 중 요청에 provider 변경(ors→tmap) → ORS 응답 폐기 · 새 요청 자동 전송 없음', async () => {
@@ -978,7 +978,7 @@ describe('v0.7.1 F-07·F-12·F-14·F-16·F-17·F-19 — 최소 UX 복구 · 고�
   it('F-14 키 설정 연결 — 키 없이 탭하면 keyHelpAt 기록·진단 배너 표시, 키 저장 즉시 힌트가 `탭: 경로 탐색`으로 바뀐다', async () => {
     const s = await setup({ key: null, consent: false })
     await toMove(s.plugin)
-    expect(textOf(s.plugin.buildSpec(), 'hintMove')).toBe('탭: 키 안내 · 더블탭: 상세')
+    expect(textOf(s.plugin.buildSpec(), 'hintMove')).toBe('탭: 키 안내 · 더블탭: 뒤로')
     // 탭 → no_key 거절(직선은 route_failed 폴백) + keyHelpAt 기록
     expect(await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('route_failed')
     expect(s.plugin.snapshot().keyHelpAt).not.toBeNull()
@@ -990,7 +990,7 @@ describe('v0.7.1 F-07·F-12·F-14·F-16·F-17·F-19 — 최소 UX 복구 · 고�
     await s.store.setConsent()
     await s.plugin.applyRoutingMode()
     await sleep(10)
-    expect(textOf(s.plugin.buildSpec(), 'hintMove')).toBe('탭: 경로 탐색 · 더블탭: 상세')
+    expect(textOf(s.plugin.buildSpec(), 'hintMove')).toBe('탭: 경로 탐색 · 더블탭: 뒤로')
     // 폰 진단 배너 — 키 없을 때만 보인다
     const RoutingManager2 = RoutingManager
     void RoutingManager2
