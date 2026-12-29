@@ -49,11 +49,18 @@ import {
   HEADING_RECOVER_FIXES,
   HEADING_REDRAW_DEG,
   IMAGE_MIN_INTERVAL_MS,
+  LAST_FIX_MAX_AGE_MS,
+  LAST_FIX_STALE_MS,
   LOADING_ART_HEIGHT,
   LOADING_ART_WIDTH,
   LOADING_ART_Y,
   LOADING_DOTS_INTERVAL_MS,
   LOCATION_DISTANCE_FILTER_M,
+  LOCATION_FIRST_REQUEST_MS,
+  LOCATION_RETRY_INTERVAL_MS,
+  LOCATION_RETRY_MAX_ATTEMPTS,
+  LOCATION_RETRY_REQUEST_MS,
+  LOCATION_RETRY_TOTAL_MS,
   LOCATION_UPDATE_INTERVAL_MS,
   LOC_CHECKING_MS,
   LOC_DELAY_MS,
@@ -77,6 +84,9 @@ import {
   SKETCH_HEIGHT,
   SKETCH_MIN_ROTATE_DEG,
   SKETCH_WIDTH,
+  STALE_PROBE_TIMEOUT_MS,
+  STALE_RETRY_INTERVAL_MS,
+  STALE_RETRY_REQUEST_MS,
   type FeatureFlags,
 } from '../config.ts'
 import { createPluginDiag, errorText, osEventLabel, type PluginDiag } from '../diag.ts'
@@ -133,6 +143,8 @@ import { directionCardKey, directionCardRawBytes } from './direction-view.ts'
 import { resolveMoveInteraction, type MoveInteractionModel, type MoveViewMode } from './move-interaction.ts'
 import { guardText } from './text-guard.ts'
 import {
+  LIST_MAX_ROWS,
+  LIST_STALE_STATUS_Y,
   LIST_Y,
   LOADING_DOTS_FRAMES,
   LOADING_DOTS_Y,
@@ -143,6 +155,8 @@ import {
   LOADING_TITLE_Y,
   SCREEN_WIDTH,
   buildDetailView,
+  buildLastLocationBadge,
+  buildLastLocationStatus,
   buildListRows,
   buildListView,
   buildLoadingView,
@@ -155,6 +169,15 @@ import {
   mapLegendText,
   type ViewOpts,
 } from './view.ts'
+import {
+  LOCATION_GUIDE_CARDS,
+  classifyLocationError,
+  isLastFixUsable,
+  startRetryExhausted,
+  type LocationGuideCardState,
+  type LocationGuideState,
+  type MessageAction,
+} from './location-guide.ts'
 
 export interface AppLocationLike {
   latitude: number
@@ -261,6 +284,10 @@ export interface ToiletPluginDeps {
   renderTiers?: Partial<RenderTierIntervals>
   /** v0.7.1 F-16 — 로딩 화면의 `오프라인 도로 팩` 안내를 보일지(첫 실행·팩 미설치·해외일 때만 true). 없으면 true */
   showLoadingNotice?: () => boolean | Promise<boolean>
+  /** v0.9.4 — 테스트용: 단독 실행 안내 재시도 타이밍 덮어쓰기(기본 config LOCATION_* 상수) */
+  locationGuide?: { firstRequestMs?: number; retryIntervalMs?: number; retryRequestMs?: number; retryTotalMs?: number; maxAttempts?: number }
+  /** v0.9.4 — 테스트용: 절충안(마지막 위치 기준) 정책 덮어쓰기(기본 config LAST_FIX_* · STALE_* 상수) */
+  lastFixPolicy?: { staleMs?: number; maxAgeMs?: number; retryIntervalMs?: number; retryRequestMs?: number; probeTimeoutMs?: number }
 }
 
 export type PluginView = 'loading' | 'list' | 'detail' | 'move' | 'message'
@@ -348,6 +375,8 @@ export const MOVE_DIAL_LABEL_Y = 117
 export const CID = {
   // 목록
   listHeader: 1, listSep: 2, list: 3, listHint: 4,
+  // v0.9.4 — 절충안 `마지막 위치 기준` 목록: 헤더 배지(5) · 하단 상태 줄(6, 탭=다시 시도)
+  listBadge: 5, listStale: 6,
   // 로딩 (v0.5.3 1안) — 가운데 정렬 텍스트 5개 + 핀 아트 이미지 1개. loadingHint=4 는 제스처 계약(힌트 id) 유지
   loadingTitle: 1, loadingDots: 2, loadingHint: 4, loadingNotice1: 5, loadingNotice2: 6, loadingArt: 7,
   // 메시지
@@ -557,6 +586,17 @@ export class ToiletGlassesPlugin {
   private routeNoticeMs: number
   private moveLocationPollMs: number
   private moveLocationStaleMs: number
+  // v0.9.4 — 단독 실행 안내 · 절충안 타이밍(기본 config 상수 · 테스트 덮어쓰기 가능)
+  private guideFirstRequestMs: number
+  private guideRetryIntervalMs: number
+  private guideRetryRequestMs: number
+  private guideRetryTotalMs: number
+  private guideMaxAttempts: number
+  private lastFixStaleMs: number
+  private lastFixMaxAgeMs: number
+  private staleRetryIntervalMs: number
+  private staleRetryRequestMs: number
+  private staleProbeTimeoutMs: number
   private flags: FeatureFlags
 
   private diag: PluginDiag = createPluginDiag()
@@ -647,7 +687,21 @@ export class ToiletGlassesPlugin {
   private messageMain: MessageKey = 'loading'
   /** 안내·오류 화면 하단 힌트 줄 문구(키) */
   private messageSub: MessageKey | null = null
-  private messageAction: 'retry' | 'expand' | 'location' = 'retry'
+  private messageAction: MessageAction = 'retry'
+  // v0.9.4 — 단독 실행 안내(시작 상태 머신): none 이 아니면 view === 'message' 안내 카드가 그 상태를 보여 준다
+  private locationGuide: LocationGuideState = 'none'
+  /** 상태 머신 세대 — 늦은 재시도 응답·타이머를 무시한다 */
+  private guideEpoch = 0
+  private guideTimer: ReturnType<typeof setTimeout> | null = null
+  private guideStartedAt = 0
+  private guideAttempts = 0
+  /** v0.9.4 — 절충안: 지금 목록·상세가 이 세션의 마지막 픽스 기준(끊김)을 보여 주고 있다 — 세션 메모리만(저장 0) */
+  private lastLocationStale = false
+  /** 끊김 프로브(백그라운드 재확보 1회) 진행 중 */
+  private staleProbeInFlight = false
+  private staleWatchTimer: ReturnType<typeof setTimeout> | null = null
+  private staleRetryTimer: ReturnType<typeof setTimeout> | null = null
+  private staleRetryInFlight = false
   private requestSeq = 0
   /** v0.5.1 — 종료 확인 대화상자 열림 잠금(중복 종료 요청 방지·대화상자 동안 입력 소비) */
   private exitPending = false
@@ -763,6 +817,18 @@ export class ToiletGlassesPlugin {
     this.routeNoticeMs = deps.routeNoticeMs ?? ROUTE_NOTICE_MS
     this.moveLocationPollMs = Math.max(0, deps.moveLocationPollMs ?? MOVE_LOCATION_POLL_MS)
     this.moveLocationStaleMs = Math.max(0, deps.moveLocationStaleMs ?? MOVE_LOCATION_STALE_MS)
+    const lg = deps.locationGuide ?? {}
+    this.guideFirstRequestMs = Math.max(1, lg.firstRequestMs ?? LOCATION_FIRST_REQUEST_MS)
+    this.guideRetryIntervalMs = Math.max(1, lg.retryIntervalMs ?? LOCATION_RETRY_INTERVAL_MS)
+    this.guideRetryRequestMs = Math.max(1, lg.retryRequestMs ?? LOCATION_RETRY_REQUEST_MS)
+    this.guideRetryTotalMs = Math.max(1, lg.retryTotalMs ?? LOCATION_RETRY_TOTAL_MS)
+    this.guideMaxAttempts = Math.max(1, lg.maxAttempts ?? LOCATION_RETRY_MAX_ATTEMPTS)
+    const lf = deps.lastFixPolicy ?? {}
+    this.lastFixStaleMs = Math.max(0, lf.staleMs ?? LAST_FIX_STALE_MS)
+    this.lastFixMaxAgeMs = Math.max(1, lf.maxAgeMs ?? LAST_FIX_MAX_AGE_MS)
+    this.staleRetryIntervalMs = Math.max(1, lf.retryIntervalMs ?? STALE_RETRY_INTERVAL_MS)
+    this.staleRetryRequestMs = Math.max(1, lf.retryRequestMs ?? STALE_RETRY_REQUEST_MS)
+    this.staleProbeTimeoutMs = Math.max(1, lf.probeTimeoutMs ?? STALE_PROBE_TIMEOUT_MS)
     this.flags = { ...DEFAULT_FEATURE_FLAGS, ...(deps.flags ?? {}) }
     this.heading = new HeadingEngine({ displacementEnabled: this.flags.headingDisplacement === true })
     this.searchRadiusM = this.radiusM
@@ -882,6 +948,10 @@ export class ToiletGlassesPlugin {
       lastRenderOk: this.lastRenderOk,
       // v0.7.0 — 5단 분리 관찰용
       locationPhase: this.source.phase,
+      // v0.9.4 — 단독 실행 안내 상태 머신 · 절충안(`마지막 위치 기준`) 목록
+      locationGuide: this.locationGuide,
+      guideAttempts: this.guideAttempts,
+      lastLocationStale: this.lastLocationStale,
       navQuality: this.navSnapshot?.quality ?? null,
       navMotion: this.navSnapshot?.motion ?? null,
       navLocating: this.navSnapshot?.locating ?? false,
@@ -1364,6 +1434,8 @@ export class ToiletGlassesPlugin {
     // v0.6.5 — 마지막 위치 수신 시각(백업 폴링은 이 시각으로부터 2초 이상 새 푸시가 없을 때만 호출한다)
     this.lastLocationFixAt = this.now().getTime()
     this.diag.lastLocationFixAt = this.lastLocationFixAt
+    // v0.9.4 — 픽스가 올 때마다 끊김 감시 타이머 재장전(30초)
+    this.scheduleStaleWatch()
   }
 
   private langOf() {
@@ -1376,7 +1448,7 @@ export class ToiletGlassesPlugin {
     return lines
   }
 
-  private showMessage(main: MessageKey, sub: MessageKey | null, action: 'retry' | 'expand' | 'location' = 'retry'): void {
+  private showMessage(main: MessageKey, sub: MessageKey | null, action: MessageAction = 'retry'): void {
     const changed = this.view !== 'message' || this.messageMain !== main || this.messageSub !== sub || this.messageAction !== action
     if (this.view === 'move') {
       this.source.stopSession()
@@ -1449,36 +1521,146 @@ export class ToiletGlassesPlugin {
     const created = await this.renderPage()
     if (!created) return
 
+    let startErrorText: string | null = null
     try {
       if (!this.location && this.bridge.getAppLocation) {
-        const loc = await this.source.requestOnce('start', 4000)
+        const loc = await this.source.requestOnce('start', this.guideFirstRequestMs)
         if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) {
           this.applyFixState(loc as AppLocationLike, this.now().getTime())
           this.source.seedFixAt(this.now().getTime())
+        } else if (!loc) {
+          startErrorText = this.source.lastError()?.text ?? null
         }
       }
       if (this.bridge.startAppLocationUpdates) {
         const started = await this.bridge.startAppLocationUpdates({ intervalMs: LOCATION_UPDATE_INTERVAL_MS, distanceFilter: LOCATION_DISTANCE_FILTER_M }).catch((e) => {
           this.diag.locationError = errorText(e)
+          startErrorText = startErrorText ?? this.diag.locationError
           return false
         })
         this.diag.locationUpdatesActive = started !== false
       }
     } catch (e) {
-      // 위치 실패는 아래에서 메시지로 안내
+      // 위치 실패는 아래에서 안내로 처리
       this.diag.locationError = errorText(e)
+      startErrorText = startErrorText ?? this.diag.locationError
     }
     if (this.location) {
       this.diag.location = 'ok'
       this.publishDiag()
-    } else {
-      this.diag.location = 'unavailable'
-      this.publishDiag()
-      this.showMessage('locationUnavailable', 'locationUnavailableSub', 'location')
-      await this.renderPage()
+      await this.loadAndRenderList()
       return
     }
-    await this.loadAndRenderList()
+    this.diag.location = 'unavailable'
+    this.publishDiag()
+    // v0.9.4 — 4초 안에 위치가 없다고 바로 오류 카드(`위치를 찾을 수 없음`)로 보내지 않는다.
+    //  `위치 잡는 중…` 안내 카드 뒤 자동 재시도(3초 간격 · 최대 5회/15초)로 이어 가고,
+    //  그쳤는데도 위치가 없으면 `폰에서 앱을 한 번 열어 주세요` 카드, 권한 오류면 `위치 권한이 꺼져 있어요` 카드.
+    await this.beginLocationGuide({ errText: startErrorText })
+  }
+
+  // ------------------------------------------------------------------------- v0.9.4 단독 실행 안내 상태 머신
+  /** 안내 카드 상태로 전환(문구·힌트·다음 행동은 LOCATION_GUIDE_CARDS 단일 출처) */
+  private async showLocationGuide(state: LocationGuideCardState): Promise<void> {
+    const card = LOCATION_GUIDE_CARDS[state]
+    this.locationGuide = state
+    this.showMessage(card.main, card.hint, card.action)
+    await this.renderPage()
+  }
+
+  private clearGuideTimer(): void {
+    if (this.guideTimer) clearTimeout(this.guideTimer)
+    this.guideTimer = null
+  }
+
+  /** 안내 상태를 끝내고 일반 화면 흐름으로 돌아간다(늦은 재시도 응답은 guideEpoch 로 무시) */
+  private clearLocationGuide(): void {
+    this.guideEpoch++
+    this.clearGuideTimer()
+    this.locationGuide = 'none'
+  }
+
+  /**
+   * v0.9.4 — 단독 실행 안내 시작: `위치 잡는 중…` 카드를 띄우고 자동 재시도 루프를 건다.
+   *  · errText 가 권한 오류를 가리키면 곧바로 `위치 권한이 꺼져 있어요` 카드(자동 재시도 없음 — 탭하면 재시도).
+   *  · 이미 위치가 있으면 카드 없이 목록으로 간다.
+   */
+  private async beginLocationGuide(opts: { forcePermission?: boolean; errText?: string | null } = {}): Promise<void> {
+    if (this.hasUsableLocation()) {
+      this.clearLocationGuide()
+      await this.loadAndRenderList()
+      return
+    }
+    this.guideEpoch++
+    const epoch = this.guideEpoch
+    this.clearGuideTimer()
+    this.guideStartedAt = this.now().getTime()
+    this.guideAttempts = 0
+    const permission = opts.forcePermission === true || classifyLocationError(opts.errText) === 'permission'
+    if (permission) {
+      await this.showLocationGuide('permission')
+      return
+    }
+    await this.showLocationGuide('locating')
+    this.scheduleGuideRetry(epoch)
+  }
+
+  private scheduleGuideRetry(epoch: number): void {
+    this.clearGuideTimer()
+    const t = setTimeout(() => {
+      this.guideTimer = null
+      void this.runGuideAttempt(epoch)
+    }, Math.max(1, this.guideRetryIntervalMs))
+    ;(t as unknown as { unref?: () => void }).unref?.()
+    this.guideTimer = t
+  }
+
+  /** v0.9.4 — 자동 재시도 1회: 성공 → 목록 · 권한 오류 → 권한 카드 · 시간/횟수 초과 → 폰 먼저 열기 카드 */
+  private async runGuideAttempt(epoch: number): Promise<void> {
+    if (!this.started || epoch !== this.guideEpoch || this.locationGuide === 'none') return
+    this.guideAttempts++
+    let loc: AppLocationLike | null = null
+    try {
+      loc = (await this.source.requestOnce('start', this.guideRetryRequestMs)) as AppLocationLike | null
+    } catch {
+      loc = null
+    }
+    if (!this.started || epoch !== this.guideEpoch) return
+    if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) {
+      const nowMs = this.now().getTime()
+      this.applyFixState(loc, nowMs)
+      this.source.seedFixAt(nowMs)
+      this.diag.location = 'ok'
+      this.publishDiag()
+      this.clearLocationGuide()
+      await this.loadAndRenderList()
+      return
+    }
+    if (classifyLocationError(this.source.lastError()?.text ?? null) === 'permission') {
+      this.clearGuideTimer()
+      this.guideEpoch++
+      await this.showLocationGuide('permission')
+      return
+    }
+    const elapsed = this.now().getTime() - this.guideStartedAt
+    if (startRetryExhausted(this.guideAttempts, elapsed, this.guideMaxAttempts, this.guideRetryTotalMs)) {
+      this.clearGuideTimer()
+      this.guideEpoch++
+      await this.showLocationGuide('phoneFirst')
+      return
+    }
+    this.scheduleGuideRetry(epoch)
+  }
+
+  /** v0.9.4 — 안내 카드에서 탭: 재시도 루프를 처음부터 다시 시작(위치가 이미 있으면 목록) */
+  private async restartLocationGuide(): Promise<PluginEventResult> {
+    if (this.hasUsableLocation()) {
+      this.clearLocationGuide()
+      await this.loadAndRenderList()
+      return 'retried'
+    }
+    await this.beginLocationGuide({})
+    return 'retried'
   }
 
   /**
@@ -1499,10 +1681,200 @@ export class ToiletGlassesPlugin {
       // v0.7.0 — single-flight 관리자로 최신 위치 1회(이미 진행 중인 요청이 있으면 공유한다)
       const loc = await this.source.requestOnce('resume', 4000)
       if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) await this.onLocation(loc as AppLocationLike)
+      else await this.onResumeWithoutFix()
       this.publishDiag()
     } catch (e) {
       this.recordError('handleResume', e)
     }
+  }
+
+  /** v0.9.4 — 백그라운드 복귀 뒤에도 위치를 못 받았을 때: 최근 픽스가 있으면 `마지막 위치 기준` 목록, 없으면 안내 카드 */
+  private async onResumeWithoutFix(): Promise<void> {
+    if (this.view !== 'list' && this.view !== 'detail') return
+    const nowMs = this.now().getTime()
+    if (this.location && this.lastFixUsable(nowMs)) {
+      await this.enterStaleMode()
+      return
+    }
+    if (this.locationGuide === 'none') await this.beginLocationGuide({})
+  }
+
+  // ------------------------------------------------------------------------- v0.9.4 절충안 — `마지막 위치 기준` 목록
+  private lastFixUsable(nowMs: number = this.now().getTime()): boolean {
+    return isLastFixUsable(this.lastLocationFixAt, nowMs, this.lastFixMaxAgeMs)
+  }
+
+  /** 지금 기준으로 쓸 수 있는 위치가 있는가(세션 메모리 · 10분 이내) */
+  private hasUsableLocation(nowMs: number = this.now().getTime()): boolean {
+    return this.location != null && this.lastFixUsable(nowMs)
+  }
+
+  private clearStaleTimers(): void {
+    if (this.staleRetryTimer) clearTimeout(this.staleRetryTimer)
+    this.staleRetryTimer = null
+    if (this.staleWatchTimer) clearTimeout(this.staleWatchTimer)
+    this.staleWatchTimer = null
+  }
+
+  /** 새 픽스가 들어올 때마다 끊김 감시 타이머를 다시 건다(기본 30초 — LAST_FIX_STALE_MS) */
+  private scheduleStaleWatch(delayMs: number = this.lastFixStaleMs): void {
+    if (this.staleWatchTimer) clearTimeout(this.staleWatchTimer)
+    this.staleWatchTimer = null
+    if (!this.started || this.lastLocationFixAt <= 0) return
+    const t = setTimeout(() => {
+      this.staleWatchTimer = null
+      void this.onStaleWatch()
+    }, Math.max(1, delayMs))
+    ;(t as unknown as { unref?: () => void }).unref?.()
+    this.staleWatchTimer = t
+  }
+
+  private async onStaleWatch(): Promise<void> {
+    if (!this.started || this.lastLocationStale || this.lastLocationFixAt <= 0) return
+    const nowMs = this.now().getTime()
+    const gap = nowMs - this.lastLocationFixAt
+    if (gap < this.lastFixStaleMs) {
+      this.scheduleStaleWatch(this.lastFixStaleMs - gap)
+      return
+    }
+    if (this.view !== 'list' && this.view !== 'detail') {
+      // 이동 화면은 자체 위치 상태(`위치 보정 중` 등) · 메시지는 안내 카드가 담당한다 — 다음 주기에 다시 본다
+      this.scheduleStaleWatch(this.lastFixStaleMs)
+      return
+    }
+    await this.checkLocationStale(nowMs)
+  }
+
+  /**
+   * v0.9.4 — 위치가 끊겼는지 평가한다(끊김 감시 타이머 · 복귀 · 테스트에서 호출).
+   *  먼저 조용히 1회 재확보(프로브)를 시도하고 — 정지 중이라 푸시가 없었을 뿐이면 그것으로 끝 —
+   *  실패하면 마지막 픽스(10분 이내) 기준 목록으로 전환한다. 마지막 픽스도 오래됐으면 안내 카드로 돌아간다.
+   */
+  async checkLocationStale(nowMs: number = this.now().getTime()): Promise<boolean> {
+    if (!this.started || this.lastLocationFixAt <= 0) return false
+    if (this.lastLocationStale) return true
+    if (nowMs - this.lastLocationFixAt < this.lastFixStaleMs) return false
+    if (this.staleProbeInFlight) return false
+    this.staleProbeInFlight = true
+    let loc: AppLocationLike | null = null
+    try {
+      loc = (await this.source.requestOnce('manual', this.staleProbeTimeoutMs)) as AppLocationLike | null
+    } catch {
+      loc = null
+    }
+    this.staleProbeInFlight = false
+    if (!this.started) return false
+    if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) {
+      await this.onLocation(loc)
+      return false
+    }
+    if (!this.hasUsableLocation()) {
+      await this.staleExpired()
+      return false
+    }
+    await this.enterStaleMode()
+    return true
+  }
+
+  /** v0.9.4 — 절충안 전환: 마지막 픽스 기준 목록 + 배지 + 백그라운드 재확보 루프 */
+  private async enterStaleMode(): Promise<void> {
+    if (!this.hasUsableLocation()) {
+      await this.staleExpired()
+      return
+    }
+    const was = this.lastLocationStale
+    this.lastLocationStale = true
+    this.startStaleRetryLoop()
+    if (!was) {
+      if (this.view === 'list' || this.view === 'detail') await this.renderPage()
+      else if (this.view === 'message' && this.locationGuide === 'none') await this.loadAndRenderList()
+    }
+  }
+
+  private clearStaleMode(): void {
+    if (this.staleRetryTimer) clearTimeout(this.staleRetryTimer)
+    this.staleRetryTimer = null
+    this.lastLocationStale = false
+  }
+
+  private startStaleRetryLoop(): void {
+    if (this.staleRetryTimer || !this.lastLocationStale) return
+    this.scheduleStaleRetry()
+  }
+
+  private scheduleStaleRetry(): void {
+    if (this.staleRetryTimer) clearTimeout(this.staleRetryTimer)
+    this.staleRetryTimer = null
+    if (!this.started || !this.lastLocationStale) return
+    const t = setTimeout(() => {
+      this.staleRetryTimer = null
+      void this.staleRetryTick()
+    }, Math.max(1, this.staleRetryIntervalMs))
+    ;(t as unknown as { unref?: () => void }).unref?.()
+    this.staleRetryTimer = t
+  }
+
+  /** 끊긴 동안 3초마다 백그라운드 재확보 1회 — 새 픽스가 오면 onLocation 이 배지를 지운다 */
+  private async staleRetryTick(): Promise<void> {
+    if (!this.started || !this.lastLocationStale) return
+    if (!this.lastFixUsable(this.now().getTime())) {
+      await this.staleExpired()
+      return
+    }
+    if (this.staleRetryInFlight) {
+      this.scheduleStaleRetry()
+      return
+    }
+    this.staleRetryInFlight = true
+    let loc: AppLocationLike | null = null
+    try {
+      loc = (await this.source.requestOnce('manual', this.staleRetryRequestMs)) as AppLocationLike | null
+    } catch {
+      loc = null
+    }
+    this.staleRetryInFlight = false
+    if (!this.started || !this.lastLocationStale) return
+    if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) {
+      await this.onLocation(loc)
+      return
+    }
+    this.scheduleStaleRetry()
+  }
+
+  /** v0.9.4 — `마지막 위치 기준` 목록에서 상태 줄 탭 · 새로고침: 지금 바로 1회 재확보(실패하면 3초 루프 계속) */
+  private async manualStaleRetry(): Promise<PluginEventResult> {
+    if (!this.lastLocationStale) return 'ignored'
+    if (this.staleRetryTimer) clearTimeout(this.staleRetryTimer)
+    this.staleRetryTimer = null
+    let loc: AppLocationLike | null = null
+    try {
+      loc = (await this.source.requestOnce('manual', this.staleRetryRequestMs)) as AppLocationLike | null
+    } catch {
+      loc = null
+    }
+    if (!this.lastLocationStale) return 'updated' // 응답 도중 푸시로 새 픽스가 온 경우
+    if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) {
+      await this.onLocation(loc)
+      return 'updated'
+    }
+    if (!this.lastFixUsable(this.now().getTime())) {
+      await this.staleExpired()
+      return 'ignored'
+    }
+    this.scheduleStaleRetry()
+    await this.renderPage()
+    return 'ignored'
+  }
+
+  /** 마지막 픽스(10분)도 지났다 — 절충안 종료: `폰에서 앱을 한 번 열어 주세요` 안내 카드로 돌아간다 */
+  private async staleExpired(): Promise<void> {
+    this.clearStaleMode()
+    if (this.locationGuide !== 'none') return
+    this.guideEpoch++
+    this.clearGuideTimer()
+    this.guideStartedAt = this.now().getTime()
+    this.guideAttempts = 0
+    await this.showLocationGuide('phoneFirst')
   }
 
   stop(): void {
@@ -1525,6 +1897,9 @@ export class ToiletGlassesPlugin {
     if (this.routeNoticeTimer) clearTimeout(this.routeNoticeTimer)
     this.routeNoticeTimer = null
     this.stopLoadingDots()
+    this.clearLocationGuide()
+    this.clearStaleTimers()
+    this.clearStaleMode()
     this.source.dispose()
     this.exitPending = false
     this.pendingImages.clear()
@@ -1584,6 +1959,8 @@ export class ToiletGlassesPlugin {
       await this.renderPage()
       return
     }
+    // v0.9.4 — 목록으로 넘어가면 단독 실행 안내 상태는 끝난다
+    if (this.locationGuide !== 'none') this.clearLocationGuide()
     const gen = ++this.requestSeq
     const epoch = this.navEpoch
     try {
@@ -1732,14 +2109,21 @@ export class ToiletGlassesPlugin {
     if (!est) return
     this.publishDiag()
     const cur = this.location!
+    // v0.9.4 — 끊김(마지막 위치 기준) 중에 새 픽스가 오면 배지를 지우고 일반 목록으로 자동 전환
+    const wasStale = this.lastLocationStale
+    if (wasStale) this.clearStaleMode()
     const base = this.lastRenderedLoc
     const moved = base ? haversineM(base.lat, base.lon, cur.latitude, cur.longitude) : Infinity
     const headingMatters = this.view === 'move' || this.view === 'detail'
     const headingChanged = base && headingMatters ? headingDisplayChanged(base.heading, this.currentHeading(), this.headingRedrawDeg) : false
 
-    // 위치가 없다가 처음 위치가 들어오면(권한 허용 직후 등) 자동으로 다시 불러온다
+    // 위치가 없다가 처음 위치가 들어오면(권한 허용 직후 · 안내 카드 중) 자동으로 다시 불러온다
     if (this.view === 'message') {
-      if (this.messageMain === 'locationUnavailable') { await this.loadAndRenderList(); return }
+      if (this.locationGuide !== 'none' || this.messageMain === 'locationUnavailable') {
+        this.clearLocationGuide()
+        await this.loadAndRenderList()
+        return
+      }
       // v0.5.4 UX-07 — `주변에 없음` 에서 100m 이상 이동 + 15초 경과면 자동으로 1회 재검색(반경·확장 유지)
       if ((this.messageMain === 'noNearby' || this.messageMain === 'noNearbyAll') && this.shouldResearchNoNearby(cur)) {
         await this.loadAndRenderList()
@@ -1769,7 +2153,7 @@ export class ToiletGlassesPlugin {
     }
 
     if (this.view === 'list') {
-      if (moved >= this.redrawDistanceM) {
+      if (wasStale || moved >= this.redrawDistanceM) {
         this.entries = sortByDistance(this.facilities, cur.latitude, cur.longitude, this.searchRadiusM).slice(0, 30)
         await this.renderPage()
       }
@@ -1777,7 +2161,7 @@ export class ToiletGlassesPlugin {
     }
 
     if (this.view === 'detail') {
-      if (moved < this.redrawDistanceM && !headingChanged) return
+      if (moved < this.redrawDistanceM && !headingChanged && !wasStale) return
       this.entries = sortByDistance(this.facilities, cur.latitude, cur.longitude, this.searchRadiusM).slice(0, 30)
       await this.renderPage()
       return
@@ -1947,21 +2331,41 @@ export class ToiletGlassesPlugin {
     }
   }
 
-  /** 위치가 없으면 한 번 더 받아 온다(권한 허용 직후·재시도). */
+  /** 위치가 없으면 한 번 더 받아 온다(권한 허용 직후·재시도). v0.9.4 — 끊김 중이면 새 픽스를 받았을 때만 성공으로 본다 */
   private async ensureLocation(): Promise<boolean> {
-    if (this.location) return true
+    if (this.location && !this.lastLocationStale) return true
     try {
       // v0.7.0 — single-flight 관리자 경유(진행 중인 요청이 있으면 공유)
       const loc = await this.source.requestOnce('manual', 4000)
       if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) {
         this.applyFixState(loc as AppLocationLike, this.now().getTime())
+        if (this.lastLocationStale) this.clearStaleMode()
         this.publishDiag()
       }
     } catch (e) {
       this.diag.locationError = errorText(e)
       this.publishDiag()
     }
-    return !!this.location
+    return !!this.location && !this.lastLocationStale
+  }
+
+  /**
+   * v0.9.4 — 위치를 얻지 못했을 때의 분기: 최근 픽스가 있으면 `마지막 위치 기준` 목록(절충안),
+   * 없으면 단독 실행 안내 카드(`위치 잡는 중…` → 재시도 → `폰에서 앱을 한 번 열어 주세요`).
+   */
+  private async handleLocationUnavailable(): Promise<void> {
+    if (this.hasUsableLocation()) {
+      if (this.view === 'message') {
+        this.clearLocationGuide()
+        this.lastLocationStale = true
+        this.startStaleRetryLoop()
+        await this.loadAndRenderList()
+        return
+      }
+      await this.enterStaleMode()
+      return
+    }
+    await this.beginLocationGuide({})
   }
 
   /** 5km 확장 검색 — 현재 반경을 5km 로 넓히고 다시 불러온다. 이미 확장했으면 무시. */
@@ -1971,8 +2375,7 @@ export class ToiletGlassesPlugin {
     this.expanded = true
     this.searchRadiusM = this.expandedRadiusM
     if (!(await this.ensureLocation())) {
-      this.showMessage('locationUnavailable', 'locationUnavailableSub', 'location')
-      await this.renderPage()
+      await this.handleLocationUnavailable()
       return 'ignored'
     }
     await this.loadAndRenderList()
@@ -1982,9 +2385,13 @@ export class ToiletGlassesPlugin {
   /** 안내·오류 화면 — 반경 확장 없이 위치·데이터만 다시 시도한다(메뉴 `다시 시도`). */
   async retryOnly(): Promise<PluginEventResult> {
     if (this.view !== 'message') return 'ignored'
+    // v0.9.4 — 단독 실행 안내 카드면 재시도 루프를 처음부터 다시 시작한다
+    if (this.locationGuide !== 'none') {
+      await this.restartLocationGuide()
+      return 'retried'
+    }
     if (!(await this.ensureLocation())) {
-      this.showMessage('locationUnavailable', 'locationUnavailableSub', 'location')
-      await this.renderPage()
+      await this.handleLocationUnavailable()
       return 'ignored'
     }
     await this.loadAndRenderList()
@@ -1996,10 +2403,11 @@ export class ToiletGlassesPlugin {
     if (this.view === 'message') return this.retryOnly()
     if (this.view === 'move') return this.refreshMove()
     if (this.view !== 'list' && this.view !== 'loading') return 'ignored'
+    // v0.9.4 — `마지막 위치 기준` 목록에서는 지금 바로 재확보를 시도한다(성공하면 배지 제거)
+    if (this.view === 'list' && this.lastLocationStale) return this.manualStaleRetry()
     if (!(await this.ensureLocation())) {
       if (this.view === 'loading') return 'ignored'
-      this.showMessage('locationUnavailable', 'locationUnavailableSub', 'location')
-      await this.renderPage()
+      await this.handleLocationUnavailable()
       return 'ignored'
     }
     await this.loadAndRenderList()
@@ -2007,11 +2415,15 @@ export class ToiletGlassesPlugin {
   }
 
   /**
-   * 안내·오류 화면에서 단일 탭 — `주변에 없음`(expand)이면 5km 확장, 그 밖에는 다시 시도.
+   * 안내·오류 화면에서 단일 탭 — `주변에 없음`(expand)이면 5km 확장, 단독 실행 안내 카드면 재시도 루프 재시작, 그 밖에는 다시 시도.
    * v0.5.1 — 탭은 여전히 재시도·확장, 반경 확장은 메뉴 `5km 확장 검색`으로도 닿는다.
    */
   async retry(): Promise<PluginEventResult> {
     if (this.view === 'message' && this.messageAction === 'expand' && !this.expanded) return this.expandSearch()
+    if (this.view === 'message' && this.locationGuide !== 'none') {
+      await this.restartLocationGuide()
+      return 'retried'
+    }
     return this.retryOnly()
   }
 
@@ -2513,6 +2925,8 @@ export class ToiletGlassesPlugin {
       // v0.7.1 F-01 — 목록으로 나가면 이동 세션(활성 경로 포함)을 끝낸다
       this.endTrip()
       this.view = 'list'
+      // v0.9.4 — 상세에 머무는 사이 위치가 끊겼을 수 있다 — 목록으로 오면 끊김을 다시 평가한다
+      await this.checkLocationStale()
       await this.renderPage()
       return 'back'
     }
@@ -2780,6 +3194,11 @@ export class ToiletGlassesPlugin {
   /** 탭 = 그 화면의 핵심 정방향 행동 1개. 뒤로·종료에 쓰지 않는다. */
   private async handleTap(): Promise<PluginEventResult> {
     if (this.view === 'message') return this.retry()
+    if (this.view === 'list') {
+      // v0.9.4 — `마지막 위치 기준` 목록의 상태 줄(`탭: 다시 시도`)을 탭하면 지금 바로 재확보한다
+      if (this.lastLocationStale) return this.manualStaleRetry()
+      return 'ignored'
+    }
     if (this.view === 'detail') {
       await this.openMove()
       return 'moved'
@@ -3056,6 +3475,8 @@ export class ToiletGlassesPlugin {
       prevArrowIndex: this.prevArrowIndex,
       measured: this.flags.measuredTextLayout,
       noRoads: this.sketch?.mode === 'dots' && this.sketch?.reason === 'roads-unavailable',
+      // v0.9.4 — 절충안: 상세 힌트 줄에 `마지막 위치 기준` 병기
+      staleLastFix: this.lastLocationStale,
       // v0.7.0 — 불변 스냅샷의 표시값 하나를 글자·다이얼·진행 막대가 같이 쓴다
       ...(snap
         ? {
@@ -3149,17 +3570,35 @@ export class ToiletGlassesPlugin {
 
   private listSpec(opts: ViewOpts): PageSpec {
     // v0.5.4 BUG-10 — 화면에 그릴 인원 스냅샷(최대 5줄)을 함께 담아 두고, 탭 인덱스도 이 스냅샷으로 푼다
-    const snapshot = this.entries.slice(0, 5)
+    // v0.9.4 — 절충안 `마지막 위치 기준` 목록: 헤더 옆 배지 + 상태 줄(y=212)을 위해 4줄까지만 보여 준다
+    const stale = this.lastLocationStale
+    const snapshot = this.entries.slice(0, stale ? LIST_MAX_ROWS - 1 : LIST_MAX_ROWS)
     const v = buildListView(snapshot, opts)
+    const badge = stale ? buildLastLocationBadge(this.lang) : null
+    const status = stale ? buildLastLocationStatus(this.lang) : null
+    const texts: TextSpec[] = [
+      {
+        id: CID.listHeader, name: 'listHeader', x: 0, y: 0, w: badge ? badge.headerPx : 576, h: 27,
+        content: badge ? fitLinePx(t(this.langOf(), 'listTitle'), badge.headerPx) : v.header, textColor: 4,
+      },
+    ]
+    if (badge) {
+      texts.push({
+        id: CID.listBadge, name: 'listBadge', x: badge.x, y: 0, w: badge.w, h: 27, content: badge.text, textColor: 4,
+        borderWidth: 1, borderColor: 9, borderRadius: 6, paddingLength: 2,
+      })
+    }
+    texts.push({ id: CID.listSep, name: 'listSep', x: 0, y: 27, w: 576, h: 27, content: v.separator, textColor: 2 })
+    if (status) {
+      // 탭하면 바로 다시 시도(상태 줄만 이벤트 캡처) — 목록 행 탭은 기존 listEvent 그대로
+      texts.push({ id: CID.listStale, name: 'listStale', x: status.x, y: LIST_STALE_STATUS_Y, w: status.w, h: 27, content: status.text, textColor: 2, capture: true })
+    }
+    // v0.5.1 — 힌트 줄을 최하단 y=252 로 통일 · v0.7.1 F-17 가독성 tc1 → tc2
+    texts.push({ id: CID.listHint, name: 'listHint', x: 0, y: 252, w: 576, h: 27, content: v.hint, textColor: 2 })
     return {
       kind: 'list',
       listEntries: snapshot,
-      texts: [
-        { id: CID.listHeader, name: 'listHeader', x: 0, y: 0, w: 576, h: 27, content: v.header, textColor: 4 },
-        { id: CID.listSep, name: 'listSep', x: 0, y: 27, w: 576, h: 27, content: v.separator, textColor: 2 },
-        // v0.5.1 — 힌트 줄을 최하단 y=252 로 통일 · v0.7.1 F-17 가독성 tc1 → tc2
-        { id: CID.listHint, name: 'listHint', x: 0, y: 252, w: 576, h: 27, content: v.hint, textColor: 2 },
-      ],
+      texts,
       list: {
         // v0.5.4 UX-06 — LIST_Y 56 → 48: 5줄 끝 y=248, 힌트 y=252 와 4px 간격
         id: CID.list, name: 'list', x: 0, y: LIST_Y, w: 576, h: v.listHeight,

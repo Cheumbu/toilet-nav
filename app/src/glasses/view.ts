@@ -34,6 +34,7 @@ import { glassesLanguage, t, type MessageKey } from '../i18n/index.ts'
 import { MOVE_START_PROGRESS_MIN_M, PROGRESS_BAR_CELLS } from '../config.ts'
 import { fitLinePx, fitTextPx, LINE_HEIGHT, textWidthPx, wrapTextPx } from './metrics.ts'
 import { displayWidthUnits, fitBytes, fitText, utf8ByteLength, wrapText } from './text-guard.ts'
+import type { MessageAction } from './location-guide.ts'
 
 export type DisplayEntry = NearbyFacility<DisplayFacility>
 
@@ -58,6 +59,8 @@ export interface ViewOpts {
   approx?: boolean
   arrivalOverride?: ArrivalState | null
   stateOverride?: string | null
+  /** v0.9.4 — 절충안: 목록·상세가 지금 세션의 마지막 픽스를 기준으로 표시되고 있다(`마지막 위치 기준`) */
+  staleLastFix?: boolean
 }
 
 // ------------------------------------------------------------------ 공통 상수 (576×288 · 줄높이 27px)
@@ -293,7 +296,11 @@ export function buildDetailView(entry: DisplayEntry, opts: ViewOpts): DetailView
 
   const credit: string[] = [fitL(t(lang, 'attributionOsm'), DETAIL_TEXT_PX)]
   if (f.sourceBadge === 'seoul-detail') credit.push(fitL(t(lang, 'creditSeoul'), DETAIL_TEXT_PX))
-  const hint = fitL(t(lang, 'hintDetail'), DETAIL_TEXT_PX)
+  // v0.9.4 — 마지막 위치 기준이면 상세에서도 그 사실을 숨기지 않는다(힌트 줄 앞에 배지 병기 — 552px 안에 들어간다)
+  const hintRaw = opts.staleLastFix
+    ? `${t(lang, 'lastLocationBadge')} · ${t(lang, 'hintDetail')}`
+    : t(lang, 'hintDetail')
+  const hint = fitL(hintRaw, DETAIL_TEXT_PX)
 
   return {
     cardTitle,
@@ -461,15 +468,63 @@ export function buildMessageView(
   lang: string,
   main: MessageKey,
   sub: MessageKey | null,
-  action: 'retry' | 'expand' | 'location' | null = null,
+  action: MessageAction | null = null,
 ): MessageView {
   const l = glassesLanguage(lang)
-  const actionKey: MessageKey = action === 'expand' ? 'cardActionExpand' : action === 'location' ? 'cardActionLocation' : 'cardActionRetry'
+  const actionKey: MessageKey =
+    action === 'expand' ? 'cardActionExpand'
+    : action === 'location' ? 'cardActionLocation'
+    : action === 'locating' ? 'cardActionLocating'
+    : action === 'permission' ? 'cardActionPermission'
+    : action === 'phoneFirst' ? 'cardActionPhoneFirst'
+    : 'cardActionRetry'
   return {
     title: fitLinePx(t(l, main), MESSAGE_CARD_TEXT_PX),
     sub: sub ? fitLinePx(t(l, sub), MESSAGE_CARD_TEXT_PX) : '',
     action: action ? fitLinePx(t(l, actionKey), MESSAGE_CARD_TEXT_PX) : '',
   }
+}
+
+// ------------------------------------------------------------------ v0.9.4 절충안: `마지막 위치 기준` 목록 배지 · 상태 줄
+
+export interface LastFixBadgeModel {
+  /** 배지 문구(잘리지 않아야 함) */
+  text: string
+  /** 배지 테두리 상자(헤더 오른쪽 정렬) */
+  x: number
+  w: number
+  /** 헤더 제목이 쓸 수 있는 폭(px) = 배지 왼쪽까지 */
+  headerPx: number
+}
+
+/** 목록 헤더 오른쪽 `마지막 위치 기준` 배지 — 헤더 제목은 그 왼쪽 폭 안에서 줄인다 */
+export const LIST_BADGE_H = 27
+export const LIST_BADGE_PAD_X = 8
+export const LIST_BADGE_GAP_PX = 12
+export function buildLastLocationBadge(lang: string): LastFixBadgeModel {
+  const l = glassesLanguage(lang)
+  const raw = t(l, 'lastLocationBadge')
+  const tw = textWidthPx(raw)
+  const w = Math.min(320, tw + LIST_BADGE_PAD_X * 2)
+  const x = Math.max(0, SCREEN_WIDTH - 6 - w)
+  return { text: fitLinePx(raw, w - LIST_BADGE_PAD_X * 2), x, w, headerPx: Math.max(60, x - LIST_BADGE_GAP_PX) }
+}
+
+export interface LastFixStatusModel {
+  text: string
+  /** 가운데 정렬 컨테이너 */
+  x: number
+  w: number
+}
+
+/** 목록 하단 상태 줄 `위치 다시 잡는 중… 탭: 다시 시도` — 4줄 목록(y 48..208) 바로 아래 y=212 · 가운데 정렬 */
+export const LIST_STALE_STATUS_Y = 212
+export function buildLastLocationStatus(lang: string): LastFixStatusModel {
+  const l = glassesLanguage(lang)
+  const text = fitLinePx(t(l, 'lastLocationRetrying'), 560)
+  const tw = textWidthPx(text)
+  const w = Math.min(SCREEN_WIDTH, tw + 8)
+  return { text, x: Math.max(0, Math.floor((SCREEN_WIDTH - tw) / 2)), w }
 }
 
 // ------------------------------------------------------------------ v0.5.3 로딩 화면 (1안 — 위치 핀 + 화장실 픽토그램 · 가운데 정렬)

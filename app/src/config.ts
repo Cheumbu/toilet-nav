@@ -248,11 +248,33 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.9.3'
+export const APP_VERSION = '0.9.4'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
 export const NO_NEARBY_RESEARCH_INTERVAL_MS = 15_000
+
+/**
+ * v0.9.4 — 단독 실행 안내(시작 상태 머신). G2 에서 앱을 단독으로 켜면(폰 앱을 먼저 열지 않으면) 위치가 오지 않는다.
+ *  첫 요청(4초) 실패 → `위치 잡는 중…` 카드 → 자동 재시도(3초 간격 · 최대 5회 = 15초) → `폰에서 앱을 한 번 열어 주세요` 카드.
+ *  재시도 중 브리지가 권한 오류를 돌려주면 `위치 권한이 꺼져 있어요` 카드(자동 재시도 중단 · 탭하면 재시도).
+ */
+export const LOCATION_FIRST_REQUEST_MS = 4000
+export const LOCATION_RETRY_INTERVAL_MS = 3000
+export const LOCATION_RETRY_REQUEST_MS = 3000
+export const LOCATION_RETRY_TOTAL_MS = 15_000
+export const LOCATION_RETRY_MAX_ATTEMPTS = 5
+/**
+ * v0.9.4 — 절충안(`마지막 위치 기준` 목록): 이 시간(ms) 넘게 새 픽스가 없으면 위치가 끊긴 것으로 보고
+ * 목록 헤더에 배지 + 상태 줄을 띄우고 백그라운드 재확보를 시작한다. 세션 메모리만 쓴다(저장 0).
+ */
+export const LAST_FIX_STALE_MS = 30_000
+/** v0.9.4 — 절충안: 마지막 픽스를 기준으로 쓸 수 있는 최대 나이(ms). 넘으면 안내 카드로 돌아간다 */
+export const LAST_FIX_MAX_AGE_MS = 10 * 60 * 1000
+/** v0.9.4 — 절충안: 끊긴 동안 백그라운드 재확보 시도 간격 · 1회 요청 타임아웃 · 끊김 확인 프로브 타임아웃(ms) */
+export const STALE_RETRY_INTERVAL_MS = 3000
+export const STALE_RETRY_REQUEST_MS = 3000
+export const STALE_PROBE_TIMEOUT_MS = 3000
 
 /** v0.5.4 — 재탐색 거절·안내(routeNotice)를 보여 주는 시간(ms) */
 export const ROUTE_NOTICE_MS = 5000

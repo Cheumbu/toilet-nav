@@ -19,6 +19,12 @@ export const ko: Record<MessageKey, string> = {
   loadingNotice2: '오프라인 도로 팩을 받아 두시는 걸 권장합니다.',
   locationUnavailable: '위치를 찾을 수 없음',
   locationUnavailableSub: '탭: 다시 시도 · 더블탭: 종료',
+  // v0.9.4 — 단독 실행 안내 카드 3종(카드 제목) · 절충안 `마지막 위치 기준` 목록
+  locationGuideLocating: '위치 잡는 중…',
+  locationGuidePermissionOff: '위치 권한이 꺼져 있어요',
+  locationGuidePhoneFirst: '폰에서 앱을 한 번 열어 주세요',
+  lastLocationBadge: '마지막 위치 기준',
+  lastLocationRetrying: '위치 다시 잡는 중… 탭: 다시 시도',
   loadError: '불러오기 실패',
   loadErrorSub: '탭: 다시 시도 · 더블탭: 종료',
   offlineNotice: '오프라인 · 저장된 데이터',
@@ -146,6 +152,10 @@ export const ko: Record<MessageKey, string> = {
   cardActionExpand: '탭하면 5km까지 찾아봐요',
   cardActionRetry: '탭하면 다시 시도해요',
   cardActionLocation: '폰 설정에서 위치 권한을 켜 주세요',
+  // v0.9.4 — 단독 실행 안내 카드 다음 행동 3종(카드 둘째 줄)
+  cardActionLocating: '휴대폰을 켜 두면 잠시 뒤 자동으로 시작해요',
+  cardActionPermission: '휴대폰 설정에서 위치 권한을 켜 주세요',
+  cardActionPhoneFirst: '휴대폰 공공 화장실 앱을 열면 바로 시작해요',
   routeFbDailyCap: '오늘 호출 제한',
   routeFbManualLimit: '재탐색 한도 초과',
   routeFbTmapAbroad: 'TMAP 한국 전용',

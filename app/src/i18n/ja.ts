@@ -19,6 +19,12 @@ export const ja: Record<MessageKey, string> = {
   loadingNotice2: 'オフライン道路パックのダウンロードをおすすめします。',
   locationUnavailable: '位置を取得できません',
   locationUnavailableSub: 'タップ: 再試行 · ダブルタップ: 終了',
+  // v0.9.4 — 単独起動ガイドカード3種(カード見出し) · 折衷案 `最後の位置基準` リスト
+  locationGuideLocating: '位置を取得中…',
+  locationGuidePermissionOff: '位置情報の権限がオフです',
+  locationGuidePhoneFirst: 'スマホでアプリを一度開いてください',
+  lastLocationBadge: '最後の位置基準',
+  lastLocationRetrying: '位置を再取得中… タップ: 再試行',
   loadError: '読み込み失敗',
   loadErrorSub: 'タップ: 再試行 · ダブルタップ: 終了',
   offlineNotice: 'オフライン · 保存データ',
@@ -146,6 +152,10 @@ export const ja: Record<MessageKey, string> = {
   cardActionExpand: 'タップで5kmまで探します',
   cardActionRetry: 'タップで再試行します',
   cardActionLocation: 'スマホ設定で位置情報を許可してください',
+  // v0.9.4 — 単独起動ガイドカードの次の行動3種(カード2行目)
+  cardActionLocating: 'スマホをつけたままにすると自動で始まります',
+  cardActionPermission: 'スマホの設定で位置情報を許可してください',
+  cardActionPhoneFirst: 'スマホのアプリを開くとすぐに始まります',
   routeFbDailyCap: '本日の上限',
   routeFbManualLimit: '再検索の上限',
   routeFbTmapAbroad: 'TMAP韓国専用',

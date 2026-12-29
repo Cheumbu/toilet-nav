@@ -19,6 +19,12 @@ export const zhHans: Record<MessageKey, string> = {
   loadingNotice2: '下载离线道路包。',
   locationUnavailable: '无法获取位置',
   locationUnavailableSub: '点按: 重试 · 双击: 退出',
+  // v0.9.4 — 单独启动引导卡片3种(卡片标题) · 折中方案 `基于上次位置` 列表
+  locationGuideLocating: '正在定位…',
+  locationGuidePermissionOff: '位置权限已关闭',
+  locationGuidePhoneFirst: '请在手机上打开一次应用',
+  lastLocationBadge: '基于上次位置',
+  lastLocationRetrying: '正在重新定位… 点按: 重试',
   loadError: '加载失败',
   loadErrorSub: '点按: 重试 · 双击: 退出',
   offlineNotice: '离线 · 已保存的数据',
@@ -146,6 +152,10 @@ export const zhHans: Record<MessageKey, string> = {
   cardActionExpand: '点按可搜索5公里范围',
   cardActionRetry: '点按可重试',
   cardActionLocation: '请在手机设置中开启位置权限',
+  // v0.9.4 — 单独启动引导卡片的下一步行动3种(卡片第二行)
+  cardActionLocating: '保持手机开启，稍后会自动开始',
+  cardActionPermission: '请在手机设置中开启位置权限',
+  cardActionPhoneFirst: '打开手机上的应用即可立即开始',
   routeFbDailyCap: '今日次数已用完',
   routeFbManualLimit: '重搜次数已用完',
   routeFbTmapAbroad: 'TMAP仅限韩国',

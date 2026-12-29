@@ -19,6 +19,12 @@ export const zhHant: Record<MessageKey, string> = {
   loadingNotice2: '下載離線道路包。',
   locationUnavailable: '無法取得位置',
   locationUnavailableSub: '點按: 重試 · 雙擊: 結束',
+  // v0.9.4 — 單獨啟動引導卡片3種(卡片標題) · 折衷方案 `基於上次位置` 列表
+  locationGuideLocating: '正在定位…',
+  locationGuidePermissionOff: '位置權限已關閉',
+  locationGuidePhoneFirst: '請在手機上開啟一次應用程式',
+  lastLocationBadge: '基於上次位置',
+  lastLocationRetrying: '正在重新定位… 點按: 重試',
   loadError: '載入失敗',
   loadErrorSub: '點按: 重試 · 雙擊: 結束',
   offlineNotice: '離線 · 已儲存資料',
@@ -146,6 +152,10 @@ export const zhHant: Record<MessageKey, string> = {
   cardActionExpand: '點按可搜尋5公里範圍',
   cardActionRetry: '點按可重試',
   cardActionLocation: '請在手機設定中開啟位置權限',
+  // v0.9.4 — 單獨啟動引導卡片的下一步行動3種(卡片第二行)
+  cardActionLocating: '保持手機開啟，稍後會自動開始',
+  cardActionPermission: '請在手機設定中開啟位置權限',
+  cardActionPhoneFirst: '開啟手機上的應用程式即可立即開始',
   routeFbDailyCap: '今日次數已用完',
   routeFbManualLimit: '重搜次數已用完',
   routeFbTmapAbroad: 'TMAP僅限韓國',

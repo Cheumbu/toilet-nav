@@ -917,18 +917,23 @@ describe('v0.7.1 F-06 — 다국어 문구 폭·줄바꿈·단위 통일 · find
 
 // =========================================================================== F-07·F-12·F-14·F-16·F-17·F-19
 describe('v0.7.1 F-07·F-12·F-14·F-16·F-17·F-19 — 최소 UX 복구 · 고지 정합', () => {
-  it('F-07 위치 권한 안내 — 위치 없음 카드 행동 줄이 5개 국어 `폰 설정에서 위치 권한` 안내이고 탭 재시도 유지', async () => {
+  it('F-07 위치 권한 안내 — 위치 없음이면 v0.9.4 단독 실행 안내(`위치 잡는 중…`)가 먼저 뜨고, 권한 카드 줄 5개 국어 500px 안 + 진단 폰 설정 안내 유지', async () => {
     for (const lang of SUPPORTED_LANGUAGES) {
       const l = glassesLanguage(lang)
       expect(textWidthPx(t(l, 'cardActionLocation')), `${lang}`).toBeLessThanOrEqual(500)
       expect(t(l, 'cardActionLocation').length).toBeGreaterThan(0)
+      for (const k of ['cardActionLocating', 'cardActionPermission', 'cardActionPhoneFirst'] as const) {
+        expect(textWidthPx(t(l, k)), `${lang}.${k}`).toBeLessThanOrEqual(500)
+        expect(t(l, k).length).toBeGreaterThan(0)
+      }
     }
     expect(t('ko', 'cardActionLocation')).toBe('폰 설정에서 위치 권한을 켜 주세요')
     const s = await setup({ initialLocation: null, key: null })
     const spec = s.plugin.buildSpec()
     expect(spec.kind).toBe('message')
-    expect(textOf(spec, 'msgCard')).toBe('위치를 찾을 수 없음\n폰 설정에서 위치 권한을 켜 주세요')
-    expect(textOf(spec, 'msgHint')).toBe('탭: 다시 시도 · 더블탭: 종료')
+    // v0.9.4 — 위치 없음은 오류 카드가 아니라 `위치 잡는 중…` 안내 카드(자동 재시도 뒤 폰 먼저 열기 카드)
+    expect(textOf(spec, 'msgCard')).toBe('위치 잡는 중…\n휴대폰을 켜 두면 잠시 뒤 자동으로 시작해요')
+    expect(textOf(spec, 'msgHint')).toBe('더블탭: 종료')
     expectValidPage(s.plugin)
     // 진단의 위치 오류 안내에도 폰 설정 안내가 들어간다
     const diag = createPluginDiag()

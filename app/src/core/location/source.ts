@@ -80,6 +80,28 @@ export interface LocationInputManagerOpts {
 
 type TimerHandle = ReturnType<typeof setTimeout>
 
+/** v0.9.4 — 직전 `getAppLocation` 요청의 오류(있었을 때만). 권한 오류 판별에 쓴다 */
+export interface LocationRequestError {
+  text: string
+  at: number
+}
+
+function errorToText(err: unknown): string {
+  if (err == null) return ''
+  try {
+    if (typeof err === 'string') return err
+    if (err instanceof Error) return `${err.name} ${err.message}`
+    if (typeof err === 'object') {
+      const o = err as { code?: unknown; message?: unknown; name?: unknown }
+      const parts = [o.name, o.message, o.code].filter((v) => v != null).map(String)
+      return parts.length > 0 ? parts.join(' ') : JSON.stringify(err)
+    }
+    return String(err)
+  } catch {
+    return String(err)
+  }
+}
+
 function validFix(loc: LocationFix | null | undefined): loc is LocationFix {
   return !!loc && typeof loc.latitude === 'number' && typeof loc.longitude === 'number' && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)
 }
@@ -127,6 +149,8 @@ export class LocationInputManager {
   private reqSeq = 0
   private currentReqId = 0
   private watchdog: TimerHandle | null = null
+  /** v0.9.4 — 직전 요청이 던진 오류(권한 거부 등) — 성공하면 지운다 */
+  private lastReqError: LocationRequestError | null = null
 
   constructor(opts: LocationInputManagerOpts) {
     this.bridge = opts.bridge
@@ -151,6 +175,11 @@ export class LocationInputManager {
 
   get phase(): LocationPhase {
     return this._phase
+  }
+
+  /** v0.9.4 — 직전 `getAppLocation` 요청의 오류 텍스트(성공하면 null) — 권한 오류 판별용 */
+  lastError(): LocationRequestError | null {
+    return this.lastReqError
   }
 
   isSessionActive(): boolean {
@@ -362,6 +391,7 @@ export class LocationInputManager {
 
     const id = ++this.reqSeq
     this.currentReqId = id
+    this.lastReqError = null
     const epoch = this.pollEpoch
     const sessionEpoch = this.sessionEpoch
     const isPoll = reason === 'poll'
@@ -402,7 +432,8 @@ export class LocationInputManager {
       let p: Promise<LocationFix | null>
       try {
         p = Promise.resolve(fn.call(this.bridge, { timeoutMs }))
-      } catch {
+      } catch (e) {
+        this.lastReqError = { text: errorToText(e), at: this.now() }
         p = Promise.resolve(null)
       }
       p.then(
@@ -417,6 +448,7 @@ export class LocationInputManager {
             return
           }
           if (validFix(loc)) {
+            this.lastReqError = null
             if (isPoll) {
               this.lastPollReceivedAt = this.now()
               this.pollFailures = 0
@@ -433,10 +465,11 @@ export class LocationInputManager {
           }
           if (this.sessionActive) this.scheduleTick(this.tickMs)
         },
-        () => {
+        (err) => {
           if (settled) return
           settled = true
           this.clearWatchdog()
+          this.lastReqError = { text: errorToText(err), at: this.now() }
           if (this.inFlight && this.inFlight.id === id) this.inFlight = null
           finishFailure()
           resolve(null)

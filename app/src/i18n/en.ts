@@ -17,6 +17,12 @@ export const en = {
   loadingNotice2: 'downloading offline road packs in the phone app.',
   locationUnavailable: 'Location unavailable',
   locationUnavailableSub: 'Tap: retry · Double-tap: exit',
+  // v0.9.4 — 단독 실행 안내 카드 3종(카드 제목) · 절충안 `마지막 위치 기준` 목록
+  locationGuideLocating: 'Finding location…',
+  locationGuidePermissionOff: 'Location permission is off',
+  locationGuidePhoneFirst: 'Open the app on your phone once',
+  lastLocationBadge: 'Based on last location',
+  lastLocationRetrying: 'Finding location… Tap: retry',
   loadError: 'Load failed',
   loadErrorSub: 'Tap: retry · Double-tap: exit',
   offlineNotice: 'Offline · showing saved data',
@@ -144,6 +150,10 @@ export const en = {
   cardActionExpand: 'Tap to search up to 5 km',
   cardActionRetry: 'Tap to try again',
   cardActionLocation: 'Turn on location in phone settings',
+  // v0.9.4 — 단독 실행 안내 카드 다음 행동 3종(카드 둘째 줄)
+  cardActionLocating: 'Keep the phone on, it will start shortly',
+  cardActionPermission: 'Turn on location permission in phone settings',
+  cardActionPhoneFirst: 'It starts right away when the phone app is open',
   routeFbDailyCap: 'Daily limit',
   routeFbManualLimit: 'Reroute limit',
   routeFbTmapAbroad: 'TMAP Korea only',

@@ -454,7 +454,7 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     plugin.stop()
   })
 
-  it('위치 없음 → 테두리 카드 "위치를 찾을 수 없음" 안내(부산역 기본값 없음), 단일 탭 재시도', async () => {
+  it('위치 없음 → 바로 오류 카드가 아니라 "위치 잡는 중…" 안내 카드(v0.9.4 — 단독 실행 안내), 단일 탭 재시도', async () => {
     const fb = fakeBridge(null)
     const plugin = makePlugin(fb, [F1], { initialLocation: null })
     await plugin.start()
@@ -462,13 +462,14 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     expect(plugin.snapshot().view).toBe('message')
     const spec = plugin.buildSpec()
     expect(spec.kind).toBe('message')
-    // v0.5.4 — 카드에 다음 행동 한 줄 추가
-    expect(textOf(spec, 'msgCard')).toBe('위치를 찾을 수 없음\n폰 설정에서 위치 권한을 켜 주세요') // v0.7.1 F-07
-    expect(textOf(spec, 'msgHint')).toBe('탭: 다시 시도 · 더블탭: 종료')
-    // 테두리 카드(제목 tc4) + 최하단 힌트 1줄(y=252, tc1)
+    // v0.9.4 — 4초 안에 위치가 없다고 바로 `위치를 찾을 수 없음` 오류 카드를 띄우지 않는다: `위치 잡는 중…` 카드 뒤 자동 재시도
+    expect(textOf(spec, 'msgCard')).toBe('위치 잡는 중…\n휴대폰을 켜 두면 잠시 뒤 자동으로 시작해요')
+    expect(textOf(spec, 'msgHint')).toBe('더블탭: 종료')
+    // 테두리 카드(제목 tc4) + 최하단 힌트 1줄(y=252, tc1→tc2)
     expect(spec.texts[0]).toMatchObject({ textColor: 4, borderWidth: 1, borderColor: 9, borderRadius: 8, paddingLength: 14, capture: true })
     expect(spec.texts[1]).toMatchObject({ y: 252, h: 27, textColor: 2 })
     expect(await plugin.handleEvent({ sysEvent: { eventType: CLICK } })).not.toBe('exited')
+    plugin.stop()
   })
 
   it('한국 밖 위치(파리) → 글로벌 검색: 로더를 호출해 현지 목록을 보여 준다 (koreaOnly 게이트 제거)', async () => {
