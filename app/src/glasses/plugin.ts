@@ -532,6 +532,8 @@ interface ImageTask {
   attempts?: number
   /** v0.8.1 — 중요 회전 이벤트 긴급 다이얼 갱신(하한 1,000ms · 분당 60KB 추가 예산) */
   urgent?: boolean
+  /** v0.9.3 — 탭 보기 전환(지도↔방향) 직후의 스케치 1회 긴급 전송(하한 300ms · 전환 전용 예산) */
+  urgentSketch?: boolean
 }
 
 export class ToiletGlassesPlugin {
@@ -594,6 +596,10 @@ export class ToiletGlassesPlugin {
   private lastCompassDiagPublishAt = 0
   /** v0.8.1 — 중요 회전 이벤트로 긴급 다이얼 갱신이 요청됐는가(다이얼 전송 시 해제) */
   private dialUrgentPending = false
+  /** v0.9.3 — 탭 보기 전환 직후 다음 스케치 1회를 긴급 전송으로 표시한다(전송 성공·폐기 시 해제) */
+  private viewSwitchUrgent = false
+  /** v0.9.3 — 사용자 조작(탭 보기 전환) 직후 이번 렌더 1회만 글자 Fast 티어(600ms) 보류를 우회한다 */
+  private userActionRender = false
   private headingSmoothed: number | null = null
   private headingActive = false
   private headingValidRun = 0
@@ -1522,6 +1528,8 @@ export class ToiletGlassesPlugin {
     this.source.dispose()
     this.exitPending = false
     this.pendingImages.clear()
+    this.viewSwitchUrgent = false
+    this.userActionRender = false
     this.pendingLocation = null
     this.renderDirty = false
     for (const w of this.renderWaiters) w.resolve(false)
@@ -2788,6 +2796,10 @@ export class ToiletGlassesPlugin {
       if (inter.tapAction === 'toggleView') {
         this.moveViewMode = this.moveViewMode === 'map' ? 'direction' : 'map'
         this.interactionEpoch++
+        // v0.9.3 — 탭 보기 전환 즉시성: ① 다음 스케치 1회 긴급 전송(5초 티어 우회 · 하한 300ms · 전환 전용 예산)
+        //  ② 이번 렌더의 글자 upgrade 는 Fast 티어(600ms) 보류를 우회해 지금 보낸다
+        this.viewSwitchUrgent = true
+        this.userActionRender = true
         await this.renderPage()
         return 'updated'
       }
@@ -3538,10 +3550,12 @@ export class ToiletGlassesPlugin {
       // v0.5.4 NEW-01 — 늦은 로딩 이미지·이전 화면 약도는 보내지 않는다
       if (task.epoch != null && task.epoch !== this.pageEpoch) {
         this.pendingImages.delete(id)
+        if (task.urgentSketch === true) this.viewSwitchUrgent = false
         continue
       }
       if (this.pushedImageKeys.get(id) === task.key) {
         this.pendingImages.delete(id)
+        if (task.urgentSketch === true) this.viewSwitchUrgent = false
         continue
       }
       if (id === CID.dial) dial = task
@@ -3562,12 +3576,21 @@ export class ToiletGlassesPlugin {
       }
     }
     if (sketch) {
+      this.scheduler.noteSketchPending(nowMs)
       if (this.scheduler.sketchDue(nowMs)) {
-        this.scheduler.noteSketchPending(nowMs)
+        // 일반 5초 티어(긴급 플래그가 있어도 예약 시각이면 이 경로 — 예산 소모 없음)
+        ready.push(sketch)
+      } else if (sketch.urgentSketch === true && this.scheduler.sketchSwitchReady(nowMs)) {
+        // v0.9.3 — 탭 보기 전환 긴급 스케치: 5초 티어를 건너뛰고 하한 300ms + 전환 전용 예산 안에서 보낸다.
+        //  다이얼과 같이 ready 집합에 넣고 선택은 기존 pickImageFirst 규칙을 따른다(동시 긴급 다이얼이면 기존 규칙).
         ready.push(sketch)
       } else {
-        this.scheduler.noteSketchPending(nowMs)
-        waitMs = waitMs == null ? this.scheduler.sketchWaitMs(nowMs) : Math.min(waitMs, this.scheduler.sketchWaitMs(nowMs))
+        let w = this.scheduler.sketchWaitMs(nowMs)
+        if (sketch.urgentSketch === true && this.scheduler.sketchSwitchBudgetOk(nowMs)) {
+          // 하한(300ms)만 남았으면 그 시각에 깨운다. 예산이 없으면 기존 5초 티어로 폴백한다
+          w = Math.min(w, this.scheduler.sketchSwitchWaitMs(nowMs))
+        }
+        waitMs = waitMs == null ? w : Math.min(waitMs, w)
       }
     }
     if (other) return { task: other }
@@ -3582,8 +3605,14 @@ export class ToiletGlassesPlugin {
     const send = this.bridge.updateImageRawData
     if (!send) return
     this.pendingImages.delete(task.id)
-    if (task.epoch != null && task.epoch !== this.pageEpoch) return
-    if (this.pushedImageKeys.get(task.id) === task.key) return
+    if (task.epoch != null && task.epoch !== this.pageEpoch) {
+      if (task.urgentSketch === true) this.viewSwitchUrgent = false
+      return
+    }
+    if (this.pushedImageKeys.get(task.id) === task.key) {
+      if (task.urgentSketch === true) this.viewSwitchUrgent = false
+      return
+    }
     try {
       const raw = task.raw()
       await send.call(this.bridge, new ImageRawDataUpdate({ containerID: task.id, containerName: task.name, imageData: raw as number[] }))
@@ -3596,7 +3625,11 @@ export class ToiletGlassesPlugin {
       if (task.id === CID.dial) {
         this.scheduler.markDialSent(nowMs, task.urgent === true)
         if (task.urgent === true) this.dialUrgentPending = false
-      } else if (task.id === CID.sketch) this.scheduler.markSketchSent(nowMs)
+      } else if (task.id === CID.sketch) {
+        // v0.9.3 — 긴급 스케치 예산은 전송 성공 시에만 소모하고, 플래그는 그 한 번의 전송으로 해제한다
+        this.scheduler.markSketchSent(nowMs, task.urgentSketch === true)
+        if (task.urgentSketch === true) this.viewSwitchUrgent = false
+      }
     } catch (e) {
       /* 이미지 전송 실패 — 텍스트로 계속 동작, 최대 3회 제한 재시도 */
       this.recordError('updateImageRawData', e)
@@ -3604,6 +3637,9 @@ export class ToiletGlassesPlugin {
       if (task.attempts < 3 && task.epoch != null && task.epoch === this.pageEpoch) {
         this.pendingImages.set(task.id, task)
         this.scheduleWake(500)
+      } else if (task.urgentSketch === true) {
+        // 재시도 없이 폐기되면 플래그도 해제한다
+        this.viewSwitchUrgent = false
       }
     }
   }
@@ -3613,6 +3649,9 @@ export class ToiletGlassesPlugin {
     const spec = this.buildSpec()
     const page = toSdkPage(spec)
     if (epoch !== this.renderEpoch) return false
+    // v0.9.3 — 사용자 조작(탭 보기 전환) 직후의 이번 렌더 1회만 글자 Fast 티어 보류를 우회한다(single-shot)
+    const userAction = this.userActionRender
+    this.userActionRender = false
     if (!this.created) {
       const ok = await this.createStartUpPage(page)
       if (!ok) return false
@@ -3650,6 +3689,8 @@ export class ToiletGlassesPlugin {
       // v0.7.0 — 새 화면 구축 직후 이미지 간격 시계 초기화(첫 다이얼·약도는 바로), 글자 간격은 지금부터
       this.scheduler.resetImageTimers()
       this.dialUrgentPending = false
+      this.viewSwitchUrgent = false
+      this.userActionRender = false
       this.scheduler.markFastSent(this.now().getTime())
       this.lockFor()
       if (epoch !== this.renderEpoch) return false // 새 요청이 dirty 로 이어서 적용한다
@@ -3663,9 +3704,8 @@ export class ToiletGlassesPlugin {
         const old = prev.texts.find((o) => o.id === tx.id)
         return old != null && old.content !== tx.content
       })
-      // v0.7.0 — Fast 티어 최소 간격(500~1,000ms) 전이면 글자만 잠시 보류하고 간격 뒤 다시 깨운다
-      // (표시 거리 값은 엔진이 다이얼 간격과同じ cadence 로 움직여 숫자가 어긋나지 않는다)
-      if (changed.length > 0 && !this.scheduler.fastDue(nowMs)) {
+      // v0.9.3 — 사용자 조작 직후 이번 렌더는 Fast 티어(600ms) 보류를 건너뛰고 바로 보낸다
+      if (changed.length > 0 && !userAction && !this.scheduler.fastDue(nowMs)) {
         this.scheduleFastWake(this.scheduler.fastWaitMs(nowMs))
         this.lastSpec = prev
         this.afterSpecApplied(spec)
@@ -3774,10 +3814,10 @@ export class ToiletGlassesPlugin {
           // v0.9.2 — 이탈 중이면 카드 상단 배너를 포함해 그린다(D-07)
           const dial: DialModel = { ...this.dialModel }
           const banner = this.offRouteBannerText()
-          this.queueImage({ id: im.id, name: im.name, key, raw: () => directionCardRawBytes(dial, im.w, im.h, banner), epoch })
+          this.queueImage({ id: im.id, name: im.name, key, raw: () => directionCardRawBytes(dial, im.w, im.h, banner), epoch, urgentSketch: this.viewSwitchUrgent })
         } else {
           const model = this.sketch
-          this.queueImage({ id: im.id, name: im.name, key, raw: () => sketchRawBytes(model, im.w, im.h), epoch })
+          this.queueImage({ id: im.id, name: im.name, key, raw: () => sketchRawBytes(model, im.w, im.h), epoch, urgentSketch: this.viewSwitchUrgent })
         }
       } else if (im.name === 'loadingArt') {
         // v0.5.3 — 로딩 1안 핀 아트(96×110 4-bit, 5,280B) — 한 번만 보내면 되므로 크기 키로 중복 전송을 건넌다
@@ -3791,6 +3831,7 @@ export class ToiletGlassesPlugin {
     if (!this.bridge.updateImageRawData) return
     if (this.pushedImageKeys.get(task.id) === task.key) {
       this.pendingImages.delete(task.id)
+      if (task.urgentSketch === true) this.viewSwitchUrgent = false
       return
     }
     // 컨테이너당 최신 1개만 대기 — 전송은 단일 실행기(drainSdkQueue)가 맡는다

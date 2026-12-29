@@ -248,7 +248,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.9.2'
+export const APP_VERSION = '0.9.3'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -546,6 +546,19 @@ export const RENDER_FAST_MIN_MS = 600
 export const RENDER_DIAL_MIN_MS = 1500
 /** Slow 약도 최소 간격(ms) — 5,000 */
 export const RENDER_SKETCH_MIN_MS = 5000
+/**
+ * v0.9.3 — 탭 보기 전환(지도↔방향) 스케치 긴급 전송 하한(ms). 전환 직후 다음 스케치 1회만 5초 티어를 건너뛰되
+ * 이 하한으로 연타 핑퐁 전송을 막는다.
+ */
+export const SKETCH_SWITCH_MIN_MS = 300
+/** v0.9.3 — 스케치 1장 전송 크기(288×144 4-bit = 20,736 B) — 전환 전용 예산 계산 기준 */
+export const SKETCH_IMAGE_BYTES = 20_736
+/**
+ * v0.9.3 — 보기 전환 전용 토큰 예산(다이얼 긴급 예산과 분리): 버스트 2회 · 10초에 2회 충전(20,736×2 ≈ 41KB).
+ * 소모는 전송 성공 시에만(전송이 일반 5초 티어보다 이른 경우) 하고, 예산이 없으면 5초 티어로 폴백한다.
+ */
+export const SKETCH_SWITCH_BUDGET_CAPACITY_BYTES = SKETCH_IMAGE_BYTES * 2
+export const SKETCH_SWITCH_BUDGET_PER_MIN_BYTES = SKETCH_IMAGE_BYTES * 12
 /** Slow 약도 이동 기준(m) — 10~15 */
 export const RENDER_SKETCH_MOVE_M = 10
 /** Slow 약도 회전 기준(도) — 15~20 */

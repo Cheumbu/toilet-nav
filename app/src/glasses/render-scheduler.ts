@@ -19,6 +19,10 @@ import {
   RENDER_SKETCH_ROTATE_DEG,
   SKETCH_SCALE_HYSTERESIS,
   SKETCH_SCALE_STEPS_M,
+  SKETCH_IMAGE_BYTES,
+  SKETCH_SWITCH_BUDGET_CAPACITY_BYTES,
+  SKETCH_SWITCH_BUDGET_PER_MIN_BYTES,
+  SKETCH_SWITCH_MIN_MS,
   URGENT_BUDGET_CAPACITY_BYTES,
   URGENT_BUDGET_PER_MIN_BYTES,
   URGENT_DIAL_MIN_MS,
@@ -156,6 +160,8 @@ export class RenderScheduler {
   private sketchPendingSince: number | null = null
   private lastSentTier: 'dial' | 'sketch' | null = null
   private urgentBudget = new UrgentImageBudget()
+  /** v0.9.3 — 탭 보기 전환 스케치 전용 예산(다이얼 긴급 예산과 분리). 다른 경로의 약도는 쓰지 않는다 */
+  private sketchSwitchBudget = new UrgentImageBudget(SKETCH_SWITCH_BUDGET_CAPACITY_BYTES, SKETCH_SWITCH_BUDGET_PER_MIN_BYTES)
 
   constructor(opts: Partial<RenderTierIntervals> = {}) {
     this.intervals = { ...DEFAULT_RENDER_INTERVALS, ...opts }
@@ -167,6 +173,7 @@ export class RenderScheduler {
     this.lastSketchAt = -Infinity
     this.sketchPendingSince = null
     this.urgentBudget.reset()
+    this.sketchSwitchBudget.reset()
   }
 
   fastDue(nowMs: number): boolean {
@@ -210,6 +217,37 @@ export class RenderScheduler {
     return nowMs - this.lastSketchAt >= this.intervals.sketchMs
   }
 
+  /**
+   * v0.9.3 — 탭 보기 전환 스케치 긴급 전송.
+   *  · 하한 SKETCH_SWITCH_MIN_MS(5000ms 티어보다 짧으면 그 간격)가 지났고
+   *  · 전환 전용 예산(버스트 2회 · 10초에 2회 충전)이 남았을 때만 즉시 보낸다.
+   * 예산이 없으면 호출부가 기존 sketchDue(5초) 티어로 폴백한다.
+   */
+  sketchSwitchDue(nowMs: number): boolean {
+    return nowMs - this.lastSketchAt >= Math.min(this.intervals.sketchMs, SKETCH_SWITCH_MIN_MS)
+  }
+
+  sketchSwitchBudgetOk(nowMs: number): boolean {
+    return this.sketchSwitchBudget.canConsume(SKETCH_IMAGE_BYTES, nowMs)
+  }
+
+  sketchSwitchReady(nowMs: number): boolean {
+    return this.sketchSwitchDue(nowMs) && this.sketchSwitchBudgetOk(nowMs)
+  }
+
+  /** 긴급 스케치를 보내기까지 남은 하한 시간(ms) */
+  sketchSwitchWaitMs(nowMs: number): number {
+    return Math.max(0, Math.min(this.intervals.sketchMs, SKETCH_SWITCH_MIN_MS) - (nowMs - this.lastSketchAt))
+  }
+
+  sketchSwitchBudgetRemaining(nowMs: number): number {
+    return this.sketchSwitchBudget.remaining(nowMs)
+  }
+
+  sketchSwitchBytesLastMinute(nowMs: number): number {
+    return this.sketchSwitchBudget.bytesLastMinute(nowMs)
+  }
+
   fastWaitMs(nowMs: number): number {
     return Math.max(0, this.intervals.fastMs - (nowMs - this.lastFastAt))
   }
@@ -243,7 +281,12 @@ export class RenderScheduler {
     this.lastSentTier = 'dial'
   }
 
-  markSketchSent(nowMs: number): void {
+  markSketchSent(nowMs: number, urgent = false): void {
+    // v0.9.3 — 보기 전환 긴급 스케치가 5초 예약 간격보다 먼저 나갔을 때만 전환 전용 예산을 소모한다
+    // (일반 5초 티어가 이미 보내는 경우는 대체이므로 중복 계산하지 않는다)
+    if (urgent && nowMs - this.lastSketchAt < this.intervals.sketchMs) {
+      this.sketchSwitchBudget.consume(SKETCH_IMAGE_BYTES, nowMs)
+    }
     this.lastSketchAt = nowMs
     this.sketchPendingSince = null
     this.lastSentTier = 'sketch'

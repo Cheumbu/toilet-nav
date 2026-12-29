@@ -537,12 +537,15 @@ describe('v0.8.1 ⑦ 긴급 다이얼 갱신 — 하한 1,000ms · 분당 60KB �
     expect(b.remaining(600_000)).toBe(URGENT_BUDGET_CAPACITY_BYTES)
   })
 
-  it('약도는 긴급 갱신 없음 — 5,000ms 간격 유지', () => {
+  it('약도 기본 티어는 5,000ms 유지 — 긴급 스케치는 v0.9.3 보기 전환 플래그·전용 예산 경로로만 열린다', () => {
     const s = new RenderScheduler()
     s.reset()
     s.markSketchSent(1000)
     expect(s.sketchDue(5999)).toBe(false)
     expect(s.sketchDue(6000)).toBe(true)
+    // v0.9.3 — 일반 약도는 5초 티어 그대로. 전환 긴급 경로(하한 300ms)는 별도 플래그·예산을 쓰는 호출부에서만 탄다
+    expect(s.sketchSwitchDue(1299)).toBe(false)
+    expect(s.sketchSwitchDue(1300)).toBe(true)
     expect(typeof (s as any).urgentSketch).toBe('undefined')
   })
 })
