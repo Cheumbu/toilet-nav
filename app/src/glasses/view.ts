@@ -35,6 +35,10 @@ import { MOVE_START_PROGRESS_MIN_M, PROGRESS_BAR_CELLS } from '../config.ts'
 import { fitLinePx, fitTextPx, LINE_HEIGHT, textWidthPx, wrapTextPx } from './metrics.ts'
 import { displayWidthUnits, fitBytes, fitText, utf8ByteLength, wrapText } from './text-guard.ts'
 import type { MessageAction } from './location-guide.ts'
+import { approachParts, formatTurnDistance, prepareWord, soonWord, hereWord, maneuverWord } from '../core/routing/maneuver.ts'
+import type { ManeuverType } from '../core/routing/types.ts'
+import type { SpeedProfileId, TtcStage } from '../core/navigation/speed-profile.ts'
+import type { ManeuverPhase } from '../core/navigation/engine.ts'
 
 export type DisplayEntry = NearbyFacility<DisplayFacility>
 
@@ -638,4 +642,84 @@ export function buildLoadingView(lang: string, dotFrame = 0, showNotice = true):
 /** 상세 텍스트 줄 수(테스트·검증용) */
 export function detailLineCount(view: DetailView): number {
   return 2 + view.body.length + view.credit.length + 1
+}
+
+// ------------------------------------------------------------------ v1.1.0(runUiV1) 속도 적응형 이동 화면
+/** WALK: 기존 약도+안내 · FAST: 화살표 중심(방향 어휘 + 곧/준비 + 남은 초) · RUN: 큰 화살표 + 남은 초 + 거리 + 상태 줄 */
+export type AdaptiveUiMode = 'walk' | 'fast' | 'run'
+
+export interface AdaptiveMoveUi {
+  mode: AdaptiveUiMode
+  /** 방향 어휘(곧 우회전·우회전 준비·여기서 우회전 등) — 156px 예산으로 줄인 값 */
+  dirWord: string
+  /** 거리·단계 문구(곧/In 50m) — RUN 에서는 남은 초 문구 */
+  dirDist: string
+  /** RUN: `남은 8초`(5개 국어) — 그 외 null */
+  secText: string | null
+  /** RUN: 남은 초(올림, 최소 1) — 없으면 null */
+  remainingSec: number | null
+  /** FAST: bodyInfo 첫 줄 뒤에 덧붙일 ` · 남은 8초` 조각 — 없으면 null */
+  statusAppend: string | null
+  /** v1.1.0 — `여기서 ○○` 글자(거리·신뢰도 게이트 통과 시에만) */
+  hereText: string | null
+  /** v1.1.0 — `○○ 준비` 문구 */
+  prepareText: string | null
+}
+
+/**
+ * 속도 프로필별 이동 화면 문구 모델 — 순수 함수.
+ *  · WALK(또는 runUiV1 OFF): v1.0.0 그대로(approachParts 거리/단계 문구).
+ *  · FAST: 방향 어휘를 문장 앞세우고(`곧 우회전`/`우회전 준비`) 남은 초를 상태 줄에 덧붙인다(화살표 중심).
+ *  · RUN: 156px 방향 열의 첫 줄을 `남은 초`로, 둘째 줄을 거리로 둔다 — 다이얼 큰 화살표와 함께 본다.
+ *    실제 `여기서 ○○` 글자는 phase==='here'(경로 거리 ≤5m · 정확도 · 2 fix 일관성)일 때만 나온다.
+ */
+export function buildAdaptiveMoveUi(args: {
+  lang: string
+  profile: SpeedProfileId | null
+  maneuverType: ManeuverType
+  distanceM: number
+  phase: ManeuverPhase
+  ttcStage: TtcStage | null
+  ttcSec: number | null
+  imperial?: boolean
+  enabled: boolean
+}): AdaptiveMoveUi {
+  const l = glassesLanguage(args.lang)
+  const mode: AdaptiveUiMode = !args.enabled || !args.profile ? 'walk' : args.profile === 'RUN' ? 'run' : args.profile === 'FAST' ? 'fast' : 'walk'
+  const stage = args.ttcStage && args.ttcStage !== 'uncertain' ? args.ttcStage : null
+  const parts = approachParts(args.maneuverType, args.distanceM, l, args.phase, args.imperial === true, stage)
+  const dirWord = fitLinePx(parts.dir, MOVE_DIR_WIDTH_PX)
+  const dirDistBase = fitLinePx(parts.dist, MOVE_DIR_WIDTH_PX)
+  const sec = typeof args.ttcSec === 'number' && Number.isFinite(args.ttcSec) ? Math.max(1, Math.ceil(args.ttcSec)) : null
+  const secTextRaw = sec != null && mode !== 'walk' ? t(l, 'runSecLeft', { sec }) : null
+  const secText = secTextRaw ? fitLinePx(secTextRaw, MOVE_DIR_WIDTH_PX) : null
+  const base: AdaptiveMoveUi = {
+    mode,
+    dirWord,
+    dirDist: dirDistBase,
+    secText: null,
+    remainingSec: sec,
+    statusAppend: null,
+    hereText: hereWord(args.maneuverType, l),
+    prepareText: prepareWord(args.maneuverType, l),
+  }
+  if (mode === 'run') {
+    // RUN — `남은 초`(둘째 줄) + 거리(다이얼 큰 숫자와 함께) · 방향 어휘는 첫 줄
+    //  직진형·정지(ttc 없음)에는 남은 초가 없으므로 거리 문구를 그대로 보여 준다.
+    return {
+      ...base,
+      dirDist: secText ?? dirDistBase,
+      secText,
+    }
+  }
+  if (mode === 'fast') {
+    // FAST — 화살표 중심: 방향 어휘 + (곧/준비) · 상태 줄 끝에 남은 초
+    return {
+      ...base,
+      dirWord: fitLinePx(parts.dir || maneuverWord(args.maneuverType, l), MOVE_DIR_WIDTH_PX),
+      dirDist: dirDistBase,
+      statusAppend: secText,
+    }
+  }
+  return base
 }

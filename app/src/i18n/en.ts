@@ -233,6 +233,19 @@ export const en = {
   menuSwitchCloser: 'Closer toilet',
   switchConfirmHint: 'Tap: switch to {name} {dist} · Double-tap: cancel',
   menuArriveConfirm: 'Confirm arrival',
+  // v1.1.0 — 포켓 모드·복귀 재동기화·RUN 남은 초 (5개 국어)
+  pocketMode: 'Pocket mode',
+  pocketKeepScreenOn: 'Keep phone screen on',
+  pocketScreenOffDelay: 'Screen off · guidance delayed',
+  pocketResyncing: 'Resyncing location',
+  pocketHoldToUnlock: 'Hold to unlock',
+  pocketExit: 'Turn off pocket mode',
+  pocketRelock: 'Lock again',
+  pocketHonestNote: 'Screen off pauses guidance. Keep it on; directions show on the glasses.',
+  pocketWakeLockOn: 'Screen sleep blocked',
+  pocketWakeLockUnsupported: 'Screen sleep blocking unsupported. Do not turn the screen off.',
+  runSecLeft: '{sec}s left',
+
 } as const
 
 export type MessageKey = keyof typeof en

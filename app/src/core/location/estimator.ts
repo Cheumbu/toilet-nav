@@ -35,6 +35,7 @@ import {
   EST_STATIONARY_MS,
 } from '../../config.ts'
 import { haversineM } from '../geo.ts'
+import { profileEmaAlpha, type SpeedProfileId } from '../navigation/speed-profile.ts'
 
 export type FixQuality = 'good' | 'fair' | 'low' | 'poor' | 'hold' | 'unknown'
 export type MotionState = 'unknown' | 'moving' | 'stationary'
@@ -140,6 +141,18 @@ interface PoorCandidate {
 
 export class LocationEstimator {
   private est: Estimate | null = null
+  /** v1.1.0 P1(adaptiveEmaV1) — 기본 OFF. 켜면 GOOD/FAIR 이동 중 α 를 프로필 값으로 덮어쓴다 */
+  private adaptiveEma = false
+  private speedProfile: SpeedProfileId = 'WALK'
+
+  constructor(opts: { adaptiveEma?: boolean } = {}) {
+    this.adaptiveEma = opts.adaptiveEma === true
+  }
+
+  /** v1.1.0 — 현재 속도 프로필(adaptiveEmaV1 이 켜져 있을 때만 α 에 쓰인다) */
+  setSpeedProfile(profile: SpeedProfileId): void {
+    this.speedProfile = profile
+  }
   private lastSeenAt = 0
   private lastAcceptedAt = 0
   private lastSourceTs: number | null = null
@@ -304,7 +317,11 @@ export class LocationEstimator {
     const gap = nowMs - this.lastAcceptedAt
     let alpha: number
     if (gap >= EST_REINIT_GAP_MS || moved >= EST_SNAP_MOVE_M) alpha = EST_EMA_ALPHA_REINIT
-    else alpha = alphaForQuality(quality, motion)
+    else {
+      // v1.1.0 P1(adaptiveEmaV1 · 기본 OFF) — 켜졌을 때만 프로필별 GOOD/FAIR α
+      const profAlpha = this.adaptiveEma ? profileEmaAlpha(quality, motion, this.speedProfile) : null
+      alpha = profAlpha != null ? profAlpha : alphaForQuality(quality, motion)
+    }
 
     const ky = 110540
     const kx = Math.cos((prev.lat * Math.PI) / 180) * 111320

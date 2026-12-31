@@ -36,7 +36,9 @@ import {
   NAV_NEXT_TURN_STEP_MID_M,
   NAV_NEXT_TURN_STEP_NEAR_M,
   EST_STALE_MS,
+  SPEED_STOP_MPS,
 } from '../../config.ts'
+import { evaluateTtc, speedProfileOf, TtcStageLatch, type SpeedProfileId, type TtcStage } from './speed-profile.ts'
 import type { FixQuality, Estimate, MotionState } from '../location/estimator.ts'
 import type { HeadingMode } from '../heading/types.ts'
 import type { TrackerState, TrackPoint } from '../routing/tracker.ts'
@@ -99,6 +101,12 @@ export interface NavigationSnapshot {
   readonly lastBleSendOkAtMs: number
   readonly updatedAtMs: number
   readonly category: SnapshotCategory
+  /** v1.1.0(ttcManeuverV1) — 지금 적용 중인 속도 프로필(WALK/FAST/RUN) — 직선 모드·플래그 OFF 면 null */
+  readonly speedProfile: SpeedProfileId | null
+  /** v1.1.0 — 다음 회전까지 TTC(초). 속도 없음·정지·비회전이면 null */
+  readonly ttcSec: number | null
+  /** v1.1.0 — TTC 회전 단계(straight/soon/prepare/now/uncertain). 플래그 OFF 면 null */
+  readonly ttcStage: TtcStage | null
 }
 
 /** 이 스냅샷에서 파생된 화면 키 비교용 종류 */
@@ -244,6 +252,11 @@ export interface RouteSnapshotArgs {
   /** v0.8.1 — 방향 엔진 상태·신뢰도(선택) */
   headingMode?: HeadingMode | null
   headingConfidence?: number | null
+  /** v1.1.0 — 유효 이동 속도(m/s)와 신뢰 여부(위치 품질과 별도) */
+  speedMps?: number | null
+  speedReliable?: boolean
+  /** v1.1.0 — 현재 속도 프로필(없으면 WALK) */
+  speedProfile?: SpeedProfileId | null
 }
 
 export interface NavigationEngineOpts {
@@ -254,6 +267,8 @@ export interface NavigationEngineOpts {
   arrivalV2?: boolean
   /** v1.0.0(#8) — 단계형 회전 카운트다운 · 곧 30m · 여기서 2 fix 일관성. false → v0.7.1 */
   adaptiveTurnDistance?: boolean
+  /** v1.1.0(ttcManeuverV1) — TTC(시간 기준) 회전 단계 + 회전 ID 단계 고정. false → v1.0.0 고정 30m */
+  ttcManeuver?: boolean
 }
 
 /**
@@ -274,7 +289,7 @@ function computeManeuverPhase(
   state: TrackerState,
   quality: FixQuality,
   health: LocationHealth,
-  opts: { adaptive: boolean; accuracyM: number | null; hereRun: number },
+  opts: { adaptive: boolean; accuracyM: number | null; hereRun: number; ttcStage?: TtcStage | null },
 ): ManeuverPhase {
   if (state.arrived || state.offRoute) return 'approach'
   const maneuver = state.nextManeuver
@@ -284,10 +299,16 @@ function computeManeuverPhase(
   // v1.0.0(#8) — `여기서 ○○` = 5m 이내 + 정확도 ≤25m + 연속 2 fix 일관성(정확도 단순 완화만으로 열지 않는다)
   if (opts.adaptive) {
     const accOk = trustedHere && (opts.accuracyM == null || opts.accuracyM <= MANEUVER_HERE_MAX_ACC_M)
+    // v1.1.0 — 실제 `여기서 ○○` 글자는 TTC 단계와 무관하게 경로 거리(≤5m)·정확도·2 fix 일관성 게이트를 그대로 통과해야 한다
     if (turnLike && state.distanceToNextStepM <= MANEUVER_HERE_M && accOk && opts.hereRun >= MANEUVER_HERE_CONFIRM_FIXES) return 'here'
-    // `곧 ○○` = 30m 이내(도보 약 20초)
     const trustedSoon = fresh && quality !== 'poor' && quality !== 'hold'
-    if (turnLike && state.distanceToNextStepM <= MANEUVER_IMMINENT_M && trustedSoon) return 'imminent'
+    if (!turnLike || !trustedSoon) return 'approach'
+    const ttc = opts.ttcStage
+    if (ttc === 'soon' || ttc === 'prepare' || ttc === 'now') return 'imminent'
+    // v1.1.0 TTC 활성 — 단계가 straight 면 거리 30m 로 앞당기지 않는다(시간 기준 예고)
+    if (ttc === 'straight') return 'approach'
+    // 속도 없음·정지(ttcStage===null)·신호 불확실(uncertain) → v1.0.0 거리 기반 폴백(`곧` 30m)
+    if (state.distanceToNextStepM <= MANEUVER_IMMINENT_M) return 'imminent'
     return 'approach'
   }
   const legacyHere = fresh && (quality === 'good' || quality === 'fair') && (opts.accuracyM == null || opts.accuracyM <= LEGACY_MANEUVER_HERE_MAX_ACC_M)
@@ -314,6 +335,9 @@ export class NavigationEngine {
   private prevQuality: FixQuality | 'stale' | null = null
   private readonly arrivalV2: boolean
   private readonly adaptiveTurn: boolean
+  private readonly ttcManeuver: boolean
+  /** v1.1.0 — 회전 ID 단계 고정(latch): 같은 회전 안에서 곧/준비/즉시 단계가 왕복하지 않는다 */
+  private ttcLatch = new TtcStageLatch()
   /** v1.0.0(#8) — `여기서 ○○` 일관성: 연속으로 5m 이내 + acc ≤25m 인 fix 수 */
   private hereRun = 0
 
@@ -322,6 +346,7 @@ export class NavigationEngine {
     this.minDisplayIntervalMs = opts.minDisplayIntervalMs ?? 0
     this.arrivalV2 = opts.arrivalV2 !== false
     this.adaptiveTurn = opts.adaptiveTurnDistance !== false
+    this.ttcManeuver = opts.ttcManeuver === true
     this.arrival = new ArrivalStateMachine({ v2: this.arrivalV2 })
   }
 
@@ -372,6 +397,7 @@ export class NavigationEngine {
     this.last = null
     this.lastFixAt = 0
     this.hereRun = 0
+    this.ttcLatch.reset()
     this.health = 'live'
     this.recoveredUntilMs = 0
     this.prevQuality = null
@@ -448,6 +474,9 @@ export class NavigationEngine {
       lastBleSendOkAtMs: this.lastBleSendOkAt,
       updatedAtMs: nowMs,
       category: 'straight',
+      speedProfile: null,
+      ttcSec: null,
+      ttcStage: null,
     }
     Object.freeze(snap)
     this.last = snap
@@ -485,10 +514,39 @@ export class NavigationEngine {
     } else {
       this.hereRun = 0
     }
+    // v1.1.0(ttcManeuverV1) — TTC(시간 기준) 회전 단계 + 회전 ID 단계 고정. 위치 예측은 절대 쓰지 않는다(추정 위치·유효 속도만)
+    let ttcSec: number | null = null
+    let ttcStage: TtcStage | null = null
+    if (this.ttcManeuver) {
+      const profile = args.speedProfile ?? 'WALK'
+      const p = speedProfileOf(profile)
+      const turnLike = !STRAIGHT_LIKE.has(state.nextManeuver)
+      const fresh = this.health !== 'locating' && this.health !== 'delay' && this.health !== 'checking'
+      const reliableSignal = fresh && est.quality !== 'poor' && est.quality !== 'hold' && args.speedReliable === true
+      const speed = typeof args.speedMps === 'number' && Number.isFinite(args.speedMps) ? args.speedMps : null
+      if (!turnLike || state.arrived || state.offRoute) {
+        ttcStage = 'straight'
+        ttcSec = null
+      } else if (!reliableSignal) {
+        // 신호 불확실 — 거리 기반 폴백(곧 30m)을 그대로 쓰되, 단계 고정은 초기화한다
+        ttcStage = 'uncertain'
+        ttcSec = null
+      } else if (speed == null || speed < SPEED_STOP_MPS) {
+        // 정지·속도 없음 — 거리 기반 폴백(ttcStage null)
+        ttcStage = null
+        ttcSec = null
+      } else {
+        const ev = evaluateTtc(state.distanceToNextStepM, speed, p)
+        ttcSec = ev.ttcSec
+        const key = `${args.routeRevision}:${state.nextStepIndex ?? -1}:${state.nextManeuver}`
+        ttcStage = this.ttcLatch.update({ key, raw: ev.stage, ttcSec: ev.ttcSec, profile: p })
+      }
+    }
     const maneuverPhase = computeManeuverPhase(state, est.quality, this.health, {
       adaptive: this.adaptiveTurn,
       accuracyM: accM,
       hereRun: this.hereRun,
+      ttcStage,
     })
     const snap: NavigationSnapshot = {
       revision: ++this.rev,
@@ -526,6 +584,9 @@ export class NavigationEngine {
       lastBleSendOkAtMs: this.lastBleSendOkAt,
       updatedAtMs: nowMs,
       category: 'route',
+      speedProfile: this.ttcManeuver ? (args.speedProfile ?? 'WALK') : null,
+      ttcSec,
+      ttcStage,
     }
     Object.freeze(snap)
     this.last = snap

@@ -83,6 +83,8 @@ export interface RouteMoveDisplay {
   statusOverride?: string | null
   /** v0.7.1 F-10 — 행동 단계(`here`=여기서 ○○) — 표시 숫자와 분리 */
   maneuverPhase?: ApproachPhase | null
+  /** v1.1.0 — TTC 회전 단계(곧/준비/즉시/평소/불확실). 없으면 v1.0.0 거리 기반 그대로 */
+  ttcStage?: 'straight' | 'soon' | 'prepare' | 'now' | 'uncertain' | null
 }
 
 export interface RouteMoveTexts {
@@ -157,7 +159,7 @@ export function buildRouteMoveTexts(args: {
   const approxAcc = disp?.approx ? 50 : 0
   const parts = arrived
     ? { dir: arriveWord(l), dist: '' }
-    : approachParts(st.nextManeuver, shownTurn, l, disp?.maneuverPhase ?? 'approach', imperial)
+    : approachParts(st.nextManeuver, shownTurn, l, disp?.maneuverPhase ?? 'approach', imperial, disp?.ttcStage === 'uncertain' ? null : (disp?.ttcStage ?? null))
   // v0.5.4 — 경로 이탈 상태에서는 오래된 회전 지시를 정상 경로처럼 표시하지 않는다
   // v0.7.1 F-12 — 이탈 확정 전 의심(신뢰 fix 로 30m 밖 4초 지속)이면 `경로 확인`(자동 재탐색·경로 삭제 없음)
   const offRoute = !arrived && st.offRoute

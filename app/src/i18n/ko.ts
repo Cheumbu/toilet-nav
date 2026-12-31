@@ -236,4 +236,17 @@ export const ko: Record<MessageKey, string> = {
   menuSwitchCloser: '더 가까운 화장실',
   switchConfirmHint: '탭: {name} {dist}로 전환 · 더블탭: 취소',
   menuArriveConfirm: '도착 확인',
+  // v1.1.0 — 포켓 모드·복귀 재동기화·RUN 남은 초 (5개 국어)
+  pocketMode: '포켓 모드',
+  pocketKeepScreenOn: '폰 화면을 켜 두세요',
+  pocketScreenOffDelay: '화면이 꺼져 안내 지연',
+  pocketResyncing: '위치 다시 맞추는 중',
+  pocketHoldToUnlock: '길게 눌러 잠금 해제',
+  pocketExit: '포켓 모드 끄기',
+  pocketRelock: '다시 잠그기',
+  pocketHonestNote: '화면을 끄면 안내가 멈춰요. 켜 둔 채로 안경으로 안내합니다.',
+  pocketWakeLockOn: '화면 꺼짐 방지 켜짐',
+  pocketWakeLockUnsupported: '화면 꺼짐 방지 미지원. 화면을 끄지 마세요.',
+  runSecLeft: '남은 {sec}초',
+
 }

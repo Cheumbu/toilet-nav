@@ -9,6 +9,9 @@
  *  - 도로 데이터는 `roadDataKey`(커버리지 기준, heading 제외)로 분리해 heading 변경만으로 재요청 0회.
  */
 import {
+  BLE_CRITICAL_STATUS_HOLD_MS,
+  BLE_TURN_IMMINENT_TTC_SEC,
+  BLE_TURN_SUPPRESS_HOLD_MS,
   DIAL_DIRECTION_STEP_DEG,
   DIAL_IMAGE_BYTES,
   RENDER_DIAL_MIN_MS,
@@ -193,6 +196,88 @@ export interface SketchAnchor {
   bannerText?: string
 }
 
+// --------------------------------------------------------------------------- v1.1.0 P0-7 blePriorityV1 — BLE 우선순위(latest-wins) 큐
+/**
+ * BLE 전송 우선순위 — 낮은 숫자가 먼저:
+ *  · critical : 임계 상태(BACKGROUND_RISK · RECOVERING · 경로 이탈)
+ *  · turn     : 회전·화살표·TTC 글자 갱신
+ *  · dial     : 다이얼 화살표 이미지(9,504B)
+ *  · other    : 기타 이미지(로딩 아트 등)
+ *  · sketch   : 약도 이미지(20,736B) — 가장 낮다
+ */
+export type BleTaskPriority = 'critical' | 'turn' | 'dial' | 'other' | 'sketch'
+export const BLE_PRIORITY_RANK: Record<BleTaskPriority, number> = {
+  critical: 0,
+  turn: 1,
+  dial: 2,
+  other: 3,
+  sketch: 4,
+}
+
+export interface BleQueueEntry<T> {
+  key: string
+  priority: BleTaskPriority
+  atMs: number
+  value: T
+}
+
+/**
+ * latest-wins 우선순위 큐 — 같은 키(컨테이너·종류)의 작업은 쌓지 않고 최신 1개로 교체한다.
+ *  - 꺼낼 때는 우선순위가 가장 높은(rank 최솟값), 같으면 먼저 들어온 것.
+ *  - 낡은 약도 프레임이 여러 장 쌓여 BLE 를 막는 일이 없다.
+ */
+export class LatestWinsQueue<T> {
+  private items = new Map<string, BleQueueEntry<T>>()
+
+  get size(): number {
+    return this.items.size
+  }
+
+  has(key: string): boolean {
+    return this.items.has(key)
+  }
+
+  /** 같은 키는 최신으로 교체(쌓지 않는다). 새 항목이면 추가 */
+  enqueue(key: string, priority: BleTaskPriority, value: T, nowMs: number): void {
+    const prev = this.items.get(key)
+    if (prev) {
+      this.items.delete(key)
+      this.items.set(key, { key, priority, value, atMs: nowMs })
+    } else {
+      this.items.set(key, { key, priority, value, atMs: nowMs })
+    }
+  }
+
+  /** 가장 높은 우선순위 항목(꺼내지 않음) */
+  peek(): BleQueueEntry<T> | null {
+    let best: BleQueueEntry<T> | null = null
+    for (const e of this.items.values()) {
+      if (!best) {
+        best = e
+        continue
+      }
+      const r = BLE_PRIORITY_RANK[e.priority]
+      const br = BLE_PRIORITY_RANK[best.priority]
+      if (r < br || (r === br && e.atMs < best.atMs)) best = e
+    }
+    return best
+  }
+
+  dequeue(): BleQueueEntry<T> | null {
+    const best = this.peek()
+    if (!best) return null
+    this.items.delete(best.key)
+    return best
+  }
+
+  clear(): void {
+    this.items.clear()
+  }
+}
+
+/** 화면 상태 경고 종류 — 임계 우선순위를 받는다 */
+export type CriticalStatusKind = 'BACKGROUND_RISK' | 'RECOVERING' | 'OFF_ROUTE'
+
 export interface SketchAnchorCandidate extends SketchAnchor {}
 
 export interface RoadCoverage {
@@ -236,6 +321,11 @@ export class RenderScheduler {
   private sharedBudgetEnabled = true
   /** v1.0.0(#2) — BLE 적체 상태면 긴급 약도를 끄고 5초 간격으로 폴백한다 */
   private congested = false
+  /** v1.1.0(blePriorityV1) — 회전 임박(TTC ≤ 3초) 이면 이 시각까지 약도 전송을 억제한다 */
+  private sketchSuppressUntil = 0
+  /** v1.1.0 — 임계 상태(BACKGROUND_RISK·RECOVERING·이탈) 우선 창 종료 시각 */
+  private criticalUntil = 0
+  private criticalStatus: CriticalStatusKind | null = null
 
   constructor(opts: Partial<RenderTierIntervals> = {}, flags: { sharedBudget?: boolean } = {}) {
     this.intervals = { ...DEFAULT_RENDER_INTERVALS, ...opts }
@@ -252,6 +342,48 @@ export class RenderScheduler {
     this.urgentSketchBudget.reset()
     this.sharedBudget.reset()
     this.congested = false
+    this.sketchSuppressUntil = 0
+    this.criticalUntil = 0
+    this.criticalStatus = null
+  }
+
+  // ------------------------------------------------------------------ v1.1.0(blePriorityV1) 우선순위 · 약도 억제
+  /**
+   * 회전 임박(TTC) 알림 — TTC ≤ 3초면 그 동안(최대 4초) 약도(20,736B) 전송을 억제해 화살표·글자(우선순위 높음)를
+   * 먼저 보낸다. TTC 가 멀어지면(null 포함) 억제를 해제한다.
+   */
+  noteTurnImminent(ttcSec: number | null | undefined, nowMs: number): void {
+    if (typeof ttcSec === 'number' && Number.isFinite(ttcSec) && ttcSec <= BLE_TURN_IMMINENT_TTC_SEC) {
+      const hold = Math.min(BLE_TURN_SUPPRESS_HOLD_MS, Math.max(1000, ttcSec * 1000))
+      this.sketchSuppressUntil = Math.max(this.sketchSuppressUntil, nowMs + hold)
+      return
+    }
+    this.sketchSuppressUntil = 0
+  }
+
+  /** 임계 상태(BACKGROUND_RISK·RECOVERING·경로 이탈) 설정/해제 — 이 동안 약도를 미룬다 */
+  setCriticalStatus(status: CriticalStatusKind | null, nowMs: number): void {
+    this.criticalStatus = status
+    this.criticalUntil = status ? nowMs + BLE_CRITICAL_STATUS_HOLD_MS : 0
+  }
+
+  getCriticalStatus(): CriticalStatusKind | null {
+    return this.criticalStatus
+  }
+
+  criticalStatusActive(nowMs: number): boolean {
+    return this.criticalStatus != null && nowMs < this.criticalUntil
+  }
+
+  /** v1.1.0 — 약도 전송을 지금 억제하는가(회전 임박 또는 임계 상태 우선 창) */
+  sketchSuppressed(nowMs: number): boolean {
+    return nowMs < this.sketchSuppressUntil || this.criticalStatusActive(nowMs)
+  }
+
+  /** 약도 억제가 풀리기까지 남은 시간(ms) */
+  sketchSuppressWaitMs(nowMs: number): number {
+    const until = Math.max(this.sketchSuppressUntil, this.criticalStatusActive(nowMs) ? this.criticalUntil : 0)
+    return Math.max(0, until - nowMs)
   }
 
   // ------------------------------------------------------------------ v1.0.0(#2 #3) 긴급 약도 · 적체 · 공통 예산

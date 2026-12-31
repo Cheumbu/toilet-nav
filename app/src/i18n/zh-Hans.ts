@@ -235,4 +235,17 @@ export const zhHans: Record<MessageKey, string> = {
   menuSwitchCloser: '更近的厕所',
   switchConfirmHint: '点按：切换到{name} {dist} · 双击：取消',
   menuArriveConfirm: '确认到达',
+  // v1.1.0 — 포켓 모드·복귀 재동기화·RUN 남은 초 (5개 국어)
+  pocketMode: '口袋模式',
+  pocketKeepScreenOn: '请保持手机屏幕开启',
+  pocketScreenOffDelay: '息屏中，指引延迟',
+  pocketResyncing: '正在重新定位',
+  pocketHoldToUnlock: '长按解锁',
+  pocketExit: '关闭口袋模式',
+  pocketRelock: '重新锁定',
+  pocketHonestNote: '息屏会暂停指引。请保持亮屏，眼镜会显示指引。',
+  pocketWakeLockOn: '已阻止屏幕休眠',
+  pocketWakeLockUnsupported: '不支持阻止屏幕休眠。请不要息屏。',
+  runSecLeft: '剩余{sec}秒',
+
 }

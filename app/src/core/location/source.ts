@@ -52,6 +52,8 @@ export interface LocationSourceStats {
   backoffMs: number
   /** v0.7.1 F-18 — 푸시로 DEAD 에서 복귀한 획수 */
   deadRecoveries: number
+  /** v1.1.0(locationFreshnessV1) — 화면 복귀 뒤 아직 새 유효 fix 가 오지 않았다(resume 가드) */
+  resumePending: boolean
 }
 
 export interface LocationInputManagerOpts {
@@ -151,6 +153,10 @@ export class LocationInputManager {
   private watchdog: TimerHandle | null = null
   /** v0.9.4 — 직전 요청이 던진 오류(권한 거부 등) — 성공하면 지운다 */
   private lastReqError: LocationRequestError | null = null
+  /** v1.1.0 — resume 가드: 화면이 가려졌다 돌아온 뒤 새 유효 fix 가 아직 없다 */
+  private resumePending = false
+  private hiddenAt = 0
+  private resumeAt = 0
 
   constructor(opts: LocationInputManagerOpts) {
     this.bridge = opts.bridge
@@ -200,7 +206,48 @@ export class LocationInputManager {
       sessionEpoch: this.sessionEpoch,
       backoffMs: this._phase === 'push_dead' ? backoff : 0,
       deadRecoveries: this.deadRecoveries,
+      resumePending: this.resumePending,
     }
+  }
+
+  /** v1.1.0 — 화면이 가려진 뒤 복귀 했는데 아직 새 유효 fix 가 없는가(resume 가드) */
+  isResuming(): boolean {
+    return this.resumePending && this.sessionActive
+  }
+
+  /**
+   * v1.1.0(locationFreshnessV1) — 화면이 가려졌다(hidden). 추적을 끊지 않고 활성 세션이면 resume 대기를 표시한다.
+   * 실제 센서 유지·유예·해제는 컴패니언 정책(main.ts · compass-sensor.ts)이 결정한다.
+   */
+  noteHidden(nowMs: number = this.now()): void {
+    this.hiddenAt = nowMs
+    if (this.sessionActive && !this.disposed) this.resumePending = true
+  }
+
+  /**
+   * v1.1.0 — 화면 복귀(visible) resume 가드: 활성 세션이면 대기 요청을 버리고 재구독·폴링을 즉시 깨운다.
+   * `resumePending` 은 새 유효 fix 가 들어올 때까지 유지된다(그동안 오래된 거리·화살표를 정상 안내처럼 쓰지 않는다).
+   */
+  noteVisible(nowMs: number = this.now()): boolean {
+    if (this.disposed || !this.sessionActive) return false
+    this.resumePending = true
+    this.resumeAt = nowMs
+    this.invalidateInFlight()
+    this.pollFailures = 0
+    this.backoffIndex = 0
+    this.lastPollAttemptAt = 0
+    // 푸시 공백이 이미 지난 것처럼 만들어 백업 폴링을 즉시 시작한다(다음 유효 fix 가 오면 해제)
+    if (this.lastPushAt > 0) this.lastPushAt = Math.min(this.lastPushAt, nowMs - this.pushDegradedGapMs)
+    this.lastResubscribeAt = nowMs
+    this.consecutiveFreshPushes = 0
+    void this.subscribe()
+    this.evaluate()
+    return true
+  }
+
+  /** v1.1.0 — resume 대기 시작 시각(ms) — 진단·테스트용 */
+  get resumedAt(): number {
+    return this.resumeAt
   }
 
   private setPhase(p: LocationPhase): void {
@@ -225,6 +272,7 @@ export class LocationInputManager {
     if (!validFix(loc)) return false
     const t = this.now()
     const gap = this.lastPushAt > 0 ? t - this.lastPushAt : Infinity
+    this.resumePending = false
     this.lastPushAt = t
     if (gap < this.pushLiveMs) this.consecutiveFreshPushes++
     else this.consecutiveFreshPushes = 1
@@ -260,6 +308,7 @@ export class LocationInputManager {
   stopSession(): void {
     this.sessionActive = false
     this.sessionEpoch++
+    this.resumePending = false
     this.clearTimer()
     this.invalidateInFlight()
     this.setPhase('idle')
@@ -449,6 +498,7 @@ export class LocationInputManager {
           }
           if (validFix(loc)) {
             this.lastReqError = null
+            this.resumePending = false
             if (isPoll) {
               this.lastPollReceivedAt = this.now()
               this.pollFailures = 0

@@ -84,13 +84,21 @@ describe('G2 빌드 분리 — 진입점이 companion/MapLibre 를 끌어오지 
 
   it('main.ts 는 companion·maplibre 를 import 하지 않는다', () => {
     // v0.9.0 — G2 번들에 들어가는 순수 센서 어댑터(companion/compass-sensor.ts)만 예외 — 나머지 companion 은 웹 동반 빌드(maplibre)
-    const mainWithoutSensor = main.replace(/from\s+['"][^'"]*companion\/compass-sensor(?:\.ts)?['"]/g, '')
+    // v1.1.0 — 포켓 모드·Wake Lock 도 DOM/브라우저 API 만 쓰는 순수 모듈(companion/pocket-mode.ts · companion/wake-lock.ts)이라 예외에 넣는다.
+    //  (companion.ts · map.ts · location.ts · sketch-canvas.ts 같은 웹 동반 빌드 모듈은 여전히 금지 — G2 번들에 MapLibre 가 들어가지 않는다)
+    const pureCompanion = /from\s+['"][^'"]*companion\/(?:compass-sensor|pocket-mode|wake-lock)(?:\.ts)?['"]/g
+    const mainWithoutSensor = main.replace(pureCompanion, '')
     expect(mainWithoutSensor).not.toMatch(/from\s+['"][^'"]*companion/)
     expect(main).not.toMatch(/from\s+['"][^'"]*maplibre/i)
     expect(main).not.toMatch(/import\s+['"][^'"]*(maplibre|openfreemap)/i)
     expect(main).not.toMatch(/from\s+['"][^'"]*(maplibre|web\.ts)/i)
     const sensor = readFileSync(`${root}/src/companion/compass-sensor.ts`, 'utf-8')
     expect(sensor).not.toMatch(/maplibre|from\s+['"][^'"]*companion\.ts|from\s+['"][^'"]*\/map\.ts/)
+    // v1.1.0 — 포켓 모드·Wake Lock 모듈도 MapLibre·웹 동반 앱을 끌어오지 않는다
+    for (const f of ['pocket-mode.ts', 'wake-lock.ts']) {
+      const src = readFileSync(`${root}/src/companion/${f}`, 'utf-8')
+      expect(src, f).not.toMatch(/maplibre|from\s+['"][^'"]*companion\.ts|from\s+['"][^'"]*\/map\.ts|from\s+['"][^'"]*\/location\.ts/)
+    }
   })
 
   it('기본 빌드는 G2(index.html → main.ts), 웹 동반은 별도 빌드(build:web → web.html)', () => {

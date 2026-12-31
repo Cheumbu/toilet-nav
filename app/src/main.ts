@@ -9,9 +9,11 @@
  *  - 브리지가 없거나 부팅 중 예외가 나도 폰 화면에 그대로 보인다(빈 화면 없음).
  */
 import { waitForEvenAppBridge } from '@evenrealities/even_hub_sdk'
-import { APP_VERSION, DEFAULT_FEATURE_FLAGS } from './config.ts'
+import { APP_VERSION, DEFAULT_FEATURE_FLAGS, POCKET_HIDDEN_GRACE_MS } from './config.ts'
 import { CompassSettingsStore } from './core/heading/compass-settings.ts'
 import { createCompassSensor, isCompassTerminalState, type CompassSensor } from './companion/compass-sensor.ts'
+import { PocketSession, createDomPocketOverlay, type PocketOverlayPort } from './companion/pocket-mode.ts'
+import { ScreenWakeLockManager } from './companion/wake-lock.ts'
 import { prefersImperial } from './core/geo.ts'
 import { RoadSettingsStore } from './core/roads-settings.ts'
 import { RoutingManager } from './core/routing/manager.ts'
@@ -174,6 +176,9 @@ export async function bootG2(): Promise<void> {
   const ensureCompassSensor = (): CompassSensor => {
     if (compassSensorRef.current) return compassSensorRef.current
     const sensor = createCompassSensor({
+      // v1.1.0(pocketHiddenPolicyV1) — 활성 안내 중이면 hidden 유예(1.5초) 동안 리스너를 유지한다(비활성은 기존 즉시 해제)
+      holdOnHidden: () => DEFAULT_FEATURE_FLAGS.pocketHiddenPolicyV1 !== false && pluginRef.current?.navigationActive() === true,
+      hiddenGraceMs: POCKET_HIDDEN_GRACE_MS,
       onSample: (sample) => {
         pluginRef.current?.onCompassSample(sample)
         pluginRef.current?.setCompassSensorStats(sensor.stats)
@@ -244,6 +249,43 @@ export async function bootG2(): Promise<void> {
     remountDiag()
     pluginRef.current?.setLang(effectiveLang)
   }
+
+  // ------------------------------------------------------------------------- v1.1.0 포켓 모드 · Wake Lock · hidden 정책
+  //  포켓 모드 = 안내 시작 시 자동 진입하는 OLED 순수 검정 오버레이(터치 잠금 · 길게 눌러 해제).
+  //  정직한 한계: 물리적으로 화면을 끈 채의 무중단 안내는 WebView 단독으로 보장할 수 없다.
+  const wakeLock = DEFAULT_FEATURE_FLAGS.wakeLockV1 !== false ? new ScreenWakeLockManager() : null
+  const pocketOverlayRef: { current: PocketOverlayPort | null } = { current: null }
+  const pocketSession = new PocketSession({
+    wakeLock,
+    getLang: () => effectiveLang,
+    onRender: (view) => {
+      if (DEFAULT_FEATURE_FLAGS.pocketModeV1 === false) return
+      if (typeof document === 'undefined') return
+      if (!pocketOverlayRef.current) {
+        pocketOverlayRef.current = createDomPocketOverlay(document, {
+          onPointerDown: () => pocketSession.pointerDown(),
+          onPointerUp: () => pocketSession.pointerUp(),
+          onExit: () => pocketSession.exitManual(),
+          onRelock: () => pocketSession.relock(),
+        })
+      }
+      pocketOverlayRef.current.render(view)
+    },
+    onCriticalStatus: (status) => {
+      // v1.1.0(pocketHiddenPolicyV1) — 유예를 넘긴 hidden = BACKGROUND_RISK, 복귀 = RECOVERING
+      if (status === 'BACKGROUND_RISK') pluginRef.current?.noteBackgroundRisk()
+      else if (status === 'RECOVERING') pluginRef.current?.noteRecovering()
+    },
+    onResync: () => {
+      // 복귀 재동기화 — 나침반 센서 재시작 + 위치 스트림 재구독·새 위치 요청(handleResume)
+      const sensor = compassSensorRef.current
+      if (sensor && compassSettings.enabled) {
+        const st = sensor.start()
+        pluginRef.current?.onCompassSensorState(st)
+      }
+      void pluginRef.current?.handleResume()
+    },
+  })
 
   remountDiag()
 
@@ -326,6 +368,11 @@ export async function bootG2(): Promise<void> {
             : null,
         ),
       onCompassConsent: () => setCompassToggle(true),
+      // v1.1.0(pocketModeV1) — 안내 시작 시 포켓 모드 자동 진입 · 종료 시 해제(Wake Lock 도 함께)
+      onNavigationActivity: (active) => {
+        if (active) pocketSession.startNavigation()
+        else pocketSession.stopNavigation()
+      },
       onDiag: (d) => {
         state.plugin = d
         publish()
@@ -375,9 +422,22 @@ export async function bootG2(): Promise<void> {
     })
     pluginRef.current = plugin
     // 백그라운드에서 돌아오면 위치 스트림이 끊겼을 수 있다 — Even Hub 문서 권고대로 재구독한다.
+    // v1.1.0(pocketHiddenPolicyV1) — 활성 안내 중 hidden 은 1.5초 유예 뒤 BACKGROUND_RISK · 복귀 시 RECOVERING 재동기화.
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') void plugin.handleResume()
+        if (document.visibilityState === 'hidden') {
+          if (DEFAULT_FEATURE_FLAGS.pocketHiddenPolicyV1 !== false) {
+            plugin.noteHidden()
+            pocketSession.handleHidden()
+          }
+          return
+        }
+        // visible — 유예를 넘겼다면 복귀 재동기화(RECOVERING)가 handleResume 까지 이어서 부른다
+        if (DEFAULT_FEATURE_FLAGS.pocketHiddenPolicyV1 !== false) {
+          const resyncing = pocketSession.handleVisible()
+          if (resyncing) return
+        }
+        void plugin.handleResume()
       })
     }
     await plugin.start()

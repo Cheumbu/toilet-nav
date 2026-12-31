@@ -263,6 +263,36 @@ export interface FeatureFlags {
   voiceHaptic: boolean
   /** #14 더 가까운 화장실 빠른 전환(메뉴 → 확인 → 직선 안내, API 0). false → 메뉴 항목 없음 */
   quickDestinationSwitch: boolean
+
+  // ------------------------------------------------------------------ v1.1.0 포켓 내비게이션 + 달리기 적응형 안내 엔진 — P0(기본 ON)
+  /** P0-1 올블랙 포켓 모드(안내 시작 자동 진입 · 길게 눌러 해제 · '폰 화면을 켜 두세요' 1회). false → 포켓 모드 없음 */
+  pocketModeV1: boolean
+  /** P0-2 Screen Wake Lock 지원 감지·획득·해제·실패 폴백. false → Wake Lock 요청 0회 */
+  wakeLockV1: boolean
+  /** P0-3 hidden 유예(1.5초) · BACKGROUND_RISK · 복귀 RECOVERING 재동기화. false → v1.0.0 즉시 해제 정책 */
+  pocketHiddenPolicyV1: boolean
+  /** P0-4 속도별 위치 신선도 임계값 · 복귀(resume) 가드. false → v1.0.0 임계값(3/5/10초) */
+  locationFreshnessV1: boolean
+  /** P0-5 3단계 속도 프로필(WALK/FAST/RUN) 자동 전환(히스테리시스·저신뢰 보류). false → 항상 WALK */
+  speedProfileV1: boolean
+  /** P0-6 TTC(시간 기준) 회전 단계(곧/준비/즉시) · 회전 ID 단계 고정 · '여기서' 는 거리·신뢰도 제한 유지. false → v1.0.0 고정 30m */
+  ttcManeuverV1: boolean
+  /** P0-7 BLE 우선순위(latest-wins) 큐 · 회전 임박 시 약도 억제. false → v1.0.0 순서 그대로 */
+  blePriorityV1: boolean
+  /** P0-8 RUN/FAST 적응형 안경 UI(큰 화살표 + 남은 초 + 거리 + 상태 줄, 5개 국어). false → v1.0.0 레이아웃 */
+  runUiV1: boolean
+
+  // ------------------------------------------------------------------ v1.1.0 P1 — 실기기 검증 전까지 기본 OFF
+  /** P1-1 속도·정확도 적응형 EMA α(프로필별). **기본 OFF** */
+  adaptiveEmaV1: boolean
+  /** P1-2 단기 예측 위치(표시 전용 — 도착·이탈·회전 완료 판정 절대 금지). **기본 OFF** */
+  positionPredictionV1: boolean
+  /** P1-3 속도별 GPS:나침반 헤딩 가중 역전 · 원형 평균(FAST/RUN·포켓). **기본 OFF** */
+  speedHeadingFusionV1: boolean
+  /** P1-4 약도 전방 치우침 look-ahead(60/70/80%). **기본 OFF** */
+  sketchLookAheadV1: boolean
+  /** P1-5 회전 12~15초 전 다음 회전 약도 선제 렌더. **기본 OFF** */
+  sketchPreRenderV1: boolean
 }
 export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   largeArrow: true,
@@ -287,6 +317,21 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   arrivalV2: true,
   voiceHaptic: false,
   quickDestinationSwitch: true,
+  // v1.1.0 P0 — 기본 ON
+  pocketModeV1: true,
+  wakeLockV1: true,
+  pocketHiddenPolicyV1: true,
+  locationFreshnessV1: true,
+  speedProfileV1: true,
+  ttcManeuverV1: true,
+  blePriorityV1: true,
+  runUiV1: true,
+  // v1.1.0 P1 — **기본 OFF**(실기기 검증 후 켠다)
+  adaptiveEmaV1: false,
+  positionPredictionV1: false,
+  speedHeadingFusionV1: false,
+  sketchLookAheadV1: false,
+  sketchPreRenderV1: false,
 }
 
 /** Arrival thresholds — never claims "at the entrance"; shows "Arrived · look around" */
@@ -298,7 +343,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '1.0.0'
+export const APP_VERSION = '1.1.0'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -728,3 +773,96 @@ export const COMPASS_PROMPT_STORAGE_KEY = 'tn.heading.v1.compassPromptShown'
 /** v1.0.0(#13 voiceHaptic) — 회전 20~30m 전 안내 문구를 내는 거리 창(ms 아님 · m) */
 export const VOICE_TURN_SOON_MIN_M = 20
 export const VOICE_TURN_SOON_MAX_M = 30
+
+// =========================================================================== v1.1.0 포켓 내비게이션 + 달리기 적응형 안내 엔진
+// --------------------------------------------------------------------------- P0-1·2 포켓 모드 · Wake Lock
+/** 포켓 모드 오버레이 배경(OLED 순수 검정 — 표시 전력 절감은 OLED 패널 한정, GPS/CPU/BLE 는 별도) */
+export const POCKET_BG_HEX = '#000000'
+/** 포켓 모드 상태 글자색(아주 어두운 회색 — 밝은 흰 픽셀 금지, 번인 완화) */
+export const POCKET_DIM_TEXT_HEX = '#2a2a2a'
+/** 길게 눌러 잠금 해제에 필요한 누름 유지 시간(ms) — 주머니 오터치 방지 */
+export const POCKET_UNLOCK_HOLD_MS = 1200
+/** 포켓 모드 진입/복귀 때 `폰 화면을 켜 두세요` 안내를 보여 주는 시간(ms) — 1회성 */
+export const POCKET_BANNER_MS = 6000
+/** 번인 완화용 미세 위치 이동 주기(ms) — 아주 작게(2px) 글자 위치를 흔든다 */
+export const POCKET_BURN_SHIFT_MS = 60_000
+
+// --------------------------------------------------------------------------- P0-3 hidden 유예 · 복귀 재동기화
+/**
+ * active navigation 중 `document.hidden` 이 와도 즉시 센서를 해제하지 않고 이 시간(ms)까지 유지한다.
+ * 유예가 지나도 hidden 이면 BACKGROUND_RISK(`화면이 꺼져 안내 지연`) 로 표시하고 센서를 정리한다.
+ * (WebView 단독으로 물리적 화면 OFF 상태의 무중단 안내는 보장할 수 없다 — UI·문서에 정직하게 고지)
+ */
+export const POCKET_HIDDEN_GRACE_MS = 1500
+/** 복귀 뒤 새 위치 fix 가 이 시간(ms) 안에 오지 않아도 계속 `위치 다시 맞추는 중` 을 유지한다(resume 요청 타임아웃) */
+export const POCKET_RESUME_REQUEST_TIMEOUT_MS = 4000
+
+// --------------------------------------------------------------------------- P0-4 속도별 위치 신선도 임계값
+/** WALK — v1.0.0 기존 값(3~5초 지연 · 5~10초 확인 · 10초 이상 locating) */
+export const FRESH_WALK_DELAY_MS = 3000
+export const FRESH_WALK_CHECKING_MS = 5000
+export const FRESH_WALK_STALE_MS = 10_000
+/** FAST — 2초 지연 · 3.5초 확인 · 7초 이상 locating */
+export const FRESH_FAST_DELAY_MS = 2000
+export const FRESH_FAST_CHECKING_MS = 3500
+export const FRESH_FAST_STALE_MS = 7000
+/** RUN — 정상 ≤1초 · 주의 1~2초 · 불확실 >2초 · 장기 중단 >5초 (RUN 2초 공백 ≈ 7~8m) */
+export const FRESH_RUN_DELAY_MS = 1000
+export const FRESH_RUN_CHECKING_MS = 2000
+export const FRESH_RUN_STALE_MS = 5000
+
+// --------------------------------------------------------------------------- P0-5 3단계 속도 프로필
+export const SPEED_WALK_MPS = 1.3
+export const SPEED_FAST_MIN_MPS = 1.7
+export const SPEED_FAST_MAX_MPS = 2.5
+export const SPEED_RUN_MIN_MPS = 2.5
+export const SPEED_RUN_MAX_MPS = 4.0
+/** 정지 판정 속도(m/s) */
+export const SPEED_STOP_MPS = 0.3
+/** WALK→FAST: ≥1.7 m/s 가 1.5초 */
+export const SPEED_WALK_TO_FAST_MPS = 1.7
+export const SPEED_WALK_TO_FAST_HOLD_MS = 1500
+/** FAST→RUN(그리고 WALK→RUN): ≥2.5 m/s 가 1.0초 */
+export const SPEED_FAST_TO_RUN_MPS = 2.5
+export const SPEED_FAST_TO_RUN_HOLD_MS = 1000
+/** RUN→FAST: ≤2.2 m/s 가 3.0초 */
+export const SPEED_RUN_TO_FAST_MPS = 2.2
+export const SPEED_RUN_TO_FAST_HOLD_MS = 3000
+/** FAST→WALK: ≤1.4 m/s 가 3.0초 */
+export const SPEED_FAST_TO_WALK_MPS = 1.4
+export const SPEED_FAST_TO_WALK_HOLD_MS = 3000
+/** 정지 판정 유지 2.0초 */
+export const SPEED_STOP_HOLD_MS = 2000
+
+// --------------------------------------------------------------------------- P0-6 TTC 회전 단계
+/** WALK: 곧 12s · 준비 5s · 즉시 2s */
+export const TTC_WALK_SOON_SEC = 12
+export const TTC_WALK_PREPARE_SEC = 5
+export const TTC_WALK_NOW_SEC = 2
+/** FAST: 곧 14s · 준비 6s · 즉시 2.5s */
+export const TTC_FAST_SOON_SEC = 14
+export const TTC_FAST_PREPARE_SEC = 6
+export const TTC_FAST_NOW_SEC = 2.5
+/** RUN: 곧 15s · 준비 6s · 즉시 3s */
+export const TTC_RUN_SOON_SEC = 15
+export const TTC_RUN_PREPARE_SEC = 6
+export const TTC_RUN_NOW_SEC = 3
+/** 단계 되돌림(latch) 여유 — 같은 회전 안에서 TTC 가 이 배수를 넘어서야 한 단계 내린다 */
+export const TTC_LATCH_RELEASE_MARGIN = 1.15
+/** 회전 완료·이탈·재탐색·후퇴 시 TTC 단계 초기화에 쓰는 거리 후퇴 여유(m) */
+export const TTC_RETREAT_MARGIN_M = 5
+
+// --------------------------------------------------------------------------- P0-7 BLE 우선순위
+/** 회전 임박(TTC 이하) 이면 약도(20,736B) 전송을 억제해 글자·화살표를 먼저 보낸다 */
+export const BLE_TURN_IMMINENT_TTC_SEC = 3
+/** 억제는 이만큼(ms) 유지 후 자동 해제(회전 임박이 계속되면 갱신) */
+export const BLE_TURN_SUPPRESS_HOLD_MS = 4000
+/** 상태 경고(BACKGROUND_RISK·RECOVERING·이탈) 우선 창(ms) — 이 동안 약도를 낮은 우선순위로 미룬다 */
+export const BLE_CRITICAL_STATUS_HOLD_MS = 5000
+
+// --------------------------------------------------------------------------- P1-4·5 전방 치우침 · 선제 렌더
+/** 회전 선제 렌더 창(초) — 이 시간 전에 다음 회전 포함 약도를 만든다(P1, 기본 OFF) */
+export const SKETCH_PRERENDER_SOON_SEC = 15
+export const SKETCH_PRERENDER_LATE_SEC = 12
+/** 회전 2~3초 전 전체 약도 억제(P1) */
+export const SKETCH_PRERENDER_BLOCK_SEC = 3

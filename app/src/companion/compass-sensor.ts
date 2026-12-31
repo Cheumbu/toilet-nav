@@ -17,7 +17,7 @@
  *  - 비보안 컨텍스트 → `insecure` (리스너 0). 기능 탐지(객체·이벤트 지원)와 실제 이벤트 수신으로만 판정한다.
  *  - 값은 메모리에서만 다룬다 — 저장 0 · 전송 0 · 로그 0.
  */
-import { COMPASS_SAMPLE_EMA_ALPHA, COMPASS_SAMPLE_MIN_INTERVAL_MS, COMPASS_START_TIMEOUT_MS } from '../config.ts'
+import { COMPASS_SAMPLE_EMA_ALPHA, COMPASS_SAMPLE_MIN_INTERVAL_MS, COMPASS_START_TIMEOUT_MS, POCKET_HIDDEN_GRACE_MS } from '../config.ts'
 import { shortestAngle, wrap360 } from '../core/heading/circular-math.ts'
 import { compassHeadingFromAlpha, type CompassFusionSample } from '../core/heading/compass-fusion.ts'
 import { summarizePlatform, type DeviceOrientationLike } from './compass-probe.ts'
@@ -98,6 +98,14 @@ export interface CompassSensorOptions {
   onState?: (state: CompassSensorState) => void
   setTimer?: (cb: () => void, ms: number) => unknown
   clearTimer?: (handle: unknown) => void
+  /**
+   * v1.1.0(pocketHiddenPolicyV1) — 화면이 가려질 때 즉시 리스너를 해제하지 않기 위한 게이트.
+   * 활성 안내 중이고 이 함수가 true 를 돌려주면 hiddenGraceMs 동안 리스너를 유지하고, 그 뒤에도 hidden 이면 일시정지한다.
+   * 없으면 v1.0.0 처럼 즉시 해제한다.
+   */
+  holdOnHidden?: () => boolean
+  /** hidden 을 유지하는 유예 시간(ms) — 기본 POCKET_HIDDEN_GRACE_MS(1,500) */
+  hiddenGraceMs?: number
 }
 
 export interface CompassSensor {
@@ -157,6 +165,8 @@ export function createCompassSensor(options: CompassSensorOptions = {}): Compass
   const intervalMs = Math.max(0, options.sampleIntervalMs ?? COMPASS_SAMPLE_MIN_INTERVAL_MS)
   const smoothAlpha = Math.max(0, Math.min(1, options.smoothAlpha ?? COMPASS_SAMPLE_EMA_ALPHA))
   const startTimeoutMs = Math.max(1, options.startTimeoutMs ?? COMPASS_START_TIMEOUT_MS)
+  const hiddenGraceMs = Math.max(0, options.hiddenGraceMs ?? POCKET_HIDDEN_GRACE_MS)
+  const holdOnHidden = options.holdOnHidden
   const setTimer = options.setTimer ?? ((cb: () => void, ms: number) => setTimeout(cb, ms))
   const clearTimer = options.clearTimer ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>))
 
@@ -166,6 +176,8 @@ export function createCompassSensor(options: CompassSensorOptions = {}): Compass
   let listening = false
   let visibilityBound = false
   let timeoutHandle: unknown = null
+  /** v1.1.0 — hidden 유예 타이머(활성 안내 중에만) */
+  let hiddenGraceHandle: unknown = null
   let smoothedHeading: number | null = null
   let lastAcceptedAt: number | null = null
   let lastHeadingDeg: number | null = null
@@ -249,20 +261,59 @@ export function createCompassSensor(options: CompassSensorOptions = {}): Compass
     listening = false
   }
 
+  function clearHiddenGrace(): void {
+    if (hiddenGraceHandle != null) {
+      try {
+        clearTimer(hiddenGraceHandle)
+      } catch {
+        /* ignore */
+      }
+      hiddenGraceHandle = null
+    }
+  }
+
+  /** v1.1.0 — hidden 유예 종료·비활성 hidden 시 실제 일시정지(리스너 해제) */
+  function pauseForHidden(): void {
+    removeSensorListener()
+    clearStartTimer()
+    if (state === 'active') setState('paused')
+  }
+
   function onVisibilityChange(): void {
     if (!env) return
     const hidden = (env.getVisibility ? env.getVisibility() : env.visibility) === 'hidden'
     if (hidden) {
-      // 화면 꺼짐/백그라운드 → 즉시 리스너 해제(일시정지)
-      removeSensorListener()
-      clearStartTimer()
-      if (state === 'active') setState('paused')
+      // v1.1.0(pocketHiddenPolicyV1) — 활성 안내 중이면 짧은 유예(1.5초) 동안 리스너를 유지한다.
+      //  유예가 지나도 hidden 이면 일시정지(OS 가 WebView 를 재우면 그 이상은 보장할 수 없다 — 정직한 한계).
+      let hold = false
+      try {
+        hold = holdOnHidden?.() === true
+      } catch {
+        hold = false
+      }
+      if (hold && state === 'active' && hiddenGraceMs > 0) {
+        if (hiddenGraceHandle != null) return
+        hiddenGraceHandle = setTimer(() => {
+          hiddenGraceHandle = null
+          if (!env) return
+          const stillHidden = (env.getVisibility ? env.getVisibility() : env.visibility) === 'hidden'
+          if (stillHidden) pauseForHidden()
+        }, hiddenGraceMs)
+        return
+      }
+      // 화면 꺼짐/백그라운드(비활성) → 기존처럼 즉시 리스너 해제(일시정지)
+      clearHiddenGrace()
+      pauseForHidden()
     } else if (state === 'paused') {
+      clearHiddenGrace()
       smoothedHeading = null
       lastAcceptedAt = null
       acceptedThisRun = 0
       addSensorListener()
       setState(listening ? 'active' : 'unsupported')
+    } else {
+      // 유예 안에 돌아왔다 — 리스너를 그대로 유지하고 유예 타이머만 취소
+      clearHiddenGrace()
     }
   }
 
@@ -339,6 +390,7 @@ export function createCompassSensor(options: CompassSensorOptions = {}): Compass
     },
     stop(): void {
       clearStartTimer()
+      clearHiddenGrace()
       removeSensorListener()
       unbindVisibility()
       env = null

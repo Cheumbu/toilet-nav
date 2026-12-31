@@ -114,7 +114,9 @@ import { AutoRerouteGuard } from '../core/routing/auto-reroute.ts'
 import { computeRejoinHint } from '../core/routing/rejoin.ts'
 import { rankQuickSwitchCandidates, type QuickSwitchCandidate } from '../core/navigation/quick-switch.ts'
 import { isAbsoluteCompassSupported, shouldShowCompassPrompt } from './compass-prompt.ts'
-import { freshnessStatusText } from './freshness.ts'
+import { freshnessStatusText, freshnessLevel, freshnessThresholds } from './freshness.ts'
+import { speedProfileOf, suppressSketchForTurn, SpeedProfileTracker, SpeedSampler } from '../core/navigation/speed-profile.ts'
+import type { SpeedProfileId, TtcStage } from '../core/navigation/speed-profile.ts'
 import { VoiceHapticController, type VoiceHapticEvent } from './voice-haptic.ts'
 import { redactSecrets } from '../core/routing/redact.ts'
 import { RoutingSettingsStore } from '../core/routing/settings.ts'
@@ -173,6 +175,7 @@ import {
   LOADING_NOTICE2_Y,
   LOADING_TITLE_Y,
   SCREEN_WIDTH,
+  buildAdaptiveMoveUi,
   buildDetailView,
   buildLastLocationBadge,
   buildLastLocationStatus,
@@ -313,6 +316,11 @@ export interface ToiletPluginDeps {
   onCompassConsent?: () => void
   /** v1.0.0(#13) — 진동·TTS 기능 탐지 환경 덮어쓰기(테스트용) */
   voiceHapticEnv?: Record<string, unknown> | null
+  /**
+   * v1.1.0(pocketModeV1) — 안경 안내 활성 상태(이동 화면 · 도착 전)가 바뀔 때 알린다.
+   * main.ts 의 포켓 세션이 이 값으로 자동 진입·종료·Wake Lock 획득/해제를 결정한다.
+   */
+  onNavigationActivity?: (active: boolean) => void
 }
 
 export type PluginView = 'loading' | 'list' | 'detail' | 'move' | 'message'
@@ -686,6 +694,17 @@ export class ToiletGlassesPlugin {
   private voice: VoiceHapticController
   /** v1.0.0(#13) — 직전 voice 이벤트 중복 방지용 마지막 상태 */
   private voiceLastPhase: string | null = null
+  /** v1.1.0(speedProfileV1) — 유효 이동 속도 표본·3단계 속도 프로필 자동 전환 */
+  private speedTracker = new SpeedProfileTracker('WALK')
+  private speedSampler = new SpeedSampler()
+  private speedMps: number | null = null
+  private speedReliable = false
+  /** v1.1.0(pocketHiddenPolicyV1) — 안내 활성 알림 상태 · hidden 위험 · 복귀 재동기화 */
+  private navActivity = false
+  private hiddenRisk = false
+  private resyncing = false
+  private criticalStatus: 'BACKGROUND_RISK' | 'RECOVERING' | 'OFF_ROUTE' | null = null
+  private criticalRender = false
   /** v0.9.3 — 사용자 조작(탭 보기 전환) 직후 이번 렌더 1회만 글자 Fast 티어(600ms) 보류를 우회한다 */
   private userActionRender = false
   private headingSmoothed: number | null = null
@@ -716,6 +735,8 @@ export class ToiletGlassesPlugin {
   private displayedEntries: Array<NearbyFacility<DisplayFacility>> = []
 
   private started = false
+  /** v1.1.0 — stop() 뒤에는 안내 비활성으로 본다 */
+  private stopped = false
   private unsubscribers: Array<() => void> = []
   private created = false
   private locked = false
@@ -922,8 +943,10 @@ export class ToiletGlassesPlugin {
       minDisplayIntervalMs: displayCadenceMs,
       arrivalV2: this.flags.arrivalV2 !== false,
       adaptiveTurnDistance: this.flags.adaptiveTurnDistance !== false,
+      // v1.1.0(ttcManeuverV1) — TTC 회전 단계 + 회전 ID 단계 고정. 플래그 하나라도 OFF 면 v1.0.0 고정 30m
+      ttcManeuver: this.flags.ttcManeuverV1 === true && this.flags.speedProfileV1 === true,
     })
-    this.estimator = new LocationEstimator()
+    this.estimator = new LocationEstimator({ adaptiveEma: this.flags.adaptiveEmaV1 === true })
     const tickMs = Math.max(1, this.moveLocationPollMs > 0 ? this.moveLocationPollMs : fastLoc ? LOC_POLL_INTERVAL_MS : MOVE_LOCATION_POLL_MS)
     const b = this.bridge
     this.source = new LocationInputManager({
@@ -1092,6 +1115,18 @@ export class ToiletGlassesPlugin {
       quickSwitchCandidates: this.quickSwitchCandidates().map((c) => ({ id: c.id, distanceM: c.distanceM, savedM: c.savedM })),
       autoRerouteExplicit: this.routingSettings.autoRerouteExplicit,
       dailyRouteCount: this.routingSettings.getDailyUsage().count,
+      // v1.1.0 — 포켓 내비게이션 · 속도 프로필 · TTC · BLE 우선순위 관찰용
+      speedProfile: this.flags.speedProfileV1 === false ? null : this.speedTracker.profile,
+      speedMps: this.speedMps,
+      speedReliable: this.speedReliable,
+      speedStopped: this.speedTracker.isStopped,
+      ttcSec: this.navSnapshot?.ttcSec ?? null,
+      ttcStage: this.navSnapshot?.ttcStage ?? null,
+      navigationActive: this.navActivity,
+      hiddenRisk: this.hiddenRisk,
+      resyncing: this.resyncing,
+      criticalStatus: this.criticalStatus,
+      sketchSuppressed: this.flags.blePriorityV1 === false ? false : this.scheduler.sketchSuppressed(this.now().getTime()),
     }
   }
 
@@ -1588,6 +1623,7 @@ export class ToiletGlassesPlugin {
   async start(): Promise<void> {
     if (this.started) return
     this.started = true
+    this.stopped = false
     if (!this.routingLoaded) {
       try {
         await this.routingSettings.load()
@@ -2021,6 +2057,11 @@ export class ToiletGlassesPlugin {
     this.tripEpoch++
     this.routeRequestSeq++
     this.pendingRequest = null
+    this.resyncing = false
+    this.hiddenRisk = false
+    this.criticalStatus = null
+    this.stopped = true
+    this.syncNavigationActivity()
     void this.bridge.stopAppLocationUpdates?.().catch(() => false)
   }
 
@@ -2147,8 +2188,109 @@ export class ToiletGlassesPlugin {
     this.lastEstimate = est
     // v0.8.1 — heading 엔진은 추정기 상태(motion·quality)를 함께 받는다(신뢰도·정지 판정) — 거리와 무관하게 매 fix
     this.updateHeading(loc, est, nowMs)
+    // v1.1.0(speedProfileV1) — 유효 이동 속도 표본 → 3단계 속도 프로필 자동 전환(WALK/FAST/RUN · 히스테리시스)
+    this.updateSpeedProfile(loc, est, nowMs)
     this.location = { ...loc, latitude: est.lat, longitude: est.lon, accuracy: est.accuracy ?? undefined }
     return est
+  }
+
+  /**
+   * v1.1.0 P0-5 — 속도 표본(GPS speed 또는 위치 차이) → 3단계 프로필.
+   *  · 위치 신뢰도가 낮으면(정확도 >25m · 추정기 poor/hold · 이상치) 전환을 보류(hold)한다.
+   *  · 플래그 OFF 면 항상 WALK · 속도 없음(v1.0.0 동작).
+   */
+  private updateSpeedProfile(loc: AppLocationLike, est: Estimate, nowMs: number): void {
+    if (this.flags.speedProfileV1 === false) {
+      this.speedMps = null
+      this.speedReliable = false
+      return
+    }
+    const sample = this.speedSampler.update({
+      lat: loc.latitude,
+      lon: loc.longitude,
+      atMs: nowMs,
+      accuracyM: typeof loc.accuracy === 'number' ? loc.accuracy : null,
+      gpsSpeedMps: typeof loc.speed === 'number' ? loc.speed : null,
+    })
+    const qualityOk = est.quality === 'good' || est.quality === 'fair'
+    const confidenceOk = sample.reliable && qualityOk && !est.outlierRejected
+    this.speedMps = sample.speedMps
+    this.speedReliable = confidenceOk
+    this.speedTracker.update(sample.speedMps, confidenceOk, nowMs)
+    this.estimator.setSpeedProfile(this.speedTracker.profile)
+  }
+
+  /** v1.1.0 — 지금 안내가 활성(이동 화면 · 도착 전)인가 — 포켓 모드 자동 진입·hidden 정책의 기준 */
+  navigationActive(): boolean {
+    if (this.stopped) return false
+    if (this.view !== 'move') return false
+    if (this.exitPending) return false
+    if (this.navSnapshot?.arrival === 'arrived' || this.routeState?.arrived === true) return false
+    return true
+  }
+
+  /** v1.1.0 — 안내 활성 상태가 바뀌면 main.ts(포켓 세션)에 알린다 */
+  private syncNavigationActivity(): void {
+    const active = this.navigationActive()
+    if (active === this.navActivity) return
+    this.navActivity = active
+    try {
+      this.deps.onNavigationActivity?.(active)
+    } catch {
+      /* 포켓 세션 오류가 안경 안내를 멈추지 않는다 */
+    }
+  }
+
+  /**
+   * v1.1.0(pocketHiddenPolicyV1) — 화면이 가려졌다(hidden)는 알림. 활성 안내 중이면 위치 관리자에 resume 대기를 표시한다.
+   * 센서 리스너 유지·유예는 compass-sensor 의 holdOnHidden 이, BACKGROUND_RISK 는 포켓 세션의 유예 타이머가 맡는다.
+   */
+  noteHidden(nowMs: number = this.now().getTime()): void {
+    if (this.flags.pocketHiddenPolicyV1 === false) return
+    if (this.navigationActive()) this.source.noteHidden(nowMs)
+  }
+
+  /**
+   * v1.1.0(pocketHiddenPolicyV1) — 활성 안내 중에 화면이 가려진 채 유예(1.5초)를 넘겼다:
+   * `BACKGROUND_RISK` · `화면이 꺼져 안내 지연` 을 임계 우선순위(P0)로 올리고 즉시 다시 그린다.
+   */
+  noteBackgroundRisk(nowMs: number = this.now().getTime()): void {
+    if (!this.navigationActive()) return
+    this.hiddenRisk = true
+    this.criticalStatus = 'BACKGROUND_RISK'
+    this.scheduler.setCriticalStatus('BACKGROUND_RISK', nowMs)
+    this.criticalRender = true
+    void this.renderPage()
+    this.publishDiag()
+  }
+
+  /**
+   * v1.1.0 — 화면 복귀: `RECOVERING` · `위치 다시 맞추는 중` — 새 유효 fix(추정기 채택)가 오면 해제한다.
+   *  복귀 재구독·새 위치 요청은 main.ts 가 handleResume() 으로 함께 수행하고, 여기서는로 source resume 가드를 걸고
+   *  센서·폴링 재지작을 표시한다. 활성 안내가 아니면 false.
+   */
+  noteRecovering(nowMs: number = this.now().getTime()): boolean {
+    if (!this.navigationActive()) return false
+    this.hiddenRisk = false
+    this.resyncing = true
+    this.criticalStatus = 'RECOVERING'
+    this.scheduler.setCriticalStatus('RECOVERING', nowMs)
+    this.criticalRender = true
+    this.source.noteVisible(nowMs)
+    void this.renderPage()
+    this.publishDiag()
+    return true
+  }
+
+  /** v1.1.0 — 복귀 뒤 새 유효 fix 가 도착했다 — RECOVERING 해제(이탈 중이면 이탈 상태를 유지) */
+  private clearRecoveringIfFresh(nowMs: number): void {
+    if (!this.resyncing) return
+    this.resyncing = false
+    this.hiddenRisk = false
+    const next: 'OFF_ROUTE' | null = this.routeState?.offRoute === true ? 'OFF_ROUTE' : null
+    this.criticalStatus = next
+    this.scheduler.setCriticalStatus(next, nowMs)
+    this.criticalRender = true
   }
 
   /** 현재 위치·heading 에서 추정값을 만들 수 없을 때(초기값 등) 추정기 형태로 감싼다 */
@@ -2180,7 +2322,15 @@ export class ToiletGlassesPlugin {
     if (this.view !== 'move' || !this.navSnapshot) return
     const gap = this.lastLocationFixAt > 0 ? nowMs - this.lastLocationFixAt : 0
     let next: LocationHealth
-    if (gap >= EST_STALE_MS) next = 'locating'
+    if (this.flags.locationFreshnessV1 !== false && this.flags.speedProfileV1 !== false) {
+      // v1.1.0(locationFreshnessV1) — 속도 프로필별 신선도 임계값(WALK 3/5/10초 · FAST 2/3.5/7초 · RUN 1/2/5초)
+      const lvl = freshnessLevel(gap, freshnessThresholds(this.speedTracker.profile))
+      if (lvl === 'locating') next = 'locating'
+      else if (lvl === 'checking') next = 'checking'
+      else if (lvl === 'delay') next = 'delay'
+      else if (this.engine.locationHealth === 'recovered' && nowMs < this.engine.recoveredUntil) next = 'recovered'
+      else next = 'live'
+    } else if (gap >= EST_STALE_MS) next = 'locating'
     else if (gap >= LOC_CHECKING_MS) next = 'checking'
     else if (gap >= LOC_DELAY_MS) next = 'delay'
     else if (this.engine.locationHealth === 'recovered' && nowMs < this.engine.recoveredUntil) next = 'recovered'
@@ -2224,6 +2374,8 @@ export class ToiletGlassesPlugin {
     const nowMs = this.now().getTime()
     const est = this.applyFixState(loc, nowMs)
     if (!est) return
+    // v1.1.0 — 복귀 뒤 새 유효 fix 가 추정기에서 채택되면 RECOVERING(`위치 다시 맞추는 중`) 해제
+    if (est.accepted) this.clearRecoveringIfFresh(nowMs)
     this.publishDiag()
     const cur = this.location!
     // v0.9.4 — 끊김(마지막 위치 기준) 중에 새 픽스가 오면 배지를 지우고 일반 목록으로 자동 전환
@@ -2331,14 +2483,34 @@ export class ToiletGlassesPlugin {
         nowMs,
         routeRevision: this.routeRevision,
         provider: this.routeResult?.provider ?? null,
+        // v1.1.0 — TTC(시간 기준) 회전 단계: 유효 속도 · 신뢰 여부 · 현재 프로필
+        speedMps: this.speedMps,
+        speedReliable: this.speedReliable,
+        speedProfile: this.speedTracker.profile,
       })
       this.navSnapshot = snap
       this.updateSketchForSnapshot(snap, opts)
       // v0.8.1 — 중요 회전 이벤트(다음 회전 변경 · `곧→여기서` · 이탈/재탐색 상태 변경)는 긴급 다이얼 갱신
       if (prevSnap && prevSnap.nextStepIndex !== snap.nextStepIndex) this.dialUrgentPending = true
       if (prevSnap && prevSnap.maneuverPhase !== snap.maneuverPhase && snap.maneuverPhase === 'here') this.dialUrgentPending = true
+      // v1.1.0(ttcManeuverV1) — TTC 단계 진입(곧/준비/즉시)은 화살표·글자를 먼저 보낸다
+      if (prevSnap && prevSnap.ttcStage !== snap.ttcStage && (snap.ttcStage === 'soon' || snap.ttcStage === 'prepare' || snap.ttcStage === 'now')) {
+        this.dialUrgentPending = true
+      }
+      // v1.1.0(blePriorityV1) — 회전 임박(TTC ≤ 3초)이면 약도(20,736B) 전송을 억제한다
+      if (this.flags.blePriorityV1 !== false) this.scheduler.noteTurnImminent(snap.ttcSec, nowMs)
       if (prevOffRoute !== (this.routeState?.offRoute ?? false)) this.dialUrgentPending = true
       if (prevLimit !== this.autoGuard.limitReached) this.dialUrgentPending = true
+      // v1.1.0 — 경로 이탈은 임계 우선순위(P0) 상태
+      if (prevOffRoute !== (this.routeState?.offRoute ?? false) && this.flags.blePriorityV1 !== false) {
+        if (this.routeState?.offRoute) {
+          this.criticalStatus = 'OFF_ROUTE'
+          this.scheduler.setCriticalStatus('OFF_ROUTE', nowMs)
+        } else if (!this.resyncing && !this.hiddenRisk) {
+          this.criticalStatus = null
+          this.scheduler.setCriticalStatus(null, nowMs)
+        }
+      }
       // v1.0.0(#2 urgentSketch) — 다음 회전 임박 전이 · 이탈 · 큰 회전(≥45°) → 긴급 약도
       if (prevSnap && prevSnap.maneuverPhase !== snap.maneuverPhase && snap.maneuverPhase === 'imminent') this.markUrgentSketch(nowMs)
       if (prevOffRoute !== (this.routeState?.offRoute ?? false)) this.markUrgentSketch(nowMs)
@@ -2347,6 +2519,7 @@ export class ToiletGlassesPlugin {
       this.voiceTransitions(snap, prevSnap)
       // v0.8.0 — 옵트인 자동 재탐색(기본 ON · BYOK 동의 한정 → 이 호출은 조건이 맞을 때만 API 를 부른다)
       this.maybeAutoReroute(nowMs, st, snap)
+      this.syncNavigationActivity()
       return
     }
     snap = this.engine.updateStraight({ est, directDistanceM: direct, headingDeg: heading, headingMode, headingConfidence, nowMs })
@@ -2354,6 +2527,7 @@ export class ToiletGlassesPlugin {
     this.updateSketchForSnapshot(snap, opts)
     if (this.flags.urgentSketch !== false) this.noteSketchHeadingTurn(nowMs)
     this.voiceTransitions(snap, prevSnap)
+    this.syncNavigationActivity()
   }
 
   /**
@@ -2568,6 +2742,7 @@ export class ToiletGlassesPlugin {
     } else {
       const snap = this.engine.confirmArrival(nowMs)
       if (snap) this.navSnapshot = snap
+      this.syncNavigationActivity()
     }
     await this.renderPage()
     return 'updated'
@@ -3208,7 +3383,15 @@ export class ToiletGlassesPlugin {
     this.urgentSketchPending = false
     this.lastUrgentSketchHeading = null
     this.voice.reset()
+    this.speedTracker.reset('WALK')
+    this.speedSampler.reset()
+    this.speedMps = null
+    this.speedReliable = false
+    this.resyncing = false
+    this.hiddenRisk = false
+    this.criticalStatus = null
     this.engine.resetTrip('straight')
+    this.syncNavigationActivity()
   }
 
   /**
@@ -3265,6 +3448,7 @@ export class ToiletGlassesPlugin {
     this.view = 'move'
     this.source.startSession()
     await this.updateNavigation(this.now().getTime(), { forceAnchor: true })
+    this.syncNavigationActivity()
     await this.renderPage()
   }
 
@@ -3297,6 +3481,14 @@ export class ToiletGlassesPlugin {
       this.navSnapshot = null
       this.engine.resetTrip(this.routeActive() ? 'route' : 'straight')
       this.view = 'detail'
+      this.urgentSketchPending = false
+      this.resyncing = false
+      this.hiddenRisk = false
+      if (this.criticalStatus === 'BACKGROUND_RISK' || this.criticalStatus === 'RECOVERING') {
+        this.criticalStatus = null
+        this.scheduler.setCriticalStatus(null, this.now().getTime())
+      }
+      this.syncNavigationActivity()
       await this.renderPage()
       return 'back'
     }
@@ -3857,6 +4049,9 @@ export class ToiletGlassesPlugin {
   private moveStatusOverride(snap: NavigationSnapshot | null): string | null {
     if (!snap) return null
     const l = this.langOf()
+    // v1.1.0(pocketHiddenPolicyV1) — 화면 꺼짐 위험 · 복귀 재동기화 상태가 최우선
+    if (this.hiddenRisk) return t(l, 'pocketScreenOffDelay')
+    if (this.resyncing) return t(l, 'pocketResyncing')
     if (this.flags.freshnessUI !== false) {
       // v1.0.0(#9) — 3~5s `위치 갱신 중` · 5~10s `GPS 지연 · N초 전` · 10s+ `위치 신호 대기` · 회복 `위치 갱신 완료`
       const ageMs = this.lastLocationFixAt > 0 ? this.now().getTime() - this.lastLocationFixAt : 0
@@ -4097,6 +4292,7 @@ export class ToiletGlassesPlugin {
               approx: snap.approx,
               statusOverride: this.moveStatusOverride(snap),
               maneuverPhase: snap.maneuverPhase ?? null,
+              ttcStage: snap.ttcStage ?? null,
             }
           : undefined,
       })
@@ -4106,6 +4302,30 @@ export class ToiletGlassesPlugin {
       stateLines = rt.dirState.split('\n').slice(0, 2)
       dirBasis = rt.dirBasis
       infoLines = rt.bodyInfo.split('\n')
+      // v1.1.0(runUiV1) — 속도 적응형 이동 화면: FAST 화살표 중심(방향 어휘 + 곧/준비 + 남은 초) · RUN 큰 화살표+남은 초+거리+상태 줄
+      const adaptiveUiOn =
+        this.flags.runUiV1 !== false && this.flags.speedProfileV1 !== false && this.flags.ttcManeuverV1 !== false
+      if (adaptiveUiOn && snap && !rt.arrived && !this.routeState!.offRoute) {
+        const ui = buildAdaptiveMoveUi({
+          lang: this.lang,
+          profile: snap.speedProfile,
+          maneuverType: this.routeState!.nextManeuver,
+          distanceM: this.routeState!.distanceToNextStepM,
+          phase: snap.maneuverPhase ?? 'approach',
+          ttcStage: snap.ttcStage ?? null,
+          ttcSec: snap.ttcSec ?? null,
+          imperial: opts.imperial === true,
+          enabled: true,
+        })
+        if (ui.mode === 'run') {
+          dirWord = ui.dirWord
+          dirDist = ui.dirDist
+        } else if (ui.mode === 'fast') {
+          dirWord = ui.dirWord
+          dirDist = ui.dirDist
+          if (ui.statusAppend && infoLines.length > 0) infoLines[0] = fitLinePx(`${infoLines[0]} · ${ui.statusAppend}`, 572)
+        }
+      }
       dialLabel = rt.arrived ? '' : fitLinePx(t(l, rt.hereNow ? 'dialHere' : 'dialLabelTurn'), DIAL_WIDTH)
       // v0.7.1 #55093 — 약도 하단 1줄 범례(실제 그려진 기호: heading-up 이면 ▲, north-up 이면 ◎)
       const legend = fitLinePx(mapLegendText(this.lang, { arrow: this.sketch?.headingDeg != null, route: true }), 572)
@@ -4159,6 +4379,14 @@ export class ToiletGlassesPlugin {
         stateLines = straightBadgeStateLines(this.lang, badgeStatus)
         hint = fitLinePx(t(l, 'hintMoveRouteStart'), 572) // 직선·키 있음: 탭: 경로 탐색
       }
+    }
+    // v1.1.0(pocketHiddenPolicyV1) — 화면 꺼짐 위험 · 복귀 재동기화는 156px 열에 2줄로 줄바꿈하고 본문 첫 줄에 온전한 문구를 둔다
+    if (this.hiddenRisk || this.resyncing) {
+      const full = this.hiddenRisk ? t(l, 'pocketScreenOffDelay') : t(l, 'pocketResyncing')
+      const wrapped = wrapTextPx(full, 156).slice(0, 2)
+      stateLines = wrapped.length > 0 ? wrapped : [fitLinePx(full, 156)]
+      if (infoLines.length > 0) infoLines[0] = fitLinePx(full, 572)
+      else infoLines.push(fitLinePx(full, 572))
     }
     // v0.9.1 — 힌트는 MoveInteractionModel 단일 출처(상태·보기 모드·실오 유형을 모두 모델이 판단):
     //  더블탭은 항상 `뒤로` · 경로 보행 중 탭은 보기 전환(지도↔방향)으로 고정이다.
@@ -4464,7 +4692,11 @@ export class ToiletGlassesPlugin {
     if (sketch) {
       this.scheduler.noteSketchPending(nowMs)
       const kind = sketch.urgentSketchKind
-      if (this.scheduler.sketchDue(nowMs)) {
+      // v1.1.0(blePriorityV1) — 회전 임박(TTC ≤ 3초)·임계 상태 우선 창에는 약도(20,736B)를 보내지 않는다.
+      //  글자·화살표(높은 우선순위)가 BLE 를 먼저 쓰도록 미루고, 억제가 풀리면 그때 최신 약도 1장만 보낸다(latest-wins).
+      if (this.flags.blePriorityV1 !== false && this.scheduler.sketchSuppressed(nowMs)) {
+        bumpWait(Math.max(1, this.scheduler.sketchSuppressWaitMs(nowMs)))
+      } else if (this.scheduler.sketchDue(nowMs)) {
         // 일반 예약 티어(긴급 플래그가 있어도 예약 시각이면 이 경로 — 예산 소모 없음)
         sketchDueNow = true
       } else if (kind === 'switch' && this.scheduler.sketchSwitchReady(nowMs)) {
@@ -4586,8 +4818,10 @@ export class ToiletGlassesPlugin {
     const page = toSdkPage(spec)
     if (epoch !== this.renderEpoch) return false
     // v0.9.3 — 사용자 조작(탭 보기 전환) 직후의 이번 렌더 1회만 글자 Fast 티어 보류를 우회한다(single-shot)
-    const userAction = this.userActionRender
+    // v1.1.0 — 임계 상태(BACKGROUND_RISK·RECOVERING) 글자는 Fast 티어(600ms) 보류를 건너뛰고 바로 보낸다
+    const userAction = this.userActionRender || this.criticalRender
     this.userActionRender = false
+    this.criticalRender = false
     if (!this.created) {
       const ok = await this.createStartUpPage(page)
       if (!ok) return false

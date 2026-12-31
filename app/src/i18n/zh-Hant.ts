@@ -235,4 +235,17 @@ export const zhHant: Record<MessageKey, string> = {
   menuSwitchCloser: '更近的廁所',
   switchConfirmHint: '點按：切換到{name} {dist} · 雙擊：取消',
   menuArriveConfirm: '確認到達',
+  // v1.1.0 — 포켓 모드·복귀 재동기화·RUN 남은 초 (5개 국어)
+  pocketMode: '口袋模式',
+  pocketKeepScreenOn: '請保持手機螢幕開啟',
+  pocketScreenOffDelay: '關螢幕中，指引延遲',
+  pocketResyncing: '正在重新定位',
+  pocketHoldToUnlock: '長按解鎖',
+  pocketExit: '關閉口袋模式',
+  pocketRelock: '重新鎖定',
+  pocketHonestNote: '關螢幕會暫停指引。請保持亮屏，眼鏡會顯示指引。',
+  pocketWakeLockOn: '已阻止螢幕休眠',
+  pocketWakeLockUnsupported: '不支援阻止螢幕休眠。請不要關閉螢幕。',
+  runSecLeft: '剩餘{sec}秒',
+
 }

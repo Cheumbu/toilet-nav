@@ -182,6 +182,29 @@ export function soonWord(type: ManeuverType, lang: Lang3): string {
 }
 
 /**
+ * v1.1.0 — `○○ 준비` 5개 국어 어휘(TTC prepare 단계 — 곧과 여기서 사이) — 시험·문구 공용.
+ *  156px 예산 안으로 짧게: ko `우회전 준비` · en `Prepare right` · ja `右折準備` · zh `准备右转`.
+ */
+export function prepareWord(type: ManeuverType, lang: Lang3): string {
+  const base: ManeuverType = type === 'depart' ? 'straight' : type
+  const word = MANEUVER_WORDS[base]?.[lang] ?? MANEUVER_WORDS.unknown[lang]
+  const isZh = lang === 'zh-Hans' || lang === 'zh-Hant'
+  if (lang === 'ko') {
+    const short =
+      base === 'slight_left' ? '왼쪽' : base === 'slight_right' ? '오른쪽' : base === 'sharp_left' ? '급좌회전' : base === 'sharp_right' ? '급우회전' : base === 'uturn' ? '유턴' : word
+    return `${short} 준비`
+  }
+  if (lang === 'en') {
+    if (base === 'right') return 'Prepare right'
+    if (base === 'left') return 'Prepare left'
+    if (base === 'uturn') return 'Prepare U-turn'
+    return word
+  }
+  if (isZh) return `${lang === 'zh-Hans' ? '准备' : '準備'}${word}`
+  return `${word}準備`
+}
+
+/**
  * v1.0.0(#8) — 단계형 회전 거리 표기: ≥100m 10m · 30~100m 5m · 10~30m 2m · <10m 1m.
  *  10m 미만은 1m 단위 정수(행동 문구는 approachParts 가 here/imminent 로 처리).
  */
@@ -221,6 +244,8 @@ export function approachParts(
   lang: Lang3,
   phase: ApproachPhase = 'approach',
   imperial = false,
+  /** v1.1.0 TTC 회전 단계 — null/undefined 면 v1.0.0 거리 기반 그대로 */
+  ttcStage: 'straight' | 'soon' | 'prepare' | 'now' | null = null,
 ): ApproachParts {
   if (type === 'arrive') return { dir: arriveWord(lang), dist: '' }
   if (type === 'unknown') return { dir: MANEUVER_WORDS.unknown[lang], dist: '' }
@@ -238,8 +263,16 @@ export function approachParts(
   if (phase === 'here' && Number.isFinite(distanceM)) {
     return { dir: hereWord(type, lang), dist: '' }
   }
+  // v1.1.0 — TTC 단계(시간 기준): prepare=`○○ 준비` · soon/now=`곧`(now 의 `여기서` 는 위 here 게이트가 맡는다)
+  if (ttcStage === 'prepare' && Number.isFinite(distanceM)) {
+    return { dir: prepareWord(type, lang), dist: '' }
+  }
+  if (ttcStage === 'soon' || ttcStage === 'now') {
+    const soon = lang === 'ko' ? '곧' : lang === 'en' ? 'Soon' : isZh ? (lang === 'zh-Hans' ? '即将' : '即將') : 'まもなく'
+    return { dir: word, dist: soon }
+  }
   // v0.7.0 — 직전 회전: `곧 우회전`(≤30m, v1.0.0) — 단계형 숫자 + 표현
-  if (distanceM <= MANEUVER_IMMINENT_M) {
+  if (ttcStage == null && distanceM <= MANEUVER_IMMINENT_M) {
     const soon = lang === 'ko' ? '곧' : lang === 'en' ? 'Soon' : isZh ? (lang === 'zh-Hans' ? '即将' : '即將') : 'まもなく'
     return { dir: word, dist: soon }
   }

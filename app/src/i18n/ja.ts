@@ -235,4 +235,17 @@ export const ja: Record<MessageKey, string> = {
   menuSwitchCloser: 'より近いトイレ',
   switchConfirmHint: 'タップ: {name} {dist}へ切替 · ダブルタップ: キャンセル',
   menuArriveConfirm: '到着確認',
+  // v1.1.0 — 포켓 모드·복귀 재동기화·RUN 남은 초 (5개 국어)
+  pocketMode: 'ポケットモード',
+  pocketKeepScreenOn: 'スマホの画面をオンに',
+  pocketScreenOffDelay: '画面オフで案内遅延',
+  pocketResyncing: '位置を再確認中',
+  pocketHoldToUnlock: '長押しでロック解除',
+  pocketExit: 'ポケットモードをオフ',
+  pocketRelock: 'もう一度ロック',
+  pocketHonestNote: '画面をオフにすると案内が止まります。オンにしたままメガネで案内します。',
+  pocketWakeLockOn: '画面スリープ防止 オン',
+  pocketWakeLockUnsupported: '画面スリープ防止 非対応。画面をオフにしないでください。',
+  runSecLeft: '残り{sec}秒',
+
 }
