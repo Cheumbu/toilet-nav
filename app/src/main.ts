@@ -11,6 +11,7 @@
 import { waitForEvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { APP_VERSION, COMPASS_MAX_AUTO_RETRIES, DEFAULT_FEATURE_FLAGS, POCKET_HIDDEN_GRACE_MS } from './config.ts'
 import { CompassSettingsStore } from './core/heading/compass-settings.ts'
+import { FlowDepthSettingsStore } from './core/flow-depth-settings.ts'
 import { createCompassSensor, shouldAutoDisableCompass, type CompassSensor, type CompassSensorState } from './companion/compass-sensor.ts'
 import { PocketSession, createDomPocketOverlay, type PocketOverlayPort } from './companion/pocket-mode.ts'
 import { ScreenWakeLockManager } from './companion/wake-lock.ts'
@@ -95,6 +96,8 @@ export async function bootG2(): Promise<void> {
   const roadSettings = new RoadSettingsStore(null)
   // v0.9.0 — 폰 나침반 opt-in 설정(기본 OFF) · Android deviceorientationabsolute 단독 어댑터
   const compassSettings = new CompassSettingsStore(null)
+  // v1.2.0 — 폰 설정 `입체 지도(2.5D)` 토글(기본 ON) — OFF 면 v1.1.3 평면 E-70 복귀
+  const flowDepthSettings = new FlowDepthSettingsStore(null)
   const compassSensorRef: { current: CompassSensor | null } = { current: null }
   const offlineRoads = createOfflineRoadPackStore()
   const loader = new ToiletDataLoader({ cache: createLayerCache(), offlineStore: offlineRoads })
@@ -142,6 +145,13 @@ export async function bootG2(): Promise<void> {
           maxRetries: compassSensorRef.current?.stats.maxRetries ?? COMPASS_MAX_AUTO_RETRIES,
           stats: compassSensorRef.current?.stats ?? null,
         },
+    },
+    // v1.2.0 — 폰 설정 `지도 표시` 섹션(입체 지도 2.5D 토글 · 기본 ON)
+    flowDepth: {
+      settings: flowDepthSettings,
+      lang: effectiveLang,
+      available: DEFAULT_FEATURE_FLAGS.flowDepthAdaptive === true,
+      onToggle: (enabled) => setFlowDepthToggle(enabled),
     },
     routing: {
       settings: routingSettings,
@@ -247,6 +257,14 @@ export async function bootG2(): Promise<void> {
     diagRef.current?.refreshHeading()
   }
 
+  /** v1.2.0 — `입체 지도(2.5D)` 토글: 설정 저장 + 안경 플러그인에 즉시 반영(1탭 OFF → 평면 E-70 복귀) */
+  const setFlowDepthToggle = (enabled: boolean): void => {
+    const on = enabled === true && DEFAULT_FEATURE_FLAGS.flowDepthAdaptive === true
+    void flowDepthSettings.setEnabled(on)
+    pluginRef.current?.setFlowDepthEnabled(on)
+    diagRef.current?.refreshFlowDepth()
+  }
+
   /** 폰 화면 전체를 현재 언어로 다시 그린다(진단·도보 경로 설정·오프라인 도로 팩·피드백 링크·오류 안내) */
   const remountDiag = (): void => {
     if (!root) return
@@ -344,6 +362,7 @@ export async function bootG2(): Promise<void> {
   routingSettings.attachStorage(bridge as unknown as { setLocalStorage?(k: string, v: string): Promise<boolean>; getLocalStorage?(k: string): Promise<string> })
   roadSettings.attachStorage(bridge as unknown as { setLocalStorage?(k: string, v: string): Promise<boolean>; getLocalStorage?(k: string): Promise<string> })
   compassSettings.attachStorage(bridge as unknown as { setLocalStorage?(k: string, v: string): Promise<boolean>; getLocalStorage?(k: string): Promise<string> })
+  flowDepthSettings.attachStorage(bridge as unknown as { setLocalStorage?(k: string, v: string): Promise<boolean>; getLocalStorage?(k: string): Promise<string> })
   // v0.6.1 — 브리지 확보 뒤 저장된 언어 선택을 읽어 우선 적용(없거나 'auto' 면 시스템 로케일 유지)
   langStoreDeps.bridge = bridge as unknown as typeof langStoreDeps.bridge
   try {
@@ -377,9 +396,16 @@ export async function bootG2(): Promise<void> {
     state.bootErrors.push(`compass-settings: ${errorText(e)}`)
     publish()
   }
+  try {
+    await flowDepthSettings.load()
+  } catch (e) {
+    state.bootErrors.push(`flow-depth-settings: ${errorText(e)}`)
+    publish()
+  }
   diagRef.current?.refreshRouting()
   diagRef.current?.refreshRoadPacks()
   diagRef.current?.refreshHeading()
+  diagRef.current?.refreshFlowDepth()
 
   try {
     const langTag = uiLang
@@ -397,6 +423,8 @@ export async function bootG2(): Promise<void> {
             : null,
         ),
       onCompassConsent: () => setCompassToggle(true),
+      // v1.2.0 — 폰 설정 `입체 지도(2.5D)` 토글(기본 ON · OFF 면 v1.1.3 평면 E-70 경로 그대로)
+      flowDepthEnabled: () => flowDepthSettings.enabled,
       // v1.1.0(pocketModeV1) — 안내 시작 시 포켓 모드 자동 진입 · 종료 시 해제(Wake Lock 도 함께)
       onNavigationActivity: (active) => {
         if (active) pocketSession.startNavigation()

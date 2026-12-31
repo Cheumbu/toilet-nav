@@ -68,6 +68,11 @@ export interface PluginDiag {
   compassCalibrationHint: boolean
   /** 나침반 관측 주입 개정(locationSeq 와 별도) */
   compassHeadingRevision: number
+  /** v1.2.0 — 적응형 2.5D 약도(FlowDepth) 상태·렌더러·사용 여부 */
+  flowDepthMode?: string
+  flowDepthEffectiveMode?: string
+  flowDepthRenderer?: string
+  flowDepthEnabled?: boolean
   data: 'pending' | 'ok' | 'empty' | 'error' | 'skipped'
   dataFacilities: number
   dataDetail: string

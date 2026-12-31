@@ -297,6 +297,18 @@ export interface FeatureFlags {
   // ------------------------------------------------------------------ v1.1.2 E-70 Camera Anchor Hybrid
   /** v1.1.2 — 경로 약도 카메라 앵커(첫 프레임 가운데 → 신뢰 이동 뒤 단계적으로 0.7 전방 앵커 · 회전축 self). false → v1.1.1 중간 중심 동작. `sketchLookAheadV1` 과 조합하지 않는다 */
   routeCameraAnchorV1: boolean
+
+  // ------------------------------------------------------------------ v1.2.0 G2 FlowDepth Adaptive (F2, k=0.40) — 적응형 2.5D 약도
+  /** v1.2.0 최상위 플래그 — 적응형 2.5D(완만 원근 + 수직 [WC] 비콘 + 선택 블록 + 상태 전환). false → v1.1.3 평면 E-70 경로 그대로(바이트 동일) */
+  flowDepthAdaptive: boolean
+  /** 하위 롤백 — 완만 원근 투영(k=0.40). false → 원근 없이 평면 E 렌더(수직 핀·테이퍼 리본 유지) */
+  perspectiveProjection: boolean
+  /** 하위 롤백 — 수직 [WC] 비콘 핀. false → 바닥 [WC] 뱃지 */
+  verticalWCBeacon: boolean
+  /** 하위 롤백 — 선택 솔리드 블록(최대 3개). false → 입체 블록 없음 */
+  selectiveExtrusion: boolean
+  /** 하위 롤백 — 자동 모드 전환. false → 항상 WALK(F2) 고정 */
+  automaticModeSwitch: boolean
 }
 export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   largeArrow: true,
@@ -338,6 +350,12 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   sketchPreRenderV1: false,
   // v1.1.2 E-70 — 기본 ON(롤백 플래그)
   routeCameraAnchorV1: true,
+  // v1.2.0 G2 FlowDepth Adaptive — 기본 ON(폰 설정 토글로 1탭 OFF → v1.1.3 평면 E-70 복귀)
+  flowDepthAdaptive: true,
+  perspectiveProjection: true,
+  verticalWCBeacon: true,
+  selectiveExtrusion: true,
+  automaticModeSwitch: true,
 }
 
 /** Arrival thresholds — never claims "at the entrance"; shows "Arrived · look around" */
@@ -349,7 +367,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '1.1.3'
+export const APP_VERSION = '1.2.0'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -916,3 +934,63 @@ export const ROUTE_SKETCH_ANCHOR_TOP_PX = 12
 export const ROUTE_SKETCH_ANCHOR_BANNER_TOP_PX = 33
 /** self-앵커 최소 축척의 올림 단위(m) */
 export const ROUTE_SKETCH_ANCHOR_SPAN_STEP_M = 50
+
+// =========================================================================== v1.2.0 G2 FlowDepth Adaptive (F2, k=0.40)
+/**
+ * F2 완만 원근 투영 파라미터 — 4인 회의 확정값(k=0.40 · s0=1.10 · yBot=132)에
+ * ty=12 를 적용해 야간 목적지 핀이 상단 y=6 한계선에 붙던 문제를 해결한다(상단 안전 여백 확보).
+ * 소실점 y = ty − (H−ty)/k = 12 − 132/0.4 = −318 (화면 위 외부).
+ */
+export const FLOW_DEPTH_TILT = { yBot: 132, ty: 12, k: 0.4, s0: 1.1 } as const
+/** 수직 [WC] 비콘 꼭대기 뱃지의 상단 최소 안전 여백(px) */
+export const FLOW_DEPTH_SAFE_TOP_PX = 6
+export const FLOW_DEPTH_POLE_MIN_PX = 6
+export const FLOW_DEPTH_POLE_MAX_PX = 18
+/** 꼭대기 [WC] 뱃지 — 기존 drawWcBadge(19×13) 규격을 그대로 쓴다 */
+export const FLOW_DEPTH_PIN_BADGE_W = 19
+export const FLOW_DEPTH_PIN_BADGE_H = 12
+/** 선택 솔리드 블록 — 최대 3개, 높이 3~4px (면적→높이 환산 금지) */
+export const FLOW_DEPTH_MAX_BLOCKS = 3
+export const FLOW_DEPTH_BLOCK_H_MIN = 3
+export const FLOW_DEPTH_BLOCK_H_MAX = 4
+/** 보호 반경(px) — self 8 · 회전 지점 6 · 목적지 접지점 7 */
+export const FLOW_DEPTH_PROTECT_RADII = { self: 8, turn: 6, targetFoot: 7 } as const
+/** 테이퍼 경로 리본 — 가까운 쪽 5px → 먼 쪽 3px · 중심선 3px·밝기 15 · 외곽 밝기 10 */
+export const FLOW_DEPTH_RIBBON_W_NEAR = 5
+export const FLOW_DEPTH_RIBBON_W_FAR = 3
+export const FLOW_DEPTH_RIBBON_CORE_PX = 3
+export const FLOW_DEPTH_RIBBON_OUTER_V = 10
+export const FLOW_DEPTH_RIBBON_CORE_V = 15
+export const FLOW_DEPTH_E_CHEVRON_SPACING_PX = 27
+export const FLOW_DEPTH_E_CHEVRON_FIRST_PX = 18
+export const FLOW_DEPTH_F2_CHEVRON_SPACING_PX = 20
+export const FLOW_DEPTH_F2_CHEVRON_FIRST_PX = 14
+/** 원근 모드 거리 틱(m) — 축척바 대신 수평 거리 틱을 그린다 */
+export const FLOW_DEPTH_TICK_METERS = [25, 50] as const
+
+// 상태 머신(전환 애니메이션 금지 · 추가 BLE 프레임 0)
+/** OVERVIEW 진입 — 정지 ≤0.35 m/s 가 5초 유지 */
+export const FLOW_DEPTH_STOP_MPS = 0.35
+export const FLOW_DEPTH_STOP_HOLD_MS = 5000
+/** OVERVIEW 해제 — >0.65 m/s 가 2초 유지 */
+export const FLOW_DEPTH_STOP_RELEASE_MPS = 0.65
+export const FLOW_DEPTH_STOP_RELEASE_HOLD_MS = 2000
+/** PRECISION — 다음 회전 ≤30m 진입 · >40m 해제 */
+export const FLOW_DEPTH_PRECISION_TURN_M = 30
+export const FLOW_DEPTH_PRECISION_TURN_RELEASE_M = 40
+/** PRECISION — 빠른 걸음 ≥1.9 m/s 진입 즉시 · <1.6 m/s 5초 해제 */
+export const FLOW_DEPTH_FAST_ENTER_MPS = 1.9
+export const FLOW_DEPTH_FAST_RELEASE_MPS = 1.6
+export const FLOW_DEPTH_FAST_RELEASE_HOLD_MS = 5000
+/** PRECISION — 복잡한 골목(도로/골목 밀도 · 100m 당 개수) 진입/해제 히스테리시스 */
+export const FLOW_DEPTH_ALLEY_DENSITY_ENTER = 8
+export const FLOW_DEPTH_ALLEY_DENSITY_EXIT = 6
+/** RUN — ≥2.5 m/s 2초 진입 · <2.1 m/s 5초 해제 */
+export const FLOW_DEPTH_RUN_ENTER_MPS = 2.5
+export const FLOW_DEPTH_RUN_ENTER_HOLD_MS = 2000
+export const FLOW_DEPTH_RUN_RELEASE_MPS = 2.1
+export const FLOW_DEPTH_RUN_RELEASE_HOLD_MS = 5000
+/** 일반 모드 최소 체류(ms) — 상위 우선순위(RUN·PRECISION) 진입은 즉시 */
+export const FLOW_DEPTH_MIN_DWELL_MS = 3000
+/** 폰 설정 토글 저장 키 — '0' 이면 OFF(v1.1.3 평면 E-70 복귀), 없거나 그 밖이면 기본 ON */
+export const FLOW_DEPTH_ENABLED_STORAGE_KEY = 'tn.flowDepthAdaptive.v1'

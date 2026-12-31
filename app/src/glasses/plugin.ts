@@ -162,7 +162,16 @@ import {
   straightRequestingStateLines,
   type RouteNoticeKind,
 } from './route-view.ts'
-import { renderSketchGray4, sketchRawBytes } from './sketch.ts'
+import { renderSketchGray4 } from './sketch.ts'
+import { flowDepthRawBytes, renderFlowDepthFrame } from './flow-depth.ts'
+import {
+  FlowDepthModeMachine,
+  alleyDensityPer100m,
+  flowDepthRendererKind,
+  resolveFlowDepthMode,
+  type FlowDepthFlagSubset,
+  type FlowDepthMode,
+} from '../core/navigation/flow-depth-mode.ts'
 import { directionCardKey, directionCardRawBytes } from './direction-view.ts'
 import { resolveMoveInteraction, type MoveInteractionModel, type MoveViewMode } from './move-interaction.ts'
 import { guardText } from './text-guard.ts'
@@ -319,6 +328,8 @@ export interface ToiletPluginDeps {
   onCompassConsent?: () => void
   /** v1.0.0(#13) — 진동·TTS 기능 탐지 환경 덮어쓰기(테스트용) */
   voiceHapticEnv?: Record<string, unknown> | null
+  /** v1.2.0 — 폰 설정 `입체 지도(2.5D)` 토글 조회(없으면 ON) */
+  flowDepthEnabled?: () => boolean
   /**
    * v1.1.0(pocketModeV1) — 안경 안내 활성 상태(이동 화면 · 도착 전)가 바뀔 때 알린다.
    * main.ts 의 포켓 세션이 이 값으로 자동 진입·종료·Wake Lock 획득/해제를 결정한다.
@@ -706,6 +717,10 @@ export class ToiletGlassesPlugin {
   private speedReliable = false
   /** v1.1.2 (E-70) — 경로 약도 카메라 앵커 상태 머신(0.5 첫 프레임 → 신뢰 이동 → 0.6 → 0.7 전방 앵커) */
   private routeCameraAnchor = new RouteCameraAnchor()
+  /** v1.2.0 G2 FlowDepth Adaptive (F2, k=0.40) — 적응형 2.5D 상태 머신·현재 모드 */
+  private flowDepthMachine = new FlowDepthModeMachine()
+  private flowDepthMode: FlowDepthMode = 'WALK'
+  private flowDepthUserOverride: boolean | null = null
   /** v1.1.0(pocketHiddenPolicyV1) — 안내 활성 알림 상태 · hidden 위험 · 복귀 재동기화 */
   private navActivity = false
   private hiddenRisk = false
@@ -906,6 +921,9 @@ export class ToiletGlassesPlugin {
     this.staleRetryRequestMs = Math.max(1, lf.retryRequestMs ?? STALE_RETRY_REQUEST_MS)
     this.staleProbeTimeoutMs = Math.max(1, lf.probeTimeoutMs ?? STALE_PROBE_TIMEOUT_MS)
     this.flags = { ...DEFAULT_FEATURE_FLAGS, ...(deps.flags ?? {}) }
+    // v1.2.0 — 적응형 2.5D 상태 머신 초기 활성 상태(최상위 플래그 · 폰 토글)
+    this.flowDepthMachine.setEnabled(this.flowDepthActive())
+    this.flowDepthMode = this.flowDepthActive() ? 'WALK' : 'FALLBACK'
     // v1.0.0(#5 autoHeadingFusion) — 변위 벡터 헤딩 기본 ON. 롤백 플래그(autoHeadingFusion=false)면 v0.8.1 처럼 OFF
     this.heading = new HeadingEngine({
       displacementEnabled: this.flags.headingDisplacement === true && this.flags.autoHeadingFusion !== false,
@@ -1141,6 +1159,11 @@ export class ToiletGlassesPlugin {
       cameraAnchorStage: this.flags.routeCameraAnchorV1 === false ? null : this.routeCameraAnchor.stage,
       cameraAnchorRatio: this.flags.routeCameraAnchorV1 === false ? null : this.routeCameraAnchor.ratio,
       cameraAnchorTargetRatio: this.flags.routeCameraAnchorV1 === false ? null : this.routeCameraAnchor.targetRatio,
+      // v1.2.0 — 적응형 2.5D 약도 상태 관찰용
+      flowDepthMode: this.flowDepthMode,
+      flowDepthEffectiveMode: this.flowDepthEffectiveMode(),
+      flowDepthRenderer: flowDepthRendererKind(this.flowDepthEffectiveMode(), this.flowDepthFlags()),
+      flowDepthEnabled: this.flowDepthActive(),
     }
   }
 
@@ -1354,7 +1377,7 @@ export class ToiletGlassesPlugin {
       out.push({ id: CID.dial, name: 'dial', w: DIAL_WIDTH, h: DIAL_HEIGHT, pixels: renderDialGray4(this.dialModel) })
     }
     if (this.sketch) {
-      out.push({ id: CID.sketch, name: 'sketch', w: SKETCH_WIDTH, h: SKETCH_HEIGHT, pixels: renderSketchGray4(this.sketch) })
+      out.push({ id: CID.sketch, name: 'sketch', w: SKETCH_WIDTH, h: SKETCH_HEIGHT, pixels: renderFlowDepthFrame(this.sketch, this.flowDepthEffectiveMode(), this.flowDepthFlags()).px })
     }
     return out
   }
@@ -1390,6 +1413,12 @@ export class ToiletGlassesPlugin {
     this.diag.compassPoseFallbackCount = this.compassFusion.counters.poseFallbacks
     this.diag.compassCalibrationHint = this.compassFusion.calibrationHintAt(this.now().getTime())
     this.diag.compassHeadingRevision = this.heading.compassHeadingRevision
+    // v1.2.0 — 적응형 2.5D 약도 진단
+    const fdMode = this.flowDepthEffectiveMode()
+    this.diag.flowDepthMode = this.flowDepthMode
+    this.diag.flowDepthEffectiveMode = fdMode
+    this.diag.flowDepthRenderer = flowDepthRendererKind(fdMode, this.flowDepthFlags())
+    this.diag.flowDepthEnabled = this.flowDepthActive()
     if (!this.deps.onDiag) return
     try {
       this.deps.onDiag({ ...this.diag, errors: [...this.diag.errors] })
@@ -2249,6 +2278,63 @@ export class ToiletGlassesPlugin {
     this.estimator.setSpeedProfile(this.speedTracker.profile)
   }
 
+  // ------------------------------------------------------------------------- v1.2.0 G2 FlowDepth Adaptive (F2, k=0.40)
+  /** v1.2.0 — 적응형 2.5D 사용 가능(최상위 플래그 AND 폰 토글) */
+  private flowDepthActive(): boolean {
+    if (this.flags.flowDepthAdaptive === false) return false
+    if (this.flowDepthUserOverride != null) return this.flowDepthUserOverride
+    if (typeof this.deps.flowDepthEnabled === 'function') return this.deps.flowDepthEnabled() !== false
+    return true
+  }
+
+  /** v1.2.0 — 하위 롤백 플래그 묶음(렌더러 선택용) */
+  private flowDepthFlags(): FlowDepthFlagSubset {
+    return {
+      flowDepthAdaptive: this.flowDepthActive(),
+      perspectiveProjection: this.flags.perspectiveProjection !== false,
+      verticalWCBeacon: this.flags.verticalWCBeacon !== false,
+      selectiveExtrusion: this.flags.selectiveExtrusion !== false,
+      automaticModeSwitch: this.flags.automaticModeSwitch !== false,
+    }
+  }
+
+  /** v1.2.0 — 이번 약도 프레임에 쓸 실제 모드(자동 전환 롤백 반영) */
+  private flowDepthEffectiveMode(): FlowDepthMode {
+    return resolveFlowDepthMode(this.flowDepthMode, this.flowDepthFlags())
+  }
+
+  /** v1.2.0 — 폰 설정 토글(1탭 OFF → v1.1.3 평면 E-70 복귀). 즉시 반영하고 이동 중이면 다음 예약 약도를 다시 잡는다 */
+  setFlowDepthEnabled(enabled: boolean): void {
+    this.flowDepthUserOverride = enabled !== false
+    this.flowDepthMachine.setEnabled(this.flowDepthActive())
+    this.flowDepthMode = this.flowDepthActive() ? 'WALK' : 'FALLBACK'
+    this.publishDiag()
+    if (this.view === 'move' && this.created) void this.renderPage()
+  }
+
+  /** v1.2.0 — 속도·다음 회전 거리·도로/골목 밀도로 적응 모드를 갱신한다(추가 BLE 프레임 0 — 다음 예약 약도가 새 모드를 그린다) */
+  private updateFlowDepthMode(nowMs: number): void {
+    const on = this.flowDepthActive()
+    this.flowDepthMachine.setEnabled(on)
+    if (!on) {
+      this.flowDepthMode = 'FALLBACK'
+      return
+    }
+    if (this.flags.automaticModeSwitch === false) {
+      this.flowDepthMode = 'WALK'
+      return
+    }
+    const isRoute = this.moveMode === 'route' && this.routeState != null
+    const dist = isRoute ? this.routeState!.distanceToNextStepM : null
+    const speed = this.speedReliable && this.speedMps != null && Number.isFinite(this.speedMps) ? this.speedMps : null
+    this.flowDepthMode = this.flowDepthMachine.update({
+      nowMs,
+      speedMps: speed,
+      distanceToNextTurnM: dist,
+      alleyDensity: alleyDensityPer100m(this.sketch),
+    })
+  }
+
   /** v1.1.0 — 지금 안내가 활성(이동 화면 · 도착 전)인가 — 포켓 모드 자동 진입·hidden 정책의 기준 */
   navigationActive(): boolean {
     if (this.stopped) return false
@@ -2525,6 +2611,7 @@ export class ToiletGlassesPlugin {
       // v1.1.2 (E-70) — 카메라 앵커 상태 머신: 신뢰 이동·정지 타이머만 갱신한다(화면 단계는 실제 전송 뒤에만 오른다)
       this.updateRouteCameraAnchor(snap, nowMs)
       this.updateSketchForSnapshot(snap, opts)
+      this.updateFlowDepthMode(nowMs)
       // v0.8.1 — 중요 회전 이벤트(다음 회전 변경 · `곧→여기서` · 이탈/재탐색 상태 변경)는 긴급 다이얼 갱신
       if (prevSnap && prevSnap.nextStepIndex !== snap.nextStepIndex) this.dialUrgentPending = true
       if (prevSnap && prevSnap.maneuverPhase !== snap.maneuverPhase && snap.maneuverPhase === 'here') this.dialUrgentPending = true
@@ -2560,6 +2647,7 @@ export class ToiletGlassesPlugin {
     snap = this.engine.updateStraight({ est, directDistanceM: direct, headingDeg: heading, headingMode, headingConfidence, nowMs })
     this.navSnapshot = snap
     this.updateSketchForSnapshot(snap, opts)
+    this.updateFlowDepthMode(nowMs)
     if (this.flags.urgentSketch !== false) this.noteSketchHeadingTurn(nowMs)
     this.voiceTransitions(snap, prevSnap)
     this.syncNavigationActivity()
@@ -3479,6 +3567,9 @@ export class ToiletGlassesPlugin {
     this.voice.reset()
     this.speedTracker.reset('WALK')
     this.speedSampler.reset()
+    // v1.2.0 — 적응형 2.5D 상태 초기화
+    this.flowDepthMachine.reset()
+    this.flowDepthMode = this.flowDepthActive() ? 'WALK' : 'FALLBACK'
     // v1.1.2 (E-70) — 세션 종료 — 카메라 앵커 초기화
     this.routeCameraAnchor.reset()
     this.speedMps = null
@@ -5049,7 +5140,11 @@ export class ToiletGlassesPlugin {
       // v0.9.2(D-07) — 이탈 배너 문구까지 키에 포함한다(이탈 중 방향 카드 = 상단 배너 + 축소 화살표)
       return `${directionCardKey(this.dialModel, im.w, im.h, this.offRouteBannerText())}|${im.x},${im.y},${im.w},${im.h}`
     }
-    return `${this.sketchKey}|${im.x},${im.y},${im.w},${im.h}`
+    // v1.2.0 — 적응형 2.5D 모드·렌더러도 키에 넣는다(같은 기준점에서도 모드가 바뀌면 다음 예약 프레임이 새 모드를 그린다)
+    const fdFlags = this.flowDepthFlags()
+    const fdMode = resolveFlowDepthMode(this.flowDepthMode, fdFlags)
+    const fdTok = `|fd:${fdMode}:${flowDepthRendererKind(fdMode, fdFlags)}${fdFlags.verticalWCBeacon === false ? ':g' : ''}${fdFlags.selectiveExtrusion === false ? ':nb' : ''}`
+    return `${this.sketchKey}|${im.x},${im.y},${im.w},${im.h}${fdTok}`
   }
 
   /** Fast 티어 보류 뒤 실행기 깨우기 */
@@ -5109,8 +5204,11 @@ export class ToiletGlassesPlugin {
           })
         } else {
           const model = this.sketch
+          // v1.2.0 — 적응형 2.5D: 대기 시점의 모드·플래그를 캡처한다
+          const fdMode = this.flowDepthEffectiveMode()
+          const fdFlags = this.flowDepthFlags()
           this.queueImage({
-            id: im.id, name: im.name, key, raw: () => sketchRawBytes(model, im.w, im.h), epoch,
+            id: im.id, name: im.name, key, raw: () => flowDepthRawBytes(model, im.w, im.h, fdMode, fdFlags), epoch,
             urgentSketch: urgentKind != null, urgentSketchKind: urgentKind, journeyId,
             // v1.1.2 (E-70) — 실제 경로 약도 프레임만 전송 성공 뒤 카메라 앵커 단계를 진행한다
             sketchFrame: true,

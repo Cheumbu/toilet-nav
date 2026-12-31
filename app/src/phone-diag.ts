@@ -22,6 +22,7 @@ import { mountPhoneRoutingSettings, type PhoneRoutingDeps, type PhoneRoutingView
 import { mountPhoneRoadPacks, type PhoneRoadPacksDeps, type PhoneRoadPacksView } from './phone-road-packs.ts'
 import { mountPhoneCompassProbe, type PhoneCompassProbeDeps, type PhoneCompassProbeView } from './phone-compass-probe.ts'
 import { mountPhoneHeadingSettings, type PhoneHeadingDeps, type PhoneHeadingView } from './phone-heading-settings.ts'
+import { mountPhoneFlowDepthSettings, type PhoneFlowDepthDeps, type PhoneFlowDepthView } from './phone-flow-depth-settings.ts'
 import { diagLang, diagText, type DiagText } from './diag-i18n.ts'
 import { ATTRIBUTION_URL, FEEDBACK_FORM_URL, FEEDBACK_ISSUES_URL, PRIVACY_POLICY_URL } from './config.ts'
 import { LANGUAGE_LABELS } from './i18n/index.ts'
@@ -43,6 +44,8 @@ export interface PhoneDiagOptions {
   compassProbe?: PhoneCompassProbeDeps
   /** v0.9.0 — 폰 설정 `방향` 섹션(나침반 방향 사용 opt-in 토글 · 기본 OFF). 없으면 표시하지 않는다 */
   heading?: PhoneHeadingDeps
+  /** v1.2.0 — 폰 설정 `지도 표시` 섹션(입체 지도 2.5D 토글 · 기본 ON). 없으면 표시하지 않는다 */
+  flowDepth?: PhoneFlowDepthDeps
 }
 
 export interface PhoneDiagView {
@@ -54,6 +57,8 @@ export interface PhoneDiagView {
   refreshRoadPacks(): void
   /** v0.9.0 — `방향` 섹션(나침반 토글·교정 안내)을 다시 그린다. */
   refreshHeading(): void
+  /** v1.2.0 — `지도 표시` 섹션(입체 지도 2.5D 토글)을 다시 그린다. */
+  refreshFlowDepth(): void
   /** v0.6.3 LN-01 — 저장·다운로드 진행 중인가(진행 중이면 언어 변경을 보류한다) */
   isBusy(): boolean
   destroy(): void
@@ -250,6 +255,9 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
   // v0.9.0 — 폰 설정 `방향` 섹션(나침반 방향 사용 토글 · 기본 OFF)
   const headingWrap = opts.heading ? el('div', 'tn-heading-wrap') : null
   let headingView: PhoneHeadingView | null = null
+  // v1.2.0 — 폰 설정 `지도 표시` 섹션(입체 지도 2.5D 토글 · 기본 ON)
+  const flowDepthWrap = opts.flowDepth ? el('div', 'tn-flowdepth-wrap') : null
+  let flowDepthView: PhoneFlowDepthView | null = null
 
   // v0.7.1 F-14 — 안경에서 키 설정 안내(no_key)가 왔을 때 폰 화면 상단 배너 → 아래 [도보 경로] 설정으로 연결
   const keyHelp = el('section', 'tn-keyhelp-banner')
@@ -289,6 +297,10 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
   if (headingWrap) {
     wrap.appendChild(headingWrap)
     headingView = mountPhoneHeadingSettings(headingWrap, opts.heading!)
+  }
+  if (flowDepthWrap) {
+    wrap.appendChild(flowDepthWrap)
+    flowDepthView = mountPhoneFlowDepthSettings(flowDepthWrap, opts.flowDepth!)
   }
   wrap.appendChild(buildFeedback(T))
   root.appendChild(wrap)
@@ -411,6 +423,9 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
     refreshHeading() {
       headingView?.refresh()
     },
+    refreshFlowDepth() {
+      flowDepthView?.refresh()
+    },
     isBusy() {
       return roadBusy || (roadPacksView?.isBusy() ?? false)
     },
@@ -420,6 +435,7 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
       routingView?.destroy()
       roadPacksView?.destroy()
       headingView?.destroy()
+      flowDepthView?.destroy()
       wrap.remove()
     },
   }

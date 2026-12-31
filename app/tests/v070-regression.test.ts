@@ -262,7 +262,8 @@ describe('v0.7.0 플러그인 통합 — fix 당 1회 · O-1 · 도로 재요청
     expect(s.plugin.snapshot().displayedRemainingM!).toBeLessThan(78)
     expect(s.fb.calls.upgrade.length).toBeGreaterThan(upgrades0) // bodyInfo 남은 거리 글자 갱신
     // v1.0.0(#1) 3m 기준 — 4m 지점에서 기준점이 한 번 옮겨졌지만 같은 1e-4 셀(≈9m)이라 약도 키는 그대로(재전송 0)
-    expect(imageCount(s.fb, CID.sketch)).toBe(sketches0)
+    // v1.2.0 — 2 m/s 보행은 빠른 걸음(≥1.9 m/s) → PRECISION 전환: 모드 토큰이 키에 들어가 예약 티어(3초) 1장이 새 모드로 그려진다(추가 프레임 0)
+    expect(imageCount(s.fb, CID.sketch)).toBeLessThanOrEqual(sketches0 + 1)
     expect(s.roadLoads.length).toBe(roads0)
 
     // 12m 전진 — 다음 회전 거리 표시(단계형: 30~100m 5m 단위 → 66m → 65m)가 바뀌어 다이얼 재전송, 약도도 갱신(3m 기준 · 새 셀)
