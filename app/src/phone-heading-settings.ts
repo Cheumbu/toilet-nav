@@ -25,6 +25,9 @@ export interface PhoneHeadingText {
   calibration: string
   privacy: string
   tip: string
+  // v1.1.3(F-02) — 1회성 복구 안내(이전 버전에서 꺼졌을 수 있음 · 자동 ON 복원 금지) + 닫기 버튼
+  notice: string
+  noticeDismiss: string
   // v1.1.1 — 정직한 상태 1줄(5개 국어)
   statusIdle: string
   statusStarting: string
@@ -52,6 +55,8 @@ const KO: PhoneHeadingText = {
   calibration: '폰을 8자 모양으로 움직여 보세요',
   privacy: '나침반 값은 이 폰 안에서만 처리하고 저장·전송하지 않아요.',
   tip: '폰을 앞으로 들고 걸으면 더 정확해요',
+  notice: '이전 버전에서 나침반 설정이 꺼졌을 수 있어요. 필요하면 다시 켜 주세요.',
+  noticeDismiss: '확인',
   statusIdle: 'GPS 방향 사용 중',
   statusStarting: '나침반 신호 확인 중 · 현재 GPS 방향 사용',
   statusActive: '나침반 방향 사용 중',
@@ -77,6 +82,8 @@ const EN: PhoneHeadingText = {
   calibration: 'Move your phone in a figure eight',
   privacy: 'Compass values are processed on this phone only — not saved, not sent.',
   tip: 'Hold your phone in front of you while walking for better accuracy',
+  notice: 'Compass may have been turned off in an earlier version. Turn it back on if you want compass direction.',
+  noticeDismiss: 'OK',
   statusIdle: 'Using GPS heading',
   statusStarting: 'Checking compass signal · Using GPS',
   statusActive: 'Using compass heading',
@@ -102,6 +109,8 @@ const JA: PhoneHeadingText = {
   calibration: 'スマホを8の字に動かしてください',
   privacy: 'コンパスの値はこの端末内でのみ処理し、保存・送信しません。',
   tip: 'スマホを前に持って歩くとより正確になります',
+  notice: '以前のバージョンでコンパス設定がオフになった可能性があります。必要ならもう一度オンにしてください。',
+  noticeDismiss: 'OK',
   statusIdle: 'GPSによる進行方向を使用中',
   statusStarting: 'コンパス信号を確認中・GPSを使用中',
   statusActive: 'コンパスによる方位を使用中',
@@ -127,6 +136,8 @@ const ZH_HANS: PhoneHeadingText = {
   calibration: '请将手机按8字形移动',
   privacy: '指南针数值仅在本机处理，不保存、不上传。',
   tip: '走路时把手机拿在前面会更准确',
+  notice: '之前的版本可能已关闭指南针设置。如需使用指南针方向，请重新开启。',
+  noticeDismiss: '知道了',
   statusIdle: '正在使用GPS方向',
   statusStarting: '正在检查指南针信号 · 使用GPS',
   statusActive: '正在使用指南针方向',
@@ -152,6 +163,8 @@ const ZH_HANT: PhoneHeadingText = {
   calibration: '請將手機按8字形移動',
   privacy: '指南針數值僅在本機處理，不儲存、不上傳。',
   tip: '走路時把手機拿在前面會更準確',
+  notice: '先前的版本可能已關閉指南針設定。如需使用指南針方向，請重新開啟。',
+  noticeDismiss: '知道了',
   statusIdle: '正在使用GPS方向',
   statusStarting: '正在檢查指南針訊號 · 使用GPS',
   statusActive: '正在使用指南針方向',
@@ -198,6 +211,8 @@ export interface PhoneHeadingDeps {
   available?: boolean
   /** 토글 변경 — 체크 제스처 핸들러 안에서 동기 호출(main 이 센서 start/stop) */
   onToggle?: (enabled: boolean) => void
+  /** v1.1.3(F-02) — 1회성 복구 안내의 `확인` 을 눌렀을 때(저장은 호출자 몫) */
+  onDismissNotice?: () => void
   /** 센서 상태·교정 안내 조회 */
   getStatus?: () => PhoneHeadingStatus
 }
@@ -259,6 +274,16 @@ export function mountPhoneHeadingSettings(container: HTMLElement, deps: PhoneHea
   root.setAttribute('aria-label', T.title)
   const title = el('h2', 'tn-heading-title', T.title)
 
+  // v1.1.3(F-02) — 1회성 복구 안내(꺼짐 + 아직 닫거나 다시 켜지 않았을 때만) · 44px 닫기 버튼
+  const noticeBox = el('div', 'tn-heading-recovery')
+  noticeBox.setAttribute('role', 'status')
+  noticeBox.hidden = true
+  const noticeText = el('p', 'tn-heading-recovery-text', T.notice)
+  const noticeDismiss = el('button', 'tn-heading-recovery-dismiss', T.noticeDismiss)
+  noticeDismiss.type = 'button'
+  noticeDismiss.setAttribute('aria-label', T.noticeDismiss)
+  noticeBox.append(noticeText, noticeDismiss)
+
   const row = el('div', 'tn-heading-toggle-row')
   const label = el('label', 'tn-heading-toggle-label')
   const box = el('input', 'tn-heading-toggle')
@@ -286,7 +311,7 @@ export function mountPhoneHeadingSettings(container: HTMLElement, deps: PhoneHea
   const privacy = el('p', 'tn-heading-note tn-heading-privacy', T.privacy)
 
   row.append(label, desc, battery, tip, status, diagLine, fallback, calibration, privacy)
-  root.append(title, row)
+  root.append(title, noticeBox, row)
   container.appendChild(root)
 
   function refresh(): void {
@@ -295,6 +320,8 @@ export function mountPhoneHeadingSettings(container: HTMLElement, deps: PhoneHea
     box.checked = enabled
     box.disabled = !available
     const st = deps.getStatus?.() ?? {}
+    // v1.1.3(F-02) — 설정이 꺼져 있고 아직 닫거나 다시 켜지 않았으면 1회성 복구 안내를 보여 준다
+    noticeBox.hidden = !(enabled === false && deps.settings.recoveryNoticeDone !== true)
     const sensorState = st.sensorState ?? null
     const unavailable = sensorState != null && UNAVAILABLE_STATES.includes(sensorState)
     fallback.hidden = !(unavailable && !enabled)
@@ -316,6 +343,11 @@ export function mountPhoneHeadingSettings(container: HTMLElement, deps: PhoneHea
     if (box.disabled) return
     const next = box.checked === true
     deps.onToggle?.(next)
+    refresh()
+  })
+
+  noticeDismiss.addEventListener('click', () => {
+    deps.onDismissNotice?.()
     refresh()
   })
 

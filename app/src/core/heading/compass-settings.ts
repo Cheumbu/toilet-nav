@@ -7,7 +7,7 @@
  *    메모리 fallback. `RoutingSettingsStore` 와 같은 패턴.
  *  - 기본값은 언제나 OFF — 앱 시작·복귀만으로는 켜지지 않는다(사용자가 토글을 켜는 제스처에서만).
  */
-import { COMPASS_ENABLED_STORAGE_KEY } from '../../config.ts'
+import { COMPASS_ENABLED_STORAGE_KEY, COMPASS_RECOVERY_NOTICE_STORAGE_KEY } from '../../config.ts'
 
 export interface CompassStorageLike {
   kind?: 'memory' | 'host'
@@ -16,6 +16,8 @@ export interface CompassStorageLike {
 }
 
 export const COMPASS_STORAGE_KEY = COMPASS_ENABLED_STORAGE_KEY
+/** v1.1.3(F-02) — 1회성 복구 안내를 이미 닫았거나 다시 켰는가('1' = 완료) */
+export const COMPASS_RECOVERY_NOTICE_KEY = COMPASS_RECOVERY_NOTICE_STORAGE_KEY
 
 /** 메모리 저장소(테스트·host 미지원 환경) */
 export function createMemoryCompassStorage(): CompassStorageLike & { dump(): Record<string, string> } {
@@ -42,6 +44,8 @@ export class CompassSettingsStore {
   private _loaded = false
   private _revision = 0
   private hostWriteFailed = false
+  /** v1.1.3(F-02) — 1회성 나침반 복구 안내 완료 여부(기본 false → 꺼짐 상태에서 한 번 보여 준다) */
+  private _recoveryNoticeDone = false
 
   constructor(storage?: CompassStorageLike | null) {
     this.storage = storage ?? null
@@ -103,6 +107,11 @@ export class CompassSettingsStore {
     return this._loaded
   }
 
+  /** v1.1.3(F-02) — 1회성 나침반 복구 안내를 이미 닫았거나 다시 켰는가 */
+  get recoveryNoticeDone(): boolean {
+    return this._recoveryNoticeDone
+  }
+
   get storageKind(): 'host' | 'memory' | 'failed' {
     if (this.hostWriteFailed) return 'failed'
     return this.hasHost() ? 'host' : 'memory'
@@ -113,6 +122,8 @@ export class CompassSettingsStore {
     this.hostWriteFailed = false
     const raw = (await this.read(COMPASS_STORAGE_KEY)).trim()
     this._enabled = raw === '1'
+    const notice = (await this.read(COMPASS_RECOVERY_NOTICE_KEY)).trim()
+    this._recoveryNoticeDone = notice === '1'
     this._loaded = true
     this._revision++
   }
@@ -122,6 +133,22 @@ export class CompassSettingsStore {
     const next = on === true
     this._enabled = next
     this._revision++
-    return this.write(COMPASS_STORAGE_KEY, next ? '1' : '')
+    if (next) {
+      // v1.1.3(F-02) — 사용자가 다시 켰으면 1회성 복구 안내는 자동으로 지워진다
+      this._recoveryNoticeDone = true
+    }
+    const ok = await this.write(COMPASS_STORAGE_KEY, next ? '1' : '')
+    if (next) await this.write(COMPASS_RECOVERY_NOTICE_KEY, '1')
+    return ok
+  }
+
+  /**
+   * v1.1.3(F-02) — 1회성 복구 안내를 사용자가 닫았다(다시 보여 주지 않는다).
+   *  자동 ON 복원은 하지 않는다 — 설정은 꺼진 그대로 둔다.
+   */
+  async dismissRecoveryNotice(): Promise<boolean> {
+    this._recoveryNoticeDone = true
+    this._revision++
+    return this.write(COMPASS_RECOVERY_NOTICE_KEY, '1')
   }
 }

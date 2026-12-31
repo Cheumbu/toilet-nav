@@ -46,6 +46,10 @@ export interface PocketView {
   hint: string | null
   exitLabel: string | null
   relockLabel: string | null
+  /** v1.1.3(F-01) — 안내 활성 중 수동으로 포켓 모드를 끈 상태 → 다시 켜기 버튼을 보여 준다 */
+  reenter: boolean
+  /** v1.1.3(F-01) — `포켓 모드 다시 켜기` 문구(5개 국어) — reenter=false 면 null */
+  reenterLabel: string | null
   /** 정직 고지 1줄 */
   honestNote: string
   /** Wake Lock 상태 안내(성공/미지원을 있는 그대로) */
@@ -225,6 +229,8 @@ export class PocketSession {
       hint: this._phase === 'locked' ? t(l, 'pocketHoldToUnlock') : null,
       exitLabel: this._phase === 'unlocked' ? t(l, 'pocketExit') : null,
       relockLabel: this._phase === 'unlocked' ? t(l, 'pocketRelock') : null,
+      reenter: this._navigating && this._phase === 'off',
+      reenterLabel: this._navigating && this._phase === 'off' ? t(l, 'pocketReenter') : null,
       honestNote: t(l, 'pocketHonestNote'),
       wakeLockText,
       shiftPx,
@@ -409,6 +415,8 @@ export interface PocketOverlayHandlers {
   onPointerUp: () => void
   onExit: () => void
   onRelock: () => void
+  /** v1.1.3(F-01) — 안내 중 수동 종료 뒤 `포켓 모드 다시 켜기` 버튼 → PocketSession.reenter() */
+  onReenter: () => void
 }
 
 export interface PocketOverlayPort {
@@ -417,6 +425,10 @@ export interface PocketOverlayPort {
 }
 
 export const POCKET_OVERLAY_ID = 'tn-pocket-overlay'
+/** v1.1.3(F-01) — 수동 종료 중에만 보이는 다시 켜기 바(고정 하단 · 버튼 최소 44px) */
+export const POCKET_REENTER_BAR_ID = 'tn-pocket-reenter-bar'
+/** v1.1.3(F-01) — 다시 켜기 버튼 최소 높이(px) */
+export const POCKET_REENTER_BTN_MIN_HEIGHT_PX = 48
 
 /**
  * 폰 WebView 위에 덮는 OLED 순수 검정 오버레이.
@@ -435,6 +447,8 @@ export function createDomPocketOverlay(doc: Document, handlers: PocketOverlayHan
   let actionsEl: HTMLElement | null = null
   let exitBtn: HTMLButtonElement | null = null
   let relockBtn: HTMLButtonElement | null = null
+  let reenterBar: HTMLElement | null = null
+  let reenterBtn: HTMLButtonElement | null = null
 
   const ensure = (): void => {
     if (root) return
@@ -507,13 +521,49 @@ export function createDomPocketOverlay(doc: Document, handlers: PocketOverlayHan
     const host = doc.body ?? doc.documentElement
     host.appendChild(el)
     root = el
+
+    // v1.1.3(F-01) — 안내 활성 중 수동 종료(exitManual)일 때만 보이는 고정 하단 바.
+    //  전체 화면 검정 오버레이(root)와 분리되어 있어 폰의 일반 화면(설정·지도)을 가리지 않는다.
+    reenterBar = doc.createElement('div')
+    reenterBar.id = POCKET_REENTER_BAR_ID
+    reenterBar.style.cssText = [
+      'position:fixed', 'left:0', 'right:0', 'bottom:0',
+      'z-index:2147482999', 'display:none',
+      'justify-content:center', 'align-items:center',
+      'padding:10px 14px calc(10px + env(safe-area-inset-bottom, 0px))',
+      'background:#141618', 'border-top:1px solid #64707f',
+      'box-sizing:border-box',
+    ].join(';')
+    reenterBtn = doc.createElement('button')
+    reenterBtn.type = 'button'
+    reenterBtn.id = 'tn-pocket-reenter-btn'
+    reenterBtn.setAttribute('aria-label', 'pocket reenter')
+    reenterBtn.style.cssText = [
+      `min-height:${POCKET_REENTER_BTN_MIN_HEIGHT_PX}px`,
+      'width:100%', 'max-width:420px', 'padding:12px 16px',
+      'border-radius:12px', 'border:1px solid #93c5fd',
+      'background:#37424f', 'color:#f2f4f7',
+      'font-size:15px', 'font-weight:700',
+      'font-family:system-ui,-apple-system,"Noto Sans KR",sans-serif',
+    ].join(';')
+    reenterBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      handlers.onReenter()
+    })
+    reenterBar.appendChild(reenterBtn)
+    host.appendChild(reenterBar)
   }
 
   return {
     render(view: PocketView): void {
       ensure()
       if (!root || !content) return
+      const showReenter = view.reenter === true
       root.style.display = view.visible ? 'flex' : 'none'
+      if (reenterBar && reenterBtn) {
+        reenterBar.style.display = showReenter ? 'flex' : 'none'
+        reenterBtn.textContent = view.reenterLabel ?? ''
+      }
       if (!view.visible) return
       root.style.background = view.bg
       content.style.transform = `translate(${view.shiftPx}px, 0)`
@@ -540,8 +590,11 @@ export function createDomPocketOverlay(doc: Document, handlers: PocketOverlayHan
     },
     destroy(): void {
       if (root && root.parentNode) root.parentNode.removeChild(root)
+      if (reenterBar && reenterBar.parentNode) reenterBar.parentNode.removeChild(reenterBar)
       root = null
       content = null
+      reenterBar = null
+      reenterBtn = null
     },
   }
 }

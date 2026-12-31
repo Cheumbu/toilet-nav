@@ -398,14 +398,45 @@ describe('v1.1.2 ② RouteCameraAnchor — 짧은 정지는 유지 · 15초 이�
     expect(a.stage).toBe(2)
   })
 
-  it('정지 후 다시 걷기 시작하면(≤0.3 m/s 벗어남) 정지 타이머가 0 으로 돌아간다', () => {
+  it('v1.1.3(F-05) — 정지 중 속도 노이즈(0.31 m/s) 한 번 · speed=null 로는 정지 타이머가 리셋되지 않는다', () => {
+    const a = toForward()
+    for (let t = 4; t <= 13; t++) a.update({ nowMs: t * 1000, ...at(3.9), speedMps: 0.1, reliable: true }) // 10초 정지
+    expect(a.stoppedMs).toBeGreaterThanOrEqual(10_000)
+    // 속도 노이즈 한 번(0.31 m/s · 변위 0.3m) — 리셋되지 않고 앵커 유지
+    a.update({ nowMs: 14_000, ...at(4.2), speedMps: 0.31, reliable: true })
+    expect(a.stoppedMs).toBeGreaterThanOrEqual(10_000)
+    expect(a.isForward).toBe(true)
+    // speed=null 도 정지 누적을 리셋하지 않는다(동결)
+    a.update({ nowMs: 15_000, ...at(4.2), speedMps: null, reliable: true })
+    expect(a.stoppedMs).toBeGreaterThanOrEqual(10_000)
+    expect(a.isForward).toBe(true)
+    // 다시 정지가 이어지면 누적이 이어져 15초에서 가운데 복귀
+    for (let t = 16; t <= 20; t++) a.update({ nowMs: t * 1000, ...at(3.9), speedMps: 0.1, reliable: true })
+    expect(a.isForward).toBe(false)
+  })
+
+  it('v1.1.3(F-05) — 연속 이동 증거 2.5초 또는 정지 지점에서 4m 이상 멀어져야 정지 타이머가 0 이 된다', () => {
     const a = toForward()
     for (let t = 4; t <= 15; t++) a.update({ nowMs: t * 1000, ...at(3.9), speedMps: 0.1, reliable: true }) // 12초 정지
     expect(a.stoppedMs).toBeGreaterThanOrEqual(12_000)
-    expect(a.isForward).toBe(true)
+    // 한 번의 빠른 fix(1.3 m/s · 0.3m 이동)만으로는 리셋되지 않는다
     a.update({ nowMs: 16_000, ...at(4.2), speedMps: 1.3, reliable: true })
+    expect(a.stoppedMs).toBeGreaterThanOrEqual(12_000)
+    expect(a.isForward).toBe(true)
+    // 2초째(증거 2초 · 변위 1.6m) — 아직 창(2.5초) · 변위(4m) 미만
+    a.update({ nowMs: 17_000, ...at(5.5), speedMps: 1.3, reliable: true })
+    expect(a.stoppedMs).toBeGreaterThanOrEqual(12_000)
+    // 3초째 → 연속 이동 증거 3초 ≥ 2.5초 → 정지 타이머 0 · 앵커 유지
+    a.update({ nowMs: 18_000, ...at(6.8), speedMps: 1.3, reliable: true })
     expect(a.stoppedMs).toBe(0)
-    expect(a.isForward).toBe(true) // 앵커 유지
+    expect(a.isForward).toBe(true)
+
+    // 지터 변위 4m 이상 — 연속 증거가 짧아도 재출발로 보고 리셋
+    const b = toForward()
+    for (let t = 4; t <= 15; t++) b.update({ nowMs: t * 1000, ...at(3.9), speedMps: 0.1, reliable: true })
+    b.update({ nowMs: 16_000, ...at(10), speedMps: 1.3, reliable: true }) // 6.1m 이동
+    expect(b.stoppedMs).toBe(0)
+    expect(b.isForward).toBe(true)
   })
 
   it('장시간 정지 ≥15초 → 목표가 가운데로 돌아가고 전송마다 한 단계씩 내려온다 · 재출발은 신뢰 이동을 다시 만족해야', () => {

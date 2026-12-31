@@ -38,7 +38,7 @@ import {
   type CompassFusionInput,
   type CompassFusionSample,
 } from '../src/core/heading/compass-fusion.ts'
-import { COMPASS_STORAGE_KEY, CompassSettingsStore, createMemoryCompassStorage } from '../src/core/heading/compass-settings.ts'
+import { COMPASS_RECOVERY_NOTICE_KEY, COMPASS_STORAGE_KEY, CompassSettingsStore, createMemoryCompassStorage } from '../src/core/heading/compass-settings.ts'
 import {
   createCompassSensor,
   isCompassTerminalState,
@@ -403,9 +403,14 @@ describe('v0.9.0 ① compass-sensor — abs 단독 수용 · plain 전량 차단
     h.sensor.stop()
   })
 
-  it('어댑터는 권한 요청 API · 저장소 · 네트워크를 쓰지 않는다(소스 검사)', () => {
+  it('어댑터는 자동 권한 요청 · 저장소 · 네트워크를 쓰지 않는다(소스 검사)', () => {
     const src = readFileSync(`${root}/src/companion/compass-sensor.ts`, 'utf-8')
-    expect(src).not.toMatch(/requestPermission/)
+    // v1.1.3(F-07) — 권한 거부 감지를 위해 requestPermission 은 존재할 수 있으나 자동 호출하지 않는다:
+    //  명시적 메서드 안에서만 env.requestPermission 을 부르고, start() · 검증 · 재시도 경로는 부르지 않는다.
+    const body = src.slice(src.indexOf('export function createCompassSensor'))
+    expect(body).toMatch(/requestPermission\(\): Promise<CompassSensorState>/)
+    expect(body.match(/\.requestPermission\(\)/g) ?? []).toHaveLength(0)
+    expect(body).toContain('.then(() => req())')
     expect(src).not.toMatch(/fetch\(|XMLHttpRequest|sendBeacon|localStorage|indexedDB|setLocalStorage/)
     expect(src).not.toMatch(/from\s+['"][^'"]*glasses\/plugin/)
     expect(src).not.toMatch(/headingEngineV2|new HeadingEngine/)
@@ -845,20 +850,24 @@ describe('v0.9.0 ④ CompassSettingsStore — 기본 OFF · 선택 여부만 저
     expect(storage.dump()).toEqual({})
   })
 
-  it('setEnabled(true) → 키 tn.heading.v1.compassEnabled = "1" 하나만 저장 · setEnabled(false) → 빈 값', async () => {
+  it('setEnabled(true) → tn.heading.v1.compassEnabled = "1" + 1회성 안내 완료 플래그 · setEnabled(false) → 빈 값', async () => {
     const storage = createMemoryCompassStorage()
     const store = new CompassSettingsStore(storage)
     await store.setEnabled(true)
     expect(store.enabled).toBe(true)
-    expect(storage.dump()).toEqual({ [COMPASS_STORAGE_KEY]: '1' })
+    // v1.1.3(F-02) — 다시 켜면 1회성 복구 안내도 자동으로 완료된다(로컬 1비트 플래그)
+    expect(store.recoveryNoticeDone).toBe(true)
+    expect(storage.dump()).toEqual({ [COMPASS_STORAGE_KEY]: '1', [COMPASS_RECOVERY_NOTICE_KEY]: '1' })
     expect(COMPASS_STORAGE_KEY).toBe('tn.heading.v1.compassEnabled')
     const store2 = new CompassSettingsStore(storage)
     await store2.load()
     expect(store2.enabled).toBe(true)
+    expect(store2.recoveryNoticeDone).toBe(true)
     const ok = await store2.setEnabled(false)
     expect(ok).toBe(true)
     expect(store2.enabled).toBe(false)
-    expect(storage.dump()).toEqual({ [COMPASS_STORAGE_KEY]: '' })
+    // 꺼짐으로 저장해도 '다시 켰었다'는 안내 완료 표시는 남는다 — 자동 ON 복원은 없다
+    expect(storage.dump()).toEqual({ [COMPASS_STORAGE_KEY]: '', [COMPASS_RECOVERY_NOTICE_KEY]: '1' })
     // 다른 값('0'·'true' 등)은 OFF 로 읽는다
     storage.dump()
     await storage.setLocalStorage!(COMPASS_STORAGE_KEY, 'true')

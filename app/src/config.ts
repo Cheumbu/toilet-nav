@@ -349,7 +349,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '1.1.2'
+export const APP_VERSION = '1.1.3'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -509,6 +509,8 @@ export const COMPASS_CONFIDENCE = 0.8
 export const COMPASS_CALIBRATION_HINT_MS = 20_000
 /** 사용자 opt-in 토글 저장 키(선택 여부만 저장 — 센서값·오프셋은 저장하지 않는다) */
 export const COMPASS_ENABLED_STORAGE_KEY = 'tn.heading.v1.compassEnabled'
+/** v1.1.3(F-02) — 1회성 나침반 복구 안내를 이미 닫았거나 다시 켰다는 로컬 표시('1') */
+export const COMPASS_RECOVERY_NOTICE_STORAGE_KEY = 'tn.heading.v1.recoveryNoticeDone'
 
 // --------------------------------------------------------------------------- v0.4.0 BYOK 도보 경로
 /** API 요청 타임아웃(ms) */
@@ -898,6 +900,16 @@ export const ROUTE_CAMERA_ANCHOR_STOP_MPS = 0.3
 export const ROUTE_CAMERA_ANCHOR_SHORT_STOP_MS = 2000
 /** 장시간 정지(ms) — 이 이상 ≤0.3 m/s 면 가운데 앵커로 복귀 */
 export const ROUTE_CAMERA_ANCHOR_LONG_STOP_MS = 15000
+/** v1.1.3(F-05) — 신뢰 fix 사이 간격이 이보다 크면 관측하지 못한 공백(hidden·백그라운드)으로 보고 dt 를 합산하지 않는다(ms) */
+export const ROUTE_CAMERA_ANCHOR_MAX_FIX_GAP_MS = 5000
+/** v1.1.3(F-05) — 정지 중 GPS 속도 노이즈 허용 창(ms) — 이만큼 연속으로 움직임이 확인돼야 정지 누적을 리셋한다 */
+export const ROUTE_CAMERA_ANCHOR_STOP_NOISE_MS = 2500
+/** v1.1.3(F-05) — 정지 중 지터 허용 변위(m) — 정지 지점에서 이 이상 멀어져야 실제 재출발로 본다 */
+export const ROUTE_CAMERA_ANCHOR_STOP_NOISE_M = 4
+/** v1.1.3(F-04) — 화면 밖 다음 회전 방향 표시의 안전 영역 여백(px, 좌우·하단) */
+export const SKETCH_TURN_EDGE_MARGIN_PX = 8
+/** v1.1.3(F-04) — 화면 밖 다음 회전 방향 표시의 상단 안전 여백(px) — 배너가 있으면 배너 아래(BANNER_H + 여백) */
+export const SKETCH_TURN_EDGE_TOP_PX = 8
 /** self-앵커 최소 축척 계산의 상단 안전 여백(px) — 다음 회전 링·표식이 들어갈 자리 */
 export const ROUTE_SKETCH_ANCHOR_TOP_PX = 12
 /** 상단 이탈 배너가 있을 때의 상단 안전 여백(px) — 배너 24px + 여유 9px */

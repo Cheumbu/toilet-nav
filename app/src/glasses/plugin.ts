@@ -110,7 +110,7 @@ import { diagText } from '../diag-i18n.ts'
 import type { DisplayFacility } from '../core/dedupe.ts'
 import { arrivalState, bearingDeg, formatDistance, haversineM, headingIsFresh, smoothHeading } from '../core/geo.ts'
 import { sortByDistance, type NearbyFacility } from '../core/pack.ts'
-import { buildRouteSketchModel, buildSketchModel, routeSketchAnchorSpan, routeSketchSpanForDistance, sketchSpanForDistance, type RoadLine, type SketchDetailSource, type SketchModel } from '../core/roads.ts'
+import { buildRouteSketchModel, buildSketchModel, detailCoverageCovers, routeSketchAnchorSpan, routeSketchSpanForDistance, sketchSpanForDistance, type RoadLine, type SketchDetailSource, type SketchModel } from '../core/roads.ts'
 import { RoutingManager } from '../core/routing/manager.ts'
 import { AutoRerouteGuard } from '../core/routing/auto-reroute.ts'
 import { computeRejoinHint } from '../core/routing/rejoin.ts'
@@ -1839,6 +1839,8 @@ export class ToiletGlassesPlugin {
   async handleResume(): Promise<void> {
     if (!this.created) return
     try {
+      // v1.1.3(F-05) — 화면을 꺼 둔 동안의 시간 간격을 카메라 앵커 타이머에 합산하지 않는다(복귀 첫 fix dt=0)
+      this.routeCameraAnchor.breakContinuity()
       if (this.bridge.startAppLocationUpdates) {
         const started = await this.bridge.startAppLocationUpdates({ intervalMs: LOCATION_UPDATE_INTERVAL_MS, distanceFilter: LOCATION_DISTANCE_FILTER_M }).catch((e) => {
           this.diag.locationUpdatesActive = false
@@ -2274,7 +2276,11 @@ export class ToiletGlassesPlugin {
    */
   noteHidden(nowMs: number = this.now().getTime()): void {
     if (this.flags.pocketHiddenPolicyV1 === false) return
-    if (this.navigationActive()) this.source.noteHidden(nowMs)
+    if (this.navigationActive()) {
+      this.source.noteHidden(nowMs)
+      // v1.1.3(F-05) — hidden 동안 관측하지 못한 시간이 정지 타이머에 더해지지 않도록 연속성 끊기
+      this.routeCameraAnchor.breakContinuity()
+    }
   }
 
   /**
@@ -3053,11 +3059,15 @@ export class ToiletGlassesPlugin {
         )
       : this.scheduler.stableSpanForDistance(baseDistance, prevSpan)
     const covered = this.scheduler.roadCovers(this.roadCoverage, loc.latitude, loc.longitude, span, DATA_TAG)
-    const lines: RoadLine[] | null = covered ? this.roadLines ?? null : null
+    // v1.1.3(F-08) — span 이 넓어져 새 도로선 요청이 진행 중이어도 직전에 받아 둔 도로선을 그대로 유지한다
+    //  (stale-while-revalidate — 화면 밖 도로선은 모델이 bbox 로 걸러내고, 겹치는 부분만 현재 축척으로 다시 투영된다).
+    //  점 약도(dots) 강등은 캐시된 도로선이 정말 하나도 없을 때만.
+    const cachedLines: RoadLine[] | null = this.roadLines && this.roadLines.length > 0 ? this.roadLines : null
+    const lines: RoadLine[] | null = cachedLines
     // v0.9.1 — 상세 약도(건물·골목·공원·라벨)는 기본 간선 위에 병행 합성한다(온라인 허용 + 상세 게이트)
     const detailOk = this.detailEnabledAt(loc.latitude, loc.longitude)
     const detailSrc = detailOk ? this.detailFor(loc.latitude, loc.longitude, span) : null
-    const roadTag = `${covered && lines && lines.length > 0 ? `R${lines.length}` : 'D'}${detailSrc ? this.detailCoverage?.tag ?? 'D' : 'D'}`
+    const roadTag = `${lines && lines.length > 0 ? `R${lines.length}` : 'D'}${detailSrc ? this.detailCoverage?.tag ?? 'D' : 'D'}`
     const candidate: SketchAnchor = {
       lat: loc.latitude,
       lon: loc.longitude,
@@ -3105,18 +3115,23 @@ export class ToiletGlassesPlugin {
     return true
   }
 
-  /** 현재 위치·표시 폭에 상세 소스가 유효한가 — 실제 성공한 타일 bbox 안일 때만(DZ-34) */
+  /** v1.1.3(F-03) — 캐시된 상세가 이 화면(spatial) 범위를 지리적으로 포함하는가(span 완전 일치 대신) */
+  private detailCoversSpan(lat: number, lon: number, span: number): boolean {
+    return detailCoverageCovers(this.detailCoverage, lat, lon, span)
+  }
+
+  /** 현재 위치·표시 폭에 상세 소스가 유효한가 — 받아 둔 커버리지가 화면을 덮고 중심이 성공 타일 안일 때(DZ-34) */
   private detailFor(lat: number, lon: number, span: number): SketchDetailSource | null {
     const c = this.detailCoverage
     if (!c || !this.detailSource) return null
-    if (c.spanM !== span) return null
+    if (!this.detailCoversSpan(lat, lon, span)) return null
     return this.detailTileStatusAt(c, lat, lon) === 'ok' ? this.detailSource : null
   }
 
   /** 이 지점이 성공(또는 정상 빈) 타일 커버리지 안인가 — 그렇다면 상세를 다시 요청하지 않는다 */
   private detailCoveredAt(lat: number, lon: number, span: number): boolean {
     const c = this.detailCoverage
-    if (!c || c.spanM !== span) return false
+    if (!c || !this.detailCoversSpan(lat, lon, span)) return false
     const s = this.detailTileStatusAt(c, lat, lon)
     return s === 'ok' || s === 'empty'
   }

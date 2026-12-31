@@ -85,6 +85,23 @@ export interface CompassVisibilityTargetLike {
   removeEventListener(type: string, listener: () => void): void
 }
 
+/** v1.1.3(F-07) — Permissions API 최소 형태(상태 조회만 — 권한 요청·프롬프트 없음) */
+export interface CompassPermissionsLike {
+  query(descriptor: { name: string }): Promise<{ state?: string }> | { state?: string }
+}
+
+/**
+ * v1.1.3(F-07) — 권한 거부 오류인가 — `SecurityError` · `NotAllowedError` · `PermissionDeniedError`.
+ * 일반 오류(리스너 부착 불가 등)는 denied 가 아니라 unsupported 로 본다.
+ */
+export function isCompassPermissionDenialError(e: unknown): boolean {
+  if (e == null) return false
+  const name = typeof e === 'object' ? String((e as { name?: unknown }).name ?? '') : ''
+  const msg = e instanceof Error ? e.message : String(e)
+  if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') return true
+  return /not allowed|permission|denied/i.test(`${name} ${msg}`)
+}
+
 export interface CompassSensorEnv {
   isSecureContext: boolean
   /** summarizePlatform(UA) 결과 — iOS 면 활성화하지 않는다 */
@@ -100,6 +117,12 @@ export interface CompassSensorEnv {
   /** 이벤트 시점의 화면 각도를 다시 읽는다(있으면 screenOrientationAngle 보다 우선) */
   getScreenAngle?: () => number | null
   now: () => number
+  /** v1.1.3(F-07) — 권한 상태 조회(navigator.permissions) — `denied` 를 즉시 terminal 로 전이한다 */
+  permissions?: CompassPermissionsLike | null
+  /** v1.1.3(F-07) — 명시적 권한 요청 API 존재 여부(있을 때만 명시적 ON 제스처에서 호출) */
+  hasRequestPermission?: boolean
+  /** v1.1.3(F-07) — 명시적 권한 요청 함수(`DeviceOrientationEvent.requestPermission`) — 자동 호출 없음 */
+  requestPermission?: (() => unknown) | null
 }
 
 export interface CompassSensorStats {
@@ -160,6 +183,13 @@ export interface CompassSensor {
   start(): CompassSensorState
   /** 수동 OFF · 명시적 ON 재검사 — 리스너·타이머 정리 · 상태 idle · terminal 래치와 재시도 예산 초기화 */
   stop(): void
+  /**
+   * v1.1.3(F-07) — 명시적 사용자 제스처(폰 ON 토글)에서만 부르는 권한 요청.
+   *  · 자동 호출 없음(부팅·복귀·재시도 경로에서 부르지 않는다).
+   *  · API 가 없는 기기(Android WebView 등)에서는 아무 일도 하지 않고 현재 상태를 돌려존다.
+   *  · 결과가 `'denied'` 거나 요청이 거부(예외)되면 **즉시 terminal `denied`** — 리스너 0 · 타이머 0 · 재시도 0.
+   */
+  requestPermission(): Promise<CompassSensorState>
 }
 
 function finiteOrNull(v: unknown): number | null {
@@ -182,6 +212,15 @@ export function readCompassSensorEnv(g: unknown = globalThis): CompassSensorEnv 
     !!doc &&
     typeof (doc as { addEventListener?: unknown }).addEventListener === 'function' &&
     typeof (doc as { removeEventListener?: unknown }).removeEventListener === 'function'
+  // v1.1.3(F-07) — Permissions API(상태 조회만) · DeviceOrientationEvent.requestPermission(명시적 호출용)
+  const navPerm = nav?.permissions as { query?: unknown } | undefined
+  const permissions =
+    navPerm && typeof navPerm.query === 'function' ? (navPerm as unknown as CompassPermissionsLike) : null
+  const DOE = win.DeviceOrientationEvent as { requestPermission?: unknown } | undefined
+  const requestPermission =
+    DOE && typeof DOE.requestPermission === 'function'
+      ? (DOE.requestPermission as () => unknown).bind(DOE)
+      : null
   const readAngle = (): number | null => {
     const scr = win.screen as { orientation?: { angle?: unknown } } | undefined
     if (scr?.orientation && typeof scr.orientation.angle === 'number' && Number.isFinite(scr.orientation.angle)) return scr.orientation.angle
@@ -200,6 +239,9 @@ export function readCompassSensorEnv(g: unknown = globalThis): CompassSensorEnv 
     screenOrientationAngle: readAngle(),
     getScreenAngle: readAngle,
     now: () => Date.now(),
+    permissions,
+    hasRequestPermission: requestPermission != null,
+    requestPermission,
   }
 }
 
@@ -237,6 +279,8 @@ export function createCompassSensor(options: CompassSensorOptions = {}): Compass
   let retryCount = 0
   /** v1.1.1 — 실행 세대(runId) — 타이머 콜백은 자기 세대가 아니면 아무 일도 하지 않는다 */
   let runId = 0
+  /** v1.1.3(F-07) — Permissions API 에서 조회하는 모션 센서 권한 이름 */
+  const SENSOR_PERMISSION_NAMES = ['accelerometer', 'gyroscope', 'magnetometer'] as const
 
   const counters = { eventsReceived: 0, eventsAccepted: 0, eventsRejected: 0, eventsDownsampled: 0 }
 
@@ -290,10 +334,49 @@ export function createCompassSensor(options: CompassSensorOptions = {}): Compass
     }
   }
 
-  function addSensorListener(): void {
-    if (listening || !env?.target) return
-    env.target.addEventListener('deviceorientationabsolute', onAbs)
-    listening = true
+  function addSensorListener(): boolean {
+    if (listening) return true
+    if (!env?.target) return false
+    try {
+      env.target.addEventListener('deviceorientationabsolute', onAbs)
+      listening = true
+      return true
+    } catch (e) {
+      // v1.1.3(F-07) — 권한 거부 예외(SecurityError · NotAllowedError)는 즉시 terminal denied
+      if (isCompassPermissionDenialError(e)) setState('denied')
+      return false
+    }
+  }
+
+  /** v1.1.3(F-07) — 권한 거부 확정: 리스너·타이머 정리 · 세대 무효화 · terminal denied (재시도 0) */
+  function enterDenied(gen: number): boolean {
+    if (gen !== runId) return false
+    if (terminal) return false
+    removeSensorListener()
+    nextRun()
+    setState('denied')
+    return true
+  }
+
+  /** v1.1.3(F-07) — Permissions API 로 권한 거부를 확인한다(권한 요청·프롬프트 0 · 상태 조회만) */
+  function probeSensorPermission(gen: number): void {
+    const perms = env?.permissions
+    if (!perms || typeof perms.query !== 'function') return
+    void (async () => {
+      for (const name of SENSOR_PERMISSION_NAMES) {
+        let res: { state?: unknown } | null | undefined
+        try {
+          res = await Promise.resolve(perms.query({ name }))
+        } catch {
+          continue // 이 브라우저가 모르는 권한 이름(TypeError 등) — 무시하고 다음
+        }
+        if (gen !== runId) return
+        if (res && res.state === 'denied') {
+          enterDenied(gen)
+          return
+        }
+      }
+    })().catch(() => undefined)
   }
 
   function removeSensorListener(): void {
@@ -353,10 +436,9 @@ export function createCompassSensor(options: CompassSensorOptions = {}): Compass
   function beginValidation(): void {
     if (!env) return
     const gen = nextRun()
-    addSensorListener()
-    if (!listening) {
-      // 대상이 사라졌다 — 기능 부재(확정 terminal)
-      setState('unsupported')
+    if (!addSensorListener()) {
+      // 대상이 사라졌다 — 기능 부재(확정 terminal). 권한 거부 예외면 addSensorListener 가 이미 denied 로 기록했다.
+      if (state !== 'denied') setState('unsupported')
       return
     }
     smoothedHeading = null
@@ -372,6 +454,8 @@ export function createCompassSensor(options: CompassSensorOptions = {}): Compass
       if (acceptedThisRun > 0) return
       onValidationTimeout()
     }, startTimeoutMs)
+    // v1.1.3(F-07) — 권한이 거부돼 있으면 13초 기다리지 않고 즉시 terminal denied 로 전이한다
+    probeSensorPermission(gen)
   }
 
   /**
@@ -536,6 +620,32 @@ export function createCompassSensor(options: CompassSensorOptions = {}): Compass
       terminal = false
       terminalReason = null
       setState('idle')
+    },
+    /**
+     * v1.1.3(F-07) — 명시적 사용자 제스처(폰 ON 토글)에서만 부르는 권한 요청.
+     *  · 자동 호출 없음 — 결과가 `'denied'` 거나 요청이 예외(거부)면 즉시 terminal `denied`(리스너 0 · 타이머 0 · 재시도 0).
+     *  · API 가 없는 기기에서는 아무 것도 하지 않고 현재 상태를 그대로 돌려존다.
+     */
+    requestPermission(): Promise<CompassSensorState> {
+      const req = env?.requestPermission
+      if (typeof req !== 'function' || terminal) return Promise.resolve(state)
+      const gen = runId
+      return Promise.resolve()
+        .then(() => req())
+        .then((res) => {
+          if (gen !== runId) return state
+          const objState =
+            res != null && typeof res === 'object' ? String((res as { state?: unknown }).state ?? '') : ''
+          const denied = res === 'denied' || res === false || objState === 'denied'
+          if (denied) enterDenied(gen)
+          return state
+        })
+        .catch(() => {
+          if (gen !== runId) return state
+          // 요청이 거부(예외)되면 권한 거부로 본다 — 재시도 0 · 즉시 terminal denied
+          enterDenied(gen)
+          return state
+        })
     },
   }
 }

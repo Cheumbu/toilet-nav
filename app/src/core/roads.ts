@@ -581,6 +581,51 @@ export interface RouteSketchOpts {
   legacyMidpointCenter?: boolean
 }
 
+// --------------------------------------------------------------------------- v1.1.3(F-03) z14 상세 커버리지 포함 판정
+/** v1.1.3(F-03) — 상세 약도 로드 커버리지 메타(plugin.detailCoverage 의 지리 부분) */
+export interface DetailCoverageLike {
+  lat: number
+  lon: number
+  spanM: number
+  fetchSpanM: number
+}
+
+/**
+ * v1.1.3(F-03) — 약도 bbox [south, west, north, east] — 받아 둔 상세 데이터가 실제로 덮는 지리 범위.
+ *  loader `sketchBbox` 와 같은 공식(화면 폭 spanM · 높이 spanM/2 의 회전 대각선 반지름 + 여유 30m).
+ */
+export function detailFetchBbox(centerLat: number, centerLon: number, spanM: number): [number, number, number, number] {
+  const w = Number.isFinite(spanM) && spanM > 0 ? spanM : 500
+  const r = Math.hypot(w / 2, w / 4) + 30
+  const dLat = r / 110540
+  const kx = Math.max(1, Math.cos((centerLat * Math.PI) / 180) * 111320)
+  const dLon = r / kx
+  return [centerLat - dLat, centerLon - dLon, centerLat + dLat, centerLon + dLon]
+}
+
+/**
+ * v1.1.3(F-03) — 캐시된 z14 상세가 새 화면 범위를 지리적으로 포함하는가.
+ *  v1.1.2 까지는 `detailCoverage.spanM === span` 완전 일치만 허용해서 앵커 단계(0.5→0.6→0.7)나
+ *  이탈 배너로 span 이 바뀔 때마다 상세가 사라졌다가 다시 받아졌다(깜빡임).
+ *  이제는 받아 둔 커버리지(fetch bbox — 표시 폭의 1.5배로 받는다)가 새 화면 bbox 를 덮으면 그대로 재사용하고,
+ *  밖으로 나가거나 그 이상 넓어질 때만 새로 받는다.
+ */
+export function detailCoverageCovers(
+  coverage: DetailCoverageLike | null | undefined,
+  lat: number,
+  lon: number,
+  spanM: number,
+): boolean {
+  if (!coverage) return false
+  const { lat: cLat, lon: cLon, fetchSpanM } = coverage
+  if (!Number.isFinite(cLat) || !Number.isFinite(cLon) || !Number.isFinite(fetchSpanM) || !(fetchSpanM > 0)) return false
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(spanM) || !(spanM > 0)) return false
+  const loaded = detailFetchBbox(cLat, cLon, fetchSpanM)
+  const view = detailFetchBbox(lat, lon, spanM)
+  const eps = 1e-9
+  return view[0] >= loaded[0] - eps && view[1] >= loaded[1] - eps && view[2] <= loaded[2] + eps && view[3] <= loaded[3] + eps
+}
+
 /**
  * 도보 경로 약도 모델 — 간선도로(희미하게) + 지나온/남은 경로 + 다음 회전 지점 + ◎/◆
  * v1.1.2 (E-70) — **self(opts.center) 가 회전축이자 앵커**다: heading-up 으로 돌아도 self 는 늘 (width/2, height·anchorYRatio) 에

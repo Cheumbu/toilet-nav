@@ -129,6 +129,11 @@ export async function bootG2(): Promise<void> {
       lang: effectiveLang,
       available: DEFAULT_FEATURE_FLAGS.compassFusionV1 === true,
       onToggle: (enabled) => setCompassToggle(enabled),
+      // v1.1.3(F-02) — 1회성 복구 안내를 닫으면 다시 보여 주지 않는다(저장). 자동 ON 복원은 하지 않는다
+      onDismissNotice: () => {
+        void compassSettings.dismissRecoveryNotice()
+        diagRef.current?.refreshHeading()
+      },
       getStatus: () =>
         pluginRef.current?.compassUiStatus() ?? {
           sensorState: compassSensorRef.current?.state ?? 'idle',
@@ -224,6 +229,16 @@ export async function bootG2(): Promise<void> {
       pluginRef.current?.onCompassSensorState(st)
       pluginRef.current?.setCompassSensorStats(sensor.stats)
       applyCompassTerminal(st)
+      // v1.1.3(F-07) — 명시적 사용자 ON 제스처에서만 권한 요청 결과를 확인한다(자동 요청 0)
+      //  결과가 denied 이거나 요청이 거부되면 센서가 즉시 terminal denied 로 전이한다(재시도 0)
+      if (st !== 'denied') {
+        void sensor.requestPermission().then((after) => {
+          pluginRef.current?.onCompassSensorState(after)
+          pluginRef.current?.setCompassSensorStats(sensor.stats)
+          applyCompassTerminal(after)
+          diagRef.current?.refreshHeading()
+        })
+      }
     } else {
       sensor.stop()
       pluginRef.current?.onCompassSensorState(sensor.state)
@@ -279,6 +294,8 @@ export async function bootG2(): Promise<void> {
           onPointerUp: () => pocketSession.pointerUp(),
           onExit: () => pocketSession.exitManual(),
           onRelock: () => pocketSession.relock(),
+          // v1.1.3(F-01) — 수동 종료 뒤 `포켓 모드 다시 켜기` 버튼 → reenter()(목적지·경로·앵커 유지)
+          onReenter: () => pocketSession.reenter(),
         })
       }
       pocketOverlayRef.current.render(view)

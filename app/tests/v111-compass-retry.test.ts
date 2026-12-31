@@ -1091,8 +1091,12 @@ describe('v1.1.1 ⑨ 배선 소스 검사 — 자동 OFF 는 확정 기능 부�
     expect(mainSrc).toMatch(/if \(on\) \{\n\s+\/\/ v1\.1\.1[^\n]*\n\s+sensor\.stop\(\)\n\s+const st = sensor\.start\(\)/)
     // goBack 등 종료 경로에 강제 ON 이나 센서 재시작을 심지 않는다 — main.ts 는 goBack 을 모른다
     expect(mainSrc).not.toMatch(/goBack/)
-    // 나침반 자동 재요청·권한 요청 API 0
-    expect(mainSrc).not.toMatch(/requestPermission/)
+    // v1.1.3(F-07) — 권한 요청은 명시적 ON 토글(setCompassToggle) 안의 sensor.requestPermission() 한 곳뿐
+    //  — 부팅·복귀·자동 재시도 경로에서는 부르지 않는다(자동 요청 0)
+    expect(mainSrc.match(/sensor\.requestPermission\(\)/g) ?? []).toHaveLength(1)
+    const reqIdx = mainSrc.indexOf('sensor.requestPermission()')
+    expect(reqIdx).toBeGreaterThan(mainSrc.indexOf('const setCompassToggle'))
+    expect(reqIdx).toBeLessThan(mainSrc.indexOf('const remountDiag'))
   })
 
   it('compass-sensor.ts — 타임아웃 경로에서 unsupported 를 세팅하지 않는다(시작 타임아웃 → stale)', () => {
@@ -1107,7 +1111,7 @@ describe('v1.1.1 ⑨ 배선 소스 검사 — 자동 OFF 는 확정 기능 부�
   })
 
   it('APP_VERSION 1.1.1 · 앱 버전 핀 일치', () => {
-    expect(APP_VERSION).toBe('1.1.2')
+    expect(APP_VERSION).toBe('1.1.3')
   })
 })
 

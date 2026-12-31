@@ -59,6 +59,8 @@ export class PhoneMapController {
   targetPos: { lat: number; lon: number } | null = null
   /** v1.1.2 — MapLibre 내 위치 마커(시설 마커와 별개의 단순 점) */
   selfMarker: any = null
+  /** v1.1.3(F-06) — MapLibre 선택 목적지 전용 WC 강조 마커(일반 시설 핀과 구분) */
+  targetMarker: any = null
   private map: any = null
   private deps: PhoneMapDeps
   private timeoutMs: number
@@ -79,6 +81,7 @@ export class PhoneMapController {
     this.selfPos = { lat: self.lat, lon: self.lon }
     this.targetPos = opts.target ? { lat: opts.target.lat, lon: opts.target.lon } : null
     this.selfMarker = null
+    this.targetMarker = null
     const supported = (this.deps.supportsWebGL ?? defaultSupportsWebGL)()
     if (supported && opts.container) {
       // v0.5.4 P0-12 — 스타일은 순서대로 시도한다(첫 번째만 쓰고 포기하지 않는다)
@@ -111,9 +114,11 @@ export class PhoneMapController {
               })
             })
             this.map = map
-            this.addFacilityMarkers(ml, map, opts.facilities ?? [], opts.onSelect)
+            this.addFacilityMarkers(ml, map, opts.facilities ?? [], opts.onSelect, opts.target ?? null)
             // v1.1.2 — 내 위치 마커(시설과 구분되는 단순 점) — fallback 과 달리 목적지 자리에 내 점을 그리지 않는다
             this.addSelfMarker(ml, map, self)
+            // v1.1.3(F-06) — 선택한 목적지 화장실은 일반 시설 핀 대신 WC 강조 마커로 표시한다
+            this.addTargetMarker(ml, map, opts.target ?? null)
             this.mode = 'maplibre'
             this.lastSketch = null
             return this.mode
@@ -175,6 +180,32 @@ export class PhoneMapController {
     }
   }
 
+  /** v1.1.3(F-06) — 선택 목적지 전용 WC 강조 마커(일반 시설 기본 핀과 형태·크기·색이 다르다) */
+  private addTargetMarker(ml: any, map: any, target: { lat: number; lon: number } | null): void {
+    if (!target) return
+    const Marker = ml.Marker
+    if (!Marker) return
+    try {
+      let el: any = null
+      if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        el = document.createElement('div')
+        el.className = 'tn-target-marker'
+        el.setAttribute('aria-label', 'WC')
+        el.textContent = 'WC'
+      }
+      let marker: any
+      try {
+        marker = el ? new Marker({ element: el }) : new Marker()
+      } catch {
+        marker = new Marker()
+      }
+      marker.setLngLat([target.lon, target.lat]).addTo(map)
+      this.targetMarker = marker
+    } catch {
+      /* 목적지 마커 실패는 지도 표시를 막지 않는다 */
+    }
+  }
+
   /**
    * v1.1.2 — 사용자 버튼 `전체 보기` — 내 위치(self)와 목적지를 한 화면에 맞춘다(fitBounds).
    * 최초 진입에는 자동으로 부르지 않는다(먼 목적지에서 self 가 모서리로 밀리지 않게).
@@ -193,10 +224,15 @@ export class PhoneMapController {
     }
   }
 
-  private addFacilityMarkers(ml: any, map: any, facilities: DisplayFacility[], onSelect?: (f: DisplayFacility) => void): void {
+  private addFacilityMarkers(
+    ml: any, map: any, facilities: DisplayFacility[], onSelect?: (f: DisplayFacility) => void,
+    target?: { lat: number; lon: number } | null,
+  ): void {
     const Marker = ml.Marker
     if (!Marker) return
     for (const f of facilities.slice(0, 30)) {
+      // v1.1.3(F-06) — 선택 목적지는 전용 WC 강조 마커로 따로 그린다(같은 자리에 기본 핀을 겹쳐 그리지 않는다)
+      if (target && Math.abs(f.lat - target.lat) < 1e-7 && Math.abs(f.lon - target.lon) < 1e-7) continue
       try {
         const marker = new Marker().setLngLat([f.lon, f.lat]).addTo(map)
         if (onSelect) marker.getElement?.().addEventListener?.('click', () => onSelect(f))
@@ -214,6 +250,7 @@ export class PhoneMapController {
     }
     this.map = null
     this.selfMarker = null
+    this.targetMarker = null
     this.mode = null
   }
 }

@@ -20,12 +20,15 @@ import { haversineM } from '../geo.ts'
 import {
   ROUTE_CAMERA_ANCHOR_CENTER_RATIO,
   ROUTE_CAMERA_ANCHOR_LONG_STOP_MS,
+  ROUTE_CAMERA_ANCHOR_MAX_FIX_GAP_MS,
   ROUTE_CAMERA_ANCHOR_MOVE_MIN_M,
   ROUTE_CAMERA_ANCHOR_MOVE_MIN_MS,
   ROUTE_CAMERA_ANCHOR_MOVE_MIN_MPS,
   ROUTE_CAMERA_ANCHOR_STAGE_MAX,
   ROUTE_CAMERA_ANCHOR_STEP_RATIO,
   ROUTE_CAMERA_ANCHOR_STOP_MPS,
+  ROUTE_CAMERA_ANCHOR_STOP_NOISE_M,
+  ROUTE_CAMERA_ANCHOR_STOP_NOISE_MS,
 } from '../../config.ts'
 
 /** 단계 번호(0 = 0.5 · 1 = 0.6 · 2 = 0.7) → 화면 세로 비율 */
@@ -54,6 +57,12 @@ export interface RouteCameraAnchorThresholds {
   stopMps: number
   longStopMs: number
   stageMax: number
+  /** v1.1.3(F-05) — 신뢰 fix 사이 공백 상한(ms) — 넘으면 hidden·배경으로 보고 dt 를 합산하지 않는다 */
+  maxFixGapMs: number
+  /** v1.1.3(F-05) — 정지 중 속도 노이즈 허용 창(ms) — 연속 이동 증거가 이만큼 쌍여야 정지 누적을 리셋 */
+  stopNoiseMs: number
+  /** v1.1.3(F-05) — 정지 중 지터 허용 변위(m) — 이 이상 멀어져야 실제 재출발로 본다 */
+  stopNoiseM: number
 }
 
 export const DEFAULT_ROUTE_CAMERA_ANCHOR_THRESHOLDS: RouteCameraAnchorThresholds = {
@@ -63,6 +72,9 @@ export const DEFAULT_ROUTE_CAMERA_ANCHOR_THRESHOLDS: RouteCameraAnchorThresholds
   stopMps: ROUTE_CAMERA_ANCHOR_STOP_MPS,
   longStopMs: ROUTE_CAMERA_ANCHOR_LONG_STOP_MS,
   stageMax: ROUTE_CAMERA_ANCHOR_STAGE_MAX,
+  maxFixGapMs: ROUTE_CAMERA_ANCHOR_MAX_FIX_GAP_MS,
+  stopNoiseMs: ROUTE_CAMERA_ANCHOR_STOP_NOISE_MS,
+  stopNoiseM: ROUTE_CAMERA_ANCHOR_STOP_NOISE_M,
 }
 
 export class RouteCameraAnchor {
@@ -80,6 +92,9 @@ export class RouteCameraAnchor {
   private episodeMs = 0
   /** 전방 앵커 유지 중 정지 누적 시간(ms) */
   private stopMs = 0
+  /** v1.1.3(F-05) — 정지 판정 기준 위치(지터 변위 측정용) · 연속 이동 증거 누적 시간 */
+  private stopAnchorPos: { lat: number; lon: number } | null = null
+  private moveEvidenceMs = 0
 
   constructor(thresholds: Partial<RouteCameraAnchorThresholds> = {}) {
     this.th = { ...DEFAULT_ROUTE_CAMERA_ANCHOR_THRESHOLDS, ...thresholds }
@@ -131,6 +146,18 @@ export class RouteCameraAnchor {
     this.lastReliableAtMs = null
     this.clearEpisode()
     this.stopMs = 0
+    this.stopAnchorPos = null
+    this.moveEvidenceMs = 0
+  }
+
+  /**
+   * v1.1.3(F-05) — hidden · handleResume: 관측하지 못한 시간 공백을 연속 이동으로 세지 않도록 끊는다.
+   *  다음 신뢰 fix 는 dt=0 으로 시작한다 — 60초를 화면 꺼 둔 뒤 풀어도 그 60초가 정지 15초로 합산되지 않는다.
+   *  정지 누적(stopMs) 자체는 그대로 둔다(잠깐 잠금 해제했다고 타이머가 사라지지 않게).
+   */
+  breakContinuity(): void {
+    this.lastReliableAtMs = null
+    this.moveEvidenceMs = 0
   }
 
   private clearEpisode(): void {
@@ -149,6 +176,8 @@ export class RouteCameraAnchor {
       // 도착 — 가운데 앵커로 복귀(단계는 기존 전송 기회에서 내려온다)
       this.targetIndex = 0
       this.stopMs = 0
+      this.stopAnchorPos = null
+      this.moveEvidenceMs = 0
       this.clearEpisode()
       this.lastReliableAtMs = null
       return prevTarget !== 0
@@ -162,7 +191,11 @@ export class RouteCameraAnchor {
       return false
     }
     const now = input.nowMs
-    const dt = this.lastReliableAtMs == null ? 0 : Math.max(0, now - this.lastReliableAtMs)
+    const lat = input.lat as number
+    const lon = input.lon as number
+    const rawDt = this.lastReliableAtMs == null ? 0 : Math.max(0, now - this.lastReliableAtMs)
+    // v1.1.3(F-05) — fix 공백이 크면(화면 꺼짐·백그라운드·절전) 그 시간은 관측하지 못한 시간이다 — 어느 타이머에도 더하지 않는다
+    const dt = rawDt > this.th.maxFixGapMs ? 0 : rawDt
     this.lastReliableAtMs = now
     const speed =
       typeof input.speedMps === 'number' && Number.isFinite(input.speedMps) ? input.speedMps : null
@@ -186,6 +219,8 @@ export class RouteCameraAnchor {
         if (this.episodeMs >= this.th.moveMinMs && disp >= this.th.moveMinM) {
           this.targetIndex = this.forwardStage
           this.stopMs = 0
+          this.stopAnchorPos = null
+          this.moveEvidenceMs = 0
           this.clearEpisode()
           return true
         }
@@ -198,15 +233,30 @@ export class RouteCameraAnchor {
 
     // 전방 앵커 유지 중 — 장시간 정지(≥15초)만 가운데 복귀. 짧은 정지(신호등)는 유지.
     if (speed != null && speed <= this.th.stopMps) {
+      if (this.stopAnchorPos == null) this.stopAnchorPos = { lat, lon }
+      this.moveEvidenceMs = 0
       this.stopMs += dt
       if (this.stopMs >= this.th.longStopMs) {
         this.targetIndex = 0
         this.stopMs = 0
+        this.stopAnchorPos = null
+        this.moveEvidenceMs = 0
         this.clearEpisode()
         return true
       }
+    } else if (speed == null) {
+      // v1.1.3(F-05) — 속도를 모를 때는 판단 불가 — 정지 누적을 늘리지도, 노이즈 한 번으로 리셋하지도 않는다(동결)
     } else {
-      this.stopMs = 0
+      // v1.1.3(F-05) — 정지 중 GPS 지터 허용: 속도가 잠깐 임계값을 넘은 한 번의 fix 로 리셋하지 않는다.
+      //  연속 이동 증거가 잡음 창을 넘거나, 정지 지점에서 잡음 변위 이상 멀어졌을 때만 실제 재출발로 본다.
+      if (this.stopAnchorPos == null) this.stopAnchorPos = { lat, lon }
+      this.moveEvidenceMs += dt
+      const disp = haversineM(this.stopAnchorPos.lat, this.stopAnchorPos.lon, lat, lon)
+      if (this.moveEvidenceMs >= this.th.stopNoiseMs || disp >= this.th.stopNoiseM) {
+        this.stopMs = 0
+        this.moveEvidenceMs = 0
+        this.stopAnchorPos = null
+      }
     }
     return false
   }

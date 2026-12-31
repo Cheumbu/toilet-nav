@@ -192,17 +192,21 @@ export class CompanionApp {
     const target = sel ? { lat: sel.facility.lat, lon: sel.facility.lon } : null
     const wrap = h('div', {})
     wrap.appendChild(h('button', { onclick: () => { this.view = 'detail'; this.render() } }, this.tr('back')))
-    // 지도 컨테이너를 먼저 만들어 DOM 에 붙인 뒤 MapLibre 를 시작한다(컨테이너 null 버그 수정)
+    // v1.1.3(F-06) — 지도 + 전체 보기 버튼을 한 래퍼(`.tn-map-wrap`)에 넣어 버튼을 지도 안에 고정한다(스크롤에 밀리지 않음)
+    const mapWrap = h('div', { class: 'tn-map-wrap' })
     const mapDiv = document.createElement('div')
     mapDiv.id = 'tn-map'
     mapDiv.className = 'tn-map'
     mapDiv.style.width = '100%'
     mapDiv.style.height = '320px'
-    wrap.appendChild(mapDiv)
-    // v1.1.2 — 사용자 버튼 `전체 보기` — 탭할 때만 fitBounds(self, target). 최초 진입에 자동 fitBounds 는 하지 않는다.
+    mapWrap.appendChild(mapDiv)
+    // v1.1.2 — 사용자 버튼 `내 위치와 목적지 보기` — 탭할 때만 fitBounds(self, target). 최초 진입에 자동 fitBounds 는 하지 않는다.
+    // v1.1.3(F-06) — 최소 44px 높이 · 지도 안 고정 · 5개 국어 명확한 문구(실제 동작 = 내 위치·목적지 두 점 보기)
     let controller: PhoneMapController | null = null
-    const fitBtn = h('button', { class: 'tn-fit-route', onclick: () => { controller?.fitRoute() } }, this.tr('fitRoute'))
-    wrap.appendChild(fitBtn)
+    const fitLabel = this.tr('fitRoute')
+    const fitBtn = h('button', { class: 'tn-fit-route', type: 'button', 'aria-label': fitLabel, onclick: () => { controller?.fitRoute() } }, fitLabel)
+    mapWrap.appendChild(fitBtn)
+    wrap.appendChild(mapWrap)
     const canvasWrap = document.createElement('div')
     const canvas = document.createElement('canvas')
     canvas.id = 'tn-sketch'

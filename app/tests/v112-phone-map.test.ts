@@ -201,7 +201,7 @@ function locProvider(fix: GeoFix): LocationProvider {
   return { kind: 'navigator', async getOnce() { return fix }, async start() { return () => undefined } }
 }
 
-describe('v1.1.2 CompanionApp.openMap — self 중심으로 열고 `전체 보기` 버튼(5개 국어) → fitRoute()', () => {
+describe('v1.1.2 CompanionApp.openMap — self 중심으로 열고 `내 위치와 목적지 보기` 버튼(5개 국어) → fitRoute()', () => {
   let startSpy: any
   let fitSpy: any
   beforeEach(() => {
@@ -237,22 +237,30 @@ describe('v1.1.2 CompanionApp.openMap — self 중심으로 열고 `전체 보�
     expect(opts.self).toEqual({ lat: SEOUL.latitude, lon: SEOUL.longitude })
     expect(opts.target).toEqual({ lat: FACILITY.lat, lon: FACILITY.lon })
 
-    // `전체 보기` 버튼이 있고, 탭하면 fitRoute() 를 부른다(자동 fitBounds 없음 — fitRoute 호출은 버튼으로만)
-    const fitBtn = root.findByTag('button').find((b) => b.textContent === '전체 보기')
+    // v1.1.3(F-06) — `내 위치와 목적지 보기` 버튼(44px · 지도 안 고정) · 탭하면 fitRoute() (자동 fitBounds 없음)
+    const fitLabel = t('ko', 'fitRoute')
+    expect(fitLabel).toBe('내 위치와 목적지 보기')
+    const fitBtn = root.findByTag('button').find((b) => b.textContent === fitLabel)
     expect(fitBtn).toBeTruthy()
+    expect(fitBtn!.className).toBe('tn-fit-route')
+    const mapWrap = root.findByTag('div').find((n) => n.className === 'tn-map-wrap')
+    expect(mapWrap).toBeTruthy()
+    expect(mapWrap!.children.includes(fitBtn!)).toBe(true) // 지도 래퍼 안 → 지도 안에 고정된다
     expect(fitSpy).not.toHaveBeenCalled()
     fitBtn!.click()
     expect(fitSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('`전체 보기 / Fit route` 문구가 5개 국어에 모두 있다(빈 문자열 없음)', () => {
+  it('`내 위치와 목적지 보기 / Show both` 문구가 5개 국어에 모두 있다(빈 문자열 없음)', () => {
     for (const lang of SUPPORTED_LANGUAGES) {
       const label = t(lang, 'fitRoute')
       expect(label, lang).toBeTruthy()
       expect(typeof label).toBe('string')
     }
-    expect(MESSAGES.ko.fitRoute).toBe('전체 보기')
-    expect(MESSAGES.en.fitRoute).toBe('Fit route')
+    expect(MESSAGES.ko.fitRoute).toBe('내 위치와 목적지 보기')
+    expect(MESSAGES.en.fitRoute).toBe('Show both')
+    // v1.1.3(F-06) — 실제 동작(내 위치·목적지 두 점 보기)을 설명하는 문구 — “전체 경로” 오해 문구 금지
+    expect(MESSAGES.en.fitRoute).not.toBe('Fit route')
     // 5개 국어 키 집합이 같다(fitRoute 포함)
     const keys = Object.keys(MESSAGES.en).sort()
     for (const lang of SUPPORTED_LANGUAGES) expect(Object.keys(MESSAGES[lang]).sort(), lang).toEqual(keys)

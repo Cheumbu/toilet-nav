@@ -14,7 +14,7 @@
  *  - 화면 밖 시설은 경계 방향에 [WC] 뱃지 · 도로 데이터 없음 → 점 약도 fallback
  *  - 결과는 4-bit 팩: 픽셀 2개를 한 바이트(상위 니블=앞 픽셀, 하위 니블=뒤 픽셀) → 288×144/2 = 20,736B
  */
-import { COMPASS_CY_OFFROUTE, MAP_POLICY, SKETCH_BANNER_H, SKETCH_HEIGHT, SKETCH_WIDTH } from '../config.ts'
+import { COMPASS_CY_OFFROUTE, MAP_POLICY, SKETCH_BANNER_H, SKETCH_HEIGHT, SKETCH_TURN_EDGE_MARGIN_PX, SKETCH_TURN_EDGE_TOP_PX, SKETCH_WIDTH } from '../config.ts'
 import type { SketchDetailGeometry, SketchModel } from '../core/roads.ts'
 import { BANNER_FONT, BANNER_FONT_HEIGHT } from './banner-font.generated.ts'
 import { DIGIT_GLYPHS } from './dial.ts'
@@ -284,6 +284,80 @@ function drawDotted(px: Uint8Array, w: number, h: number, x0: number, y0: number
     setPx(px, w, h, x, y + 1, v)
     setPx(px, w, h, x + 1, y + 1, v)
   }
+}
+
+/**
+ * v1.1.3(F-04) — 다음 회전 지점이 안전 표시 영역 안인지 밖인지 판정하고, 밖이면 경계 방향 표시 지점을 계산한다.
+ *  · 안: 그대로 회전 링을 그린다(kind: 'ring', 좌표 = 실제 투영 좌표).
+ *  · 밖: self(없으면 화면 중앙) → nextTurn 방향 직선이 안전 사각형 경계와 만나는 지점(kind: 'edge')과
+ *    그 방향 각도(atan2(dy, dx), 화면 좌표계)를 돌려준다. 배너가 있으면 상단 안전 여백을 BANNER_H 아래로 둔다
+ *    — 경계 표시가 상단 이탈 배너를 절대 네게지 않는다.
+ *  · 모델의 실제 nextTurn 좌표는 자르지 않는다(테스트·수학용). 이 계산은 렌더러 전용이다.
+ */
+export interface TurnEdgeIndicator {
+  kind: 'ring' | 'edge'
+  x: number
+  y: number
+  angleRad: number
+}
+
+export function turnSafeViewport(width: number, height: number, hasBanner: boolean): { minX: number; maxX: number; minY: number; maxY: number } {
+  const margin = SKETCH_TURN_EDGE_MARGIN_PX
+  const top = hasBanner ? BANNER_H + SKETCH_TURN_EDGE_TOP_PX : SKETCH_TURN_EDGE_TOP_PX
+  return { minX: margin, maxX: width - 1 - margin, minY: top, maxY: height - 1 - margin }
+}
+
+export function computeTurnIndicator(
+  turn: [number, number],
+  origin: [number, number],
+  width: number,
+  height: number,
+  hasBanner: boolean,
+): TurnEdgeIndicator {
+  const rect = turnSafeViewport(width, height, hasBanner)
+  const angleRad = Math.atan2(turn[1] - origin[1], turn[0] - origin[0])
+  const inside = turn[0] >= rect.minX && turn[0] <= rect.maxX && turn[1] >= rect.minY && turn[1] <= rect.maxY
+  if (inside) return { kind: 'ring', x: turn[0], y: turn[1], angleRad }
+  const ox = Math.min(rect.maxX, Math.max(rect.minX, origin[0]))
+  const oy = Math.min(rect.maxY, Math.max(rect.minY, origin[1]))
+  const dx = turn[0] - ox
+  const dy = turn[1] - oy
+  let t = Infinity
+  if (dx > 0) t = Math.min(t, (rect.maxX - ox) / dx)
+  if (dx < 0) t = Math.min(t, (rect.minX - ox) / dx)
+  if (dy > 0) t = Math.min(t, (rect.maxY - oy) / dy)
+  if (dy < 0) t = Math.min(t, (rect.minY - oy) / dy)
+  if (!Number.isFinite(t) || t <= 0) {
+    return { kind: 'edge', x: Math.round(ox), y: Math.round(oy), angleRad }
+  }
+  const ex = Math.min(rect.maxX, Math.max(rect.minX, ox + dx * t))
+  const ey = Math.min(rect.maxY, Math.max(rect.minY, oy + dy * t))
+  return { kind: 'edge', x: Math.round(ex), y: Math.round(ey), angleRad }
+}
+
+/**
+ * v1.1.3(F-04) — 화면 밖 다음 회전의 경계 방향 표시: 꼭짓점이 경계에 닿는 빈 쉐브론(`>` 모양 두 선).
+ *  · 실제 회전 지점 링(검정 원 + 밝기 15 고리)과 형태가 다르다 — “저기 있다”가 아니라 “그쪽이다” 표시.
+ *  · 경계 안쪽으로만 그려(쉐브론 꼭짓점 = 경계점, 양 날개는 뒤쪽) 배너·화면 밖을 침범하지 않는다.
+ */
+export function drawTurnEdgeIndicator(
+  px: Uint8Array, w: number, h: number, ex: number, ey: number, angleRad: number,
+): void {
+  const ux = Math.cos(angleRad)
+  const uy = Math.sin(angleRad)
+  const pxp = -uy
+  const pyp = ux
+  const baseX = ex - ux * 8
+  const baseY = ey - uy * 8
+  const lx = baseX + pxp * 5
+  const ly = baseY + pyp * 5
+  const rx = baseX - pxp * 5
+  const ry = baseY - pyp * 5
+  // 1px 검정 헤일로(굵게 깔아 지우기) → 밝기 15 쉐브론 두 선
+  drawLine(px, w, h, lx, ly, ex, ey, 0, 3, true)
+  drawLine(px, w, h, rx, ry, ex, ey, 0, 3, true)
+  drawLine(px, w, h, lx, ly, ex, ey, 15, 1)
+  drawLine(px, w, h, rx, ry, ex, ey, 15, 1)
 }
 
 /** 화면 밖 목표를 중심→목표 방향의 화면 경계(안쪽 여백)로 당긴다 */
@@ -816,6 +890,7 @@ export function renderSketchGray4(model: SketchModel, width = SKETCH_WIDTH, heig
     // 점 약도 fallback: 반경 링 + 목표까지 점선
     drawRing(px, width, height, cx, cy, Math.min(width, height) / 2 - 6, 4, 1)
   }
+  const bannerText = typeof model.banner === 'string' && model.banner.trim().length > 0 ? model.banner.trim() : null
   if (route) {
     // 지나온 경로(밝기 7 · 2px) → 앞으로 갈 경로: 검정 외곽선 5px → 밝기 15 · 두께 3px + 진행 방향 쉐브론 절단
     for (let i = 0; i < route.passed.length - 1; i++) {
@@ -836,18 +911,25 @@ export function renderSketchGray4(model: SketchModel, width = SKETCH_WIDTH, heig
     }
     cutChevrons(px, width, height, route.ahead)
     if (route.nextTurn) {
-      // 회전 지점 링 — 1px 검정 헤일로 원판을 먼저 지운 뒤 밝기 15 고리
-      const nx = route.nextTurn[0]
-      const ny = route.nextTurn[1]
-      for (let dy = -5; dy <= 5; dy++) {
-        for (let dx = -5; dx <= 5; dx++) {
-          if (Math.hypot(dx, dy) > 4.6) continue
-          const xi = Math.round(nx + dx)
-          const yi = Math.round(ny + dy)
-          if (xi >= 0 && yi >= 0 && xi < width && yi < height) px[yi * width + xi] = 0
+      // v1.1.3(F-04) — 투영 좌표가 안전 표시 영역 안이면 실제 회전 링, 밖이면 경계 빈 쉐브론 방향 표시(배너 침범 금지)
+      const origin: [number, number] = model.self ? [model.self[0], model.self[1]] : [cx, cy]
+      const indicator = computeTurnIndicator(route.nextTurn, origin, width, height, bannerText != null)
+      if (indicator.kind === 'ring') {
+        // 회전 지점 링 — 1px 검정 헤일로 원판을 먼저 지운 뒤 밝기 15 고리
+        const nx = indicator.x
+        const ny = indicator.y
+        for (let dy = -5; dy <= 5; dy++) {
+          for (let dx = -5; dx <= 5; dx++) {
+            if (Math.hypot(dx, dy) > 4.6) continue
+            const xi = Math.round(nx + dx)
+            const yi = Math.round(ny + dy)
+            if (xi >= 0 && yi >= 0 && xi < width && yi < height) px[yi * width + xi] = 0
+          }
         }
+        drawRing(px, width, height, nx, ny, 3, 15, 1)
+      } else {
+        drawTurnEdgeIndicator(px, width, height, indicator.x, indicator.y, indicator.angleRad)
       }
-      drawRing(px, width, height, nx, ny, 3, 15, 1)
     }
   }
   let tx: number | null = null
@@ -859,7 +941,6 @@ export function renderSketchGray4(model: SketchModel, width = SKETCH_WIDTH, heig
     // 도보 경로 모드에서는 실제 경로선이 있으므로 직선 점선 참고선을 그리지 않는다
     if (!route) drawDotted(px, width, height, cx, cy, tx, ty, 8, 6)
   }
-  const bannerText = typeof model.banner === 'string' && model.banner.trim().length > 0 ? model.banner.trim() : null
   // v0.9.1 — 적응형 축척바(25/50/100m · 하단 좌측) — 지도 약도가 그려질 때만
   if (model.mode === 'roads') drawScaleBar(px, width, height, model.spanM, width)
   // v0.9.1 — 라벨(최대 1개 · 회전 없음 · 겹침 회피) — 배너·나침반·표식과 겹치면 자리를 옮기거나 생략한다
