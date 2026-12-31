@@ -24,7 +24,7 @@ export const ROUTING_STORAGE_KEYS = {
   daily: 'tn.routing.v1.daily',
   /** v0.6.3 — 도보 경로 모드: 'basic'(직선 안내 전용 · 외부 호출 0회) | 'key'(본인 키로 실제 경로) */
   mode: 'tn.routing.v1.mode',
-  /** v0.8.0 — 옵트인 자동 재탐색(기본 OFF · '1' 일 때만 ON) */
+  /** v0.8.0 — 자동 재탐색(기본은 v1.0.0 부터 ON — 명시 '0' 이면 OFF) */
   autoReroute: 'tn.routing.v1.autoReroute',
 } as const
 
@@ -57,8 +57,10 @@ export interface RoutingSettingsSnapshot {
   consent: boolean
   /** v0.6.3 — 저장된 도보 경로 모드 */
   mode: RoutingMode
-  /** v0.8.0 — 옵트인 자동 재탐색(기본 false = OFF) */
+  /** v0.8.0 → v1.0.0 — 자동 재탐색(미저장 시 기본 ON · 사용자가 명시로 끄면 '0') */
   autoReroute: boolean
+  /** v1.0.0 — 사용자가 명시로 저장한 값이 있는지('1' 또는 '0') */
+  autoRerouteExplicit: boolean
   dailyDate: string
   dailyCount: number
   dailyCap: number
@@ -67,6 +69,8 @@ export interface RoutingSettingsSnapshot {
 
 export interface RoutingSettingsOpts {
   now?: () => Date
+  /** v1.0.0(#10) — 저장값이 없을 때 자동 재탐색 기본값(기본 true · 롤백 플래그면 false) */
+  autoRerouteDefault?: boolean
 }
 
 /** 메모리 저장소(테스트·host 미지원 환경) */
@@ -90,6 +94,7 @@ export function createMemoryRoutingStorage(): RoutingStorageLike & { dump(): Rec
 export class RoutingSettingsStore {
   private storage: RoutingStorageLike | null
   private now: () => Date
+  private autoRerouteDefault: boolean
   private mem = new Map<string, string>()
   private state: RoutingSettingsSnapshot = {
     provider: 'ors',
@@ -97,7 +102,8 @@ export class RoutingSettingsStore {
     maskedKey: { ors: '', tmap: '' },
     consent: false,
     mode: 'basic',
-    autoReroute: false,
+    autoReroute: true,
+    autoRerouteExplicit: false,
     dailyDate: '',
     dailyCount: 0,
     dailyCap: ROUTE_DAILY_CAP,
@@ -105,6 +111,8 @@ export class RoutingSettingsStore {
   }
   private keys: Partial<Record<ProviderId, string>> = {}
   private hostWriteFailed = false
+  /** v1.0.0 — 마지막으로 읽은 autoReroute 저장값이 명시('1'/'0')인지 */
+  private autoExplicit = false
   /** v0.7.1 F-05 — 설정 변경 세대(키 저장/삭제·provider·모드·동의·load). 진행 중 요청의 늦은 응답 검증 키 */
   private _revision = 0
   /** v0.7.1 F-05 — 동의 세대(동의 저장/철회). 동의 철회 이후 도착한 응답을 즉시 폐기하는 검증 키 */
@@ -113,6 +121,9 @@ export class RoutingSettingsStore {
   constructor(storage?: RoutingStorageLike | null, opts: RoutingSettingsOpts = {}) {
     this.storage = storage ?? null
     this.now = opts.now ?? (() => new Date())
+    // v1.0.0(#10) — 미저장 시 기본 ON. 롤백 플래그(autoRerouteDefault=false)면 v0.9.6 처럼 기본 OFF
+    this.autoRerouteDefault = opts.autoRerouteDefault !== false
+    this.state.autoReroute = this.autoRerouteDefault
   }
 
   /** 브리지 획득 뒤 host 저장소를 붙인다(main.ts). */
@@ -200,13 +211,20 @@ export class RoutingSettingsStore {
     if (tmapKey) this.keys.tmap = tmapKey
     // v0.6.3 — 저장된 모드가 없으면 기존 동작과 같게: 키가 있으면 'key', 없으면 'basic'
     const mode: RoutingMode = modeRaw ?? (orsKey || tmapKey ? 'key' : 'basic')
+    // v1.0.0(#10) — 저장값 해석: '1' → ON · '0' → OFF(사용자가 명시로 끔) · 미저장 → 기본값(기본 ON)
+    let autoReroute: boolean
+    if (autoRerouteRaw === '1') autoReroute = true
+    else if (autoRerouteRaw === '0') autoReroute = false
+    else autoReroute = this.autoRerouteDefault
+    this.autoExplicit = autoRerouteRaw === '1' || autoRerouteRaw === '0'
     this.state = {
       provider,
       hasKey: { ors: !!orsKey, tmap: !!tmapKey },
       maskedKey: { ors: maskKey(orsKey), tmap: maskKey(tmapKey) },
       consent: consentRaw === '1' || consentRaw.startsWith('2'),
       mode,
-      autoReroute: autoRerouteRaw === '1',
+      autoReroute,
+      autoRerouteExplicit: this.autoExplicit,
       dailyDate,
       dailyCount,
       dailyCap: ROUTE_DAILY_CAP,
@@ -225,20 +243,27 @@ export class RoutingSettingsStore {
     return this.state.mode
   }
 
-  /** v0.8.0 — 옵트인 자동 재탐색 설정(기본 false = OFF). 실제 동작은 routingAvailable() 과 함께 판단한다 */
+  /** v0.8.0 → v1.0.0 — 자동 재탐색 설정(기본 ON · 명시 '0' 이면 OFF). 실제 동작은 routingAvailable() 과 함께 판단한다 */
   get autoReroute(): boolean {
     return this.state.autoReroute
   }
 
+  /** v1.0.0 — 저장값이 명시('1'/'0')인지(롤백 플래그 판정용) */
+  get autoRerouteExplicit(): boolean {
+    return this.autoExplicit
+  }
+
   /**
-   * v0.8.0 — 자동 재탐색 토글 저장. 기본값은 false(저장값이 '1' 일 때만 ON).
+   * v1.0.0(#10) — 자동 재탐색 토글 저장. 켜면 '1', 끄면 '0'(명시 OFF — 저장값이 없을 때의 기본 ON 을 덮는 표시).
    * 저장에 성공하면 settingsRevision 을 올려 진행 중 요청의 늦은 응답 검증에 반영한다.
    */
   async setAutoReroute(on: boolean): Promise<boolean> {
     const next = on === true
-    const ok = await this.write(ROUTING_STORAGE_KEYS.autoReroute, next ? '1' : '')
+    const ok = await this.write(ROUTING_STORAGE_KEYS.autoReroute, next ? '1' : '0')
     if (ok) {
       this.state.autoReroute = next
+      this.state.autoRerouteExplicit = true
+      this.autoExplicit = true
       this._revision++
     }
     return ok
@@ -363,6 +388,7 @@ export class RoutingSettingsStore {
     const usage = this.getDailyUsage()
     return {
       ...this.state,
+      autoRerouteExplicit: this.autoExplicit,
       hasKey: { ...this.state.hasKey },
       maskedKey: { ...this.state.maskedKey },
       dailyDate: usage.date,

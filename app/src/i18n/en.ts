@@ -216,6 +216,23 @@ export const en = {
   feedbackForm: 'Send feedback',
   feedbackIssues: 'GitHub Issues',
   feedbackNote: 'No login needed · Please do not include personal info',
+
+  // v1.0.0 — 통합 실시간 내비 패치(위치 신선도 · 도착 v2 · 로컬 복귀 방향 · 나침반 안내 카드 · 빠른 전환)
+  locUpdating: 'Updating location',
+  locDelaySec: 'GPS delay · {sec}s ago',
+  locWaiting: 'Waiting for location signal',
+  locRecoverDone: 'Location updated',
+  arriveNear: 'Near the restroom',
+  arriveEntrance: 'Check the entrance',
+  arriveChecking: 'Near destination ·\nChecking location',
+  routeBannerRejoin: 'Off route {dist} · Head back {arrow}',
+  compassPromptTitle: 'Use compass direction?',
+  compassPromptSub: 'Direction even when standing still',
+  compassPromptHint: 'Tap: turn on · Double-tap: skip',
+  cardActionCompass: 'Tap to turn on compass direction',
+  menuSwitchCloser: 'Closer toilet',
+  switchConfirmHint: 'Tap: switch to {name} {dist} · Double-tap: cancel',
+  menuArriveConfirm: 'Confirm arrival',
 } as const
 
 export type MessageKey = keyof typeof en

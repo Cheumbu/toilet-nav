@@ -35,6 +35,8 @@ export type MoveMenuAction =
   | 'cancelRoute'
   | 'retry'
   | 'keepDirect'
+  | 'switchCloser'
+  | 'confirmArrival'
 
 export interface MoveMenuEntry {
   action: MoveMenuAction
@@ -52,6 +54,10 @@ export interface MoveInteractionInput {
   routingAvailable: boolean
   viewMode: MoveViewMode
   fallbackKind?: string | null
+  /** v1.0.0(#14) — 캐시에 더 가까운 화장실 후보가 있음(메뉴에 `더 가까운 화장실` 노출) */
+  closer?: boolean
+  /** v1.0.0(#12) — 도착 근처(30m 이내: near·entrance·checking — 메뉴에 `도착 확인` 노출) */
+  near?: boolean
 }
 
 export interface MoveInteractionModel {
@@ -124,7 +130,12 @@ export function resolveMoveInteraction(input: MoveInteractionInput): MoveInterac
       hintKey: viewMode === 'direction' ? 'hintMoveRouteDirection' : 'hintMoveRoute',
       bannerKey,
       viewMode,
-      menuActions: ROUTE_MENU_ENTRIES.map((e) => ({ ...e })),
+      menuActions: [
+        ...ROUTE_MENU_ENTRIES.slice(0, 2).map((e) => ({ ...e })),
+        ...(input.near ? [{ action: 'confirmArrival' as const, labelKey: 'menuArriveConfirm' as const }] : []),
+        ...(input.closer ? [{ action: 'switchCloser' as const, labelKey: 'menuSwitchCloser' as const }] : []),
+        ...ROUTE_MENU_ENTRIES.slice(2).map((e) => ({ ...e })),
+      ],
     }
   }
 
@@ -173,10 +184,14 @@ export function resolveMoveInteraction(input: MoveInteractionInput): MoveInterac
       ? [
           { action: 'back', labelKey: 'menuBack' },
           { action: 'startRoute', labelKey: 'menuStartRoute' },
+          ...(input.near ? [{ action: 'confirmArrival' as const, labelKey: 'menuArriveConfirm' as const }] : []),
+          ...(input.closer ? [{ action: 'switchCloser' as const, labelKey: 'menuSwitchCloser' as const }] : []),
           { action: 'refreshDirect', labelKey: 'menuRefreshDirect' },
         ]
       : [
           { action: 'back', labelKey: 'menuBack' },
+          ...(input.near ? [{ action: 'confirmArrival' as const, labelKey: 'menuArriveConfirm' as const }] : []),
+          ...(input.closer ? [{ action: 'switchCloser' as const, labelKey: 'menuSwitchCloser' as const }] : []),
           { action: 'refreshDirect', labelKey: 'menuRefreshDirect' },
           { action: 'keyHelp', labelKey: 'menuKeyHelp' },
         ],

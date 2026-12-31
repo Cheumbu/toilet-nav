@@ -91,16 +91,16 @@ describe('v0.7.0 위치 입력 관리자 — Push + 상태 머신 적응 폴링'
     expect(s.calls.get).toBe(0)
   })
 
-  it('3초 공백 → PUSH_DEGRADED: getAppLocation({timeoutMs:2000}) 2초 간격 폴링', async () => {
+  it('2초 공백(v1.0.0) → PUSH_DEGRADED: getAppLocation({timeoutMs:2000}) 폴링', async () => {
     const s = make()
     s.mgr.seedFixAt()
     s.mgr.startSession()
-    // 2초 공백 — 아직 LIVE(폴링 없음)
-    s.advance(2000)
+    // 1초 공백 — 아직 LIVE(폴링 없음)
+    s.advance(1000)
     await sleep(30)
     expect(s.mgr.phase).toBe('push_live')
     expect(s.calls.get).toBe(0)
-    // 3초 공백 → 폴링 1회
+    // 2초 공백 → 폴링 1회
     s.advance(1000)
     await sleep(30)
     expect(s.mgr.phase).toBe('push_degraded')
@@ -110,7 +110,7 @@ describe('v0.7.0 위치 입력 관리자 — Push + 상태 머신 적응 폴링'
     // 같은 시각에는 다시 호출하지 않는다
     await sleep(25)
     expect(s.calls.get).toBe(1)
-    // 2초 뒤 다시 1회
+    // 폴링 간격(2,000ms — 명시 인자) 약 2초 뒤 다시 1회
     s.advance(2000)
     await sleep(30)
     expect(s.calls.get).toBe(2)

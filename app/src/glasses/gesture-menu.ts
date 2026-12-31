@@ -25,16 +25,18 @@ export type ToiletMenuAction =
   | 'keepDirect' // 직선 유지 (경로 실패 폴백 — 안내만 닫고 직선 유지)
   | 'cancelRoute' // 요청 취소 (이동 경로 요청 중)
   | 'keyHelp' // 키 설정 안내 (이동 직선·키 없음)
+  | 'switchCloser' // v1.0.0(#14) — 더 가까운 화장실로 전환(확인 후 · API 0)
+  | 'confirmArrival' // v1.0.0(#12) — 도착 확인(사용자 확인으로 도착 확정)
 
 export type ToiletMenuState =
   | { kind: 'loading' }
   | { kind: 'message'; expanded: boolean }
   | { kind: 'list'; expanded: boolean }
   | { kind: 'detail' }
-  | { kind: 'move-straight'; hasKey: boolean }
+  | { kind: 'move-straight'; hasKey: boolean; closer?: boolean; near?: boolean }
   | { kind: 'move-fallback' }
   | { kind: 'move-requesting' }
-  | { kind: 'move-route'; arrived: boolean }
+  | { kind: 'move-route'; arrived: boolean; closer?: boolean; near?: boolean }
 
 export interface ToiletMenuItem {
   /** 화면 안 표시 순번 = itemID (1..N) */
@@ -72,13 +74,14 @@ export function contextMenuFor(state: ToiletMenuState): ToiletMenuItem[] {
       break
     case 'move-route':
       // v0.9.2(D-09·D-08) — 경로 보행 중 메뉴 4항목: 뒤로 → 경로 재탐색 → 직선으로 전환 → 위치 새로고침.
-      //  중복(뒤로·상세 동일 goBack)을 없앴고, 직선 전환 탈출구를 복원했으며, 4번은 API 없음(위치만 새로고침).
-      //  재탐색은 여기서만 일어난다(단일 탭은 보기 전환 고정).
+      //  v1.0.0 — 가까운 화장실 후보가 있으면 `더 가까운 화장실`(확인 후 전환), 근처(30m)면 `도착 확인`을 앞에 둔다.
       items = state.arrived
         ? [{ action: 'toDirect', labelKey: 'menuToDirect' }]
         : [
             { action: 'back', labelKey: 'menuBack' },
             { action: 'reroute', labelKey: 'menuReroute' },
+            ...(state.near ? [{ action: 'confirmArrival' as const, labelKey: 'menuArriveConfirm' as const }] : []),
+            ...(state.closer ? [{ action: 'switchCloser' as const, labelKey: 'menuSwitchCloser' as const }] : []),
             { action: 'toDirect', labelKey: 'menuToDirect' },
             { action: 'refresh', labelKey: 'menuRefreshLocation' },
           ]
@@ -94,10 +97,14 @@ export function contextMenuFor(state: ToiletMenuState): ToiletMenuItem[] {
         ? [
             { action: 'back', labelKey: 'menuBack' },
             { action: 'startRoute', labelKey: 'menuStartRoute' },
+            ...(state.near ? [{ action: 'confirmArrival' as const, labelKey: 'menuArriveConfirm' as const }] : []),
+            ...(state.closer ? [{ action: 'switchCloser' as const, labelKey: 'menuSwitchCloser' as const }] : []),
             { action: 'refreshDirect', labelKey: 'menuRefreshDirect' },
           ]
         : [
             { action: 'back', labelKey: 'menuBack' },
+            ...(state.near ? [{ action: 'confirmArrival' as const, labelKey: 'menuArriveConfirm' as const }] : []),
+            ...(state.closer ? [{ action: 'switchCloser' as const, labelKey: 'menuSwitchCloser' as const }] : []),
             { action: 'refreshDirect', labelKey: 'menuRefreshDirect' },
             { action: 'keyHelp', labelKey: 'menuKeyHelp' },
           ]

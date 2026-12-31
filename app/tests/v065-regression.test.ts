@@ -276,7 +276,7 @@ describe('v0.6.5 실시간 거리 버킷 · 위치 스트림 옵션', () => {
 })
 
 describe('v0.7.0 route 모드 — 재탐색 없이 3m 전진할 때마다 표시 남은 거리·다음 회전 거리가 줄어든다', () => {
-  it('78m → 76m → 74m: bodyInfo 표시 남은 거리·다이얼(10m 단위 다음 회전 거리, dirDist 와 같은 값)이 갱신되고 외부 도보 API 호출은 추가 0회', async () => {
+  it('78m → 76m → 72m: bodyInfo 표시 남은 거리·다이얼(단계형 v1.0.0 5m 다음 회전 거리, dirDist 와 같은 값)이 갱신되고 외부 도보 API 호출은 추가 0회', async () => {
     const s = await setup()
     await toMove(s.plugin)
     expect(await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('routed')
@@ -298,12 +298,13 @@ describe('v0.7.0 route 모드 — 재탐색 없이 3m 전진할 때마다 표시
     spec = s.plugin.buildSpec()
     expect(s.plugin.snapshot().routeRemainingM).toBeCloseTo(76, 0)
     expect(textOf(spec, 'bodyInfo').split('\n')[0]).toBe('남은 76m · 약 1분')
-    expect((s.plugin as any).dialModel.distanceText).toBe('80m') // 다음 회전 거리 10m 단위 — 아직 80m 구간
-    expect(textOf(spec, 'dirDist')).toBe('80m 후') // 다이얼 숫자와 같은 값 공유
+    // v1.0.0(#8) 단계형 — 30~100m 는 5m 단위: 78−3 = 75m
+    expect((s.plugin as any).dialModel.distanceText).toBe('75m')
+    expect(textOf(spec, 'dirDist')).toBe('75m 후') // 다이얼 숫자와 같은 값 공유
     expect(s.calls).toHaveLength(1) // 재탐색 없음 — 외부 API 호출 0회 추가
     expect(s.plugin.snapshot().routeStatus).toBe('active')
 
-    // 3m 더 전진 — v0.7.1(good α 0.72) 추정으로 남은 72m, 다음 회전 거리 표시가 70m 로 줄어든다
+    // 3m 더 전진(6m) — 다음 회전 거리 원시 72m(5m 단위 70m)지만 다이얼 cadence(1,500ms) 안이라 표시는 75m 유지
     s.advance(1000)
     const p6 = east(6)
     s.fb.loc({ latitude: p6.latitude, longitude: p6.longitude, heading: 90, timestamp: s.nowMs() })
@@ -311,6 +312,14 @@ describe('v0.7.0 route 모드 — 재탐색 없이 3m 전진할 때마다 표시
     spec = s.plugin.buildSpec()
     expect(s.plugin.snapshot().routeRemainingM).toBeCloseTo(73, 0)
     expect(textOf(spec, 'bodyInfo').split('\n')[0]).toBe('남은 72m · 약 1분')
+    expect((s.plugin as any).dialModel.distanceText).toBe('75m')
+    expect(textOf(spec, 'dirDist')).toBe('75m 후')
+    // 1초 더 — cadence 가 지나면(v1.0.0 단계형 5m) 다음 회전 거리 표시가 70m 로 줄어든다
+    s.advance(1000)
+    const p9 = east(9)
+    s.fb.loc({ latitude: p9.latitude, longitude: p9.longitude, heading: 90, timestamp: s.nowMs() })
+    await sleep(20)
+    spec = s.plugin.buildSpec()
     expect((s.plugin as any).dialModel.distanceText).toBe('70m')
     expect(textOf(spec, 'dirDist')).toBe('70m 후')
     expect(s.calls).toHaveLength(1)
@@ -397,7 +406,7 @@ describe('v0.6.5 straight 모드 — 2m 단위로 다이얼 거리·텍스트가
     expect(s.plugin.snapshot().displayedDistanceM).toBe(76)
     // 진행 막대는 아직 20/20 칸 그대로(76/77.9 = 0.975 → 20칸) — 글자 변화 없이 다이얼만 갱신된다
     expect(s.calls).toHaveLength(0) // 도보 경로 API 요청 없음(재탐색 없음)
-    // 10m 미만이라 약도는 다시 만들지 않는다(대역폭 보호)
+    // 3m 미만(같은 셀)이라 약도는 다시 만들지 않는다 — v1.0.0(#1) 기준 3m
     expect(s.fb.calls.image.filter((x) => x.containerID === CID.sketch).length).toBe(sketches0)
 
     // 3m 더 → 72m (진행 막대 19/20 — v0.7.1 α 0.72)
@@ -410,7 +419,8 @@ describe('v0.6.5 straight 모드 — 2m 단위로 다이얼 거리·텍스트가
     expect(textOf(spec, 'bodyInfo')).toMatch(/도착까지 █{18}▁{2}/)
     expect(s.fb.calls.upgrade.length).toBeGreaterThan(upgrades0)
     expect(s.calls).toHaveLength(0)
-    expect(s.fb.calls.image.filter((x) => x.containerID === CID.sketch).length).toBe(sketches0)
+    // v1.0.0(#1 adaptiveSketch) — 3m 이동 기준을 넘어 약도 1장 갱신
+    expect(s.fb.calls.image.filter((x) => x.containerID === CID.sketch).length).toBe(sketches0 + 1)
     expectValidPage(s.plugin)
   })
 
@@ -468,17 +478,17 @@ describe('v0.6.5 이동 화면 백업 위치 폴링(getAppLocation)', () => {
     expect(s.fb.calls.getAppLocation.length).toBe(1)
     expect((s.plugin as any).dialModel.distanceText).toBe('78m')
 
-    // v0.7.0 상태 머신 — 2.5초 안은 PUSH_LIVE(폴링 0회), 3초 공백부터 PUSH_DEGRADED(백업 폴링 시작)
+    // v0.7.0 → v1.0.0(#4) 상태 머신 — 2초 공백까지 PUSH_LIVE(폴링 0회), 2초 공백부터 PUSH_DEGRADED(백업 폴링 시작)
     await sleep(45)
     expect(s.fb.calls.getAppLocation.length).toBe(1)
-    s.advance(2000)
+    s.advance(1000)
     await sleep(45)
     expect(s.plugin.snapshot().locationPhase).toBe('push_live')
-    expect(s.fb.calls.getAppLocation.length).toBe(1) // 2초 공백은 아직 LIVE
+    expect(s.fb.calls.getAppLocation.length).toBe(1) // 1초 공백은 아직 LIVE
 
-    // 3초 공백 → PUSH_DEGRADED: getAppLocation 1회(timeoutMs 2000)로 76m 지점을 받는다
+    // 2초 공백 → PUSH_DEGRADED: getAppLocation 1회(timeoutMs 2000)로 76m 지점을 받는다
     const p3 = east(3)
-    s.fb.setLocResponse({ latitude: p3.latitude, longitude: p3.longitude, heading: 90, timestamp: s.nowMs() + 3000 })
+    s.fb.setLocResponse({ latitude: p3.latitude, longitude: p3.longitude, heading: 90, timestamp: s.nowMs() + 2000 })
     s.advance(1000)
     await sleep(70)
     expect(s.plugin.snapshot().locationPhase).toBe('push_degraded')

@@ -219,4 +219,21 @@ export const ko: Record<MessageKey, string> = {
   feedbackForm: '피드백 보내기',
   feedbackIssues: 'GitHub Issues',
   feedbackNote: '로그인 없이 보내기 · 개인정보는 적지 마세요',
+
+  // v1.0.0 — 통합 실시간 내비 패치(위치 신선도 · 도착 v2 · 로컬 복귀 방향 · 나침반 안내 카드 · 빠른 전환)
+  locUpdating: '위치 갱신 중',
+  locDelaySec: 'GPS 지연 · {sec}초 전',
+  locWaiting: '위치 신호 대기',
+  locRecoverDone: '위치 갱신 완료',
+  arriveNear: '화장실 근처',
+  arriveEntrance: '입구를 확인하세요',
+  arriveChecking: '목적지 근처 ·\n위치 확인 중',
+  routeBannerRejoin: '경로 이탈 {dist} · 복귀 방향으로 {arrow}',
+  compassPromptTitle: '나침반 방향을 켤까요?',
+  compassPromptSub: '제자리에서 돌 때도 방향을 알려 드릴게요',
+  compassPromptHint: '탭: 켜기 · 더블탭: 건너뛰기',
+  cardActionCompass: '탭하면 나침반 방향을 켜요',
+  menuSwitchCloser: '더 가까운 화장실',
+  switchConfirmHint: '탭: {name} {dist}로 전환 · 더블탭: 취소',
+  menuArriveConfirm: '도착 확인',
 }

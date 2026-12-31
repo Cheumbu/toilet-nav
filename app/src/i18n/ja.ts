@@ -218,4 +218,21 @@ export const ja: Record<MessageKey, string> = {
   feedbackForm: 'フィードバックを送る',
   feedbackIssues: 'GitHub Issues',
   feedbackNote: 'ログイン不要 · 個人情報は書かないでください',
+
+  // v1.0.0 — 統合リアルタイムナビパッチ(位置鮮度 · 到着 v2 · ローカル復帰方向 · コンパス案内カード · 素早い切替)
+  locUpdating: '位置を更新中',
+  locDelaySec: 'GPS遅延 · {sec}秒前',
+  locWaiting: '位置信号を待機中',
+  locRecoverDone: '位置を更新しました',
+  arriveNear: 'トイレの近く',
+  arriveEntrance: '入口を確認してください',
+  arriveChecking: '目的地付近 ·\n位置確認中',
+  routeBannerRejoin: '経路逸脱 {dist} · 戻る方向へ {arrow}',
+  compassPromptTitle: 'コンパスを使いますか？',
+  compassPromptSub: 'その場で回っても方向を表示',
+  compassPromptHint: 'タップ: オン · ダブルタップ: スキップ',
+  cardActionCompass: 'タップでコンパス方向をオン',
+  menuSwitchCloser: 'より近いトイレ',
+  switchConfirmHint: 'タップ: {name} {dist}へ切替 · ダブルタップ: キャンセル',
+  menuArriveConfirm: '到着確認',
 }

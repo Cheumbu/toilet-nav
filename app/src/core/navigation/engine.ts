@@ -14,17 +14,27 @@
 import {
   ARRIVE_ACC_MAX_M,
   LOC_RECOVER_SHOW_MS,
+  MANEUVER_HERE_CONFIRM_FIXES,
   MANEUVER_HERE_M,
   MANEUVER_HERE_MAX_ACC_M,
   MANEUVER_IMMINENT_M,
+  LEGACY_MANEUVER_HERE_MAX_ACC_M,
+  LEGACY_MANEUVER_IMMINENT_M,
   NAV_DISPLAY_FAR_THRESHOLD_M,
   NAV_DISPLAY_HYSTERESIS_FRAC,
   NAV_DISPLAY_STEP_FAR_M,
   NAV_DISPLAY_STEP_NEAR_M,
   NAV_DISPLAY_STEP_POOR_M,
   NAV_GROW_CONFIRM_FIXES,
+  NAV_NEXT_TURN_FAR_M,
+  NAV_NEXT_TURN_MID_MIN_M,
   NAV_NEXT_TURN_MIN_M,
+  NAV_NEXT_TURN_NEAR_MIN_M,
+  NAV_NEXT_TURN_STEP_CLOSE_M,
+  NAV_NEXT_TURN_STEP_FAR_M,
   NAV_NEXT_TURN_STEP_M,
+  NAV_NEXT_TURN_STEP_MID_M,
+  NAV_NEXT_TURN_STEP_NEAR_M,
   EST_STALE_MS,
 } from '../../config.ts'
 import type { FixQuality, Estimate, MotionState } from '../location/estimator.ts'
@@ -84,6 +94,9 @@ export interface NavigationSnapshot {
   readonly locating: boolean
   /** v0.7.1 F-03 — 위치 수신 상태(`locating` 이면 locating=true) */
   readonly locationHealth: LocationHealth
+  /** v1.0.0(#9 freshnessUI) — 마지막 위치 fix 수신 시각(ms)과 마지막 BLE 전송 성공 시각(ms)을 분리 기록 */
+  readonly lastFixAtMs: number
+  readonly lastBleSendOkAtMs: number
   readonly updatedAtMs: number
   readonly category: SnapshotCategory
 }
@@ -237,17 +250,50 @@ export interface NavigationEngineOpts {
   staleMs?: number
   minDisplayIntervalMs?: number
   confirmsArrival?: boolean
+  /** v1.0.0(#12) — arrivalV2 상태 머신 */
+  arrivalV2?: boolean
+  /** v1.0.0(#8) — 단계형 회전 카운트다운 · 곧 30m · 여기서 2 fix 일관성. false → v0.7.1 */
+  adaptiveTurnDistance?: boolean
 }
 
-function computeManeuverPhase(state: TrackerState, quality: FixQuality, health: LocationHealth): ManeuverPhase {
+/**
+ * v1.0.0(#8) — 단계형 다음 회전 거리 표시 단위(m): ≥100m 10m · 30~100m 5m · 10~30m 2m · <10m 1m.
+ *  정확도 불량(poor·hold·unknown)은 보수적으로 10m/5m 반올림만 쓴다(정확도가 낮을 때 1~2m 가장을 하지 않는다).
+ */
+export function nextTurnStepM(distanceM: number, quality: FixQuality | 'stale'): number {
+  const d = Number.isFinite(distanceM) ? Math.max(0, distanceM) : 0
+  const poor = quality === 'poor' || quality === 'hold' || quality === 'unknown' || quality === 'stale'
+  if (poor) return d >= NAV_NEXT_TURN_FAR_M ? NAV_NEXT_TURN_STEP_FAR_M : NAV_NEXT_TURN_STEP_MID_M
+  if (d >= NAV_NEXT_TURN_FAR_M) return NAV_NEXT_TURN_STEP_FAR_M
+  if (d >= NAV_NEXT_TURN_MID_MIN_M) return NAV_NEXT_TURN_STEP_MID_M
+  if (d >= NAV_NEXT_TURN_NEAR_MIN_M) return NAV_NEXT_TURN_STEP_NEAR_M
+  return NAV_NEXT_TURN_STEP_CLOSE_M
+}
+
+function computeManeuverPhase(
+  state: TrackerState,
+  quality: FixQuality,
+  health: LocationHealth,
+  opts: { adaptive: boolean; accuracyM: number | null; hereRun: number },
+): ManeuverPhase {
   if (state.arrived || state.offRoute) return 'approach'
   const maneuver = state.nextManeuver
   const turnLike = !STRAIGHT_LIKE.has(maneuver)
   const fresh = health !== 'locating' && health !== 'delay' && health !== 'checking'
   const trustedHere = fresh && (quality === 'good' || quality === 'fair')
-  if (turnLike && state.distanceToNextStepM <= MANEUVER_HERE_M && trustedHere) return 'here'
+  // v1.0.0(#8) — `여기서 ○○` = 5m 이내 + 정확도 ≤25m + 연속 2 fix 일관성(정확도 단순 완화만으로 열지 않는다)
+  if (opts.adaptive) {
+    const accOk = trustedHere && (opts.accuracyM == null || opts.accuracyM <= MANEUVER_HERE_MAX_ACC_M)
+    if (turnLike && state.distanceToNextStepM <= MANEUVER_HERE_M && accOk && opts.hereRun >= MANEUVER_HERE_CONFIRM_FIXES) return 'here'
+    // `곧 ○○` = 30m 이내(도보 약 20초)
+    const trustedSoon = fresh && quality !== 'poor' && quality !== 'hold'
+    if (turnLike && state.distanceToNextStepM <= MANEUVER_IMMINENT_M && trustedSoon) return 'imminent'
+    return 'approach'
+  }
+  const legacyHere = fresh && (quality === 'good' || quality === 'fair') && (opts.accuracyM == null || opts.accuracyM <= LEGACY_MANEUVER_HERE_MAX_ACC_M)
+  if (turnLike && state.distanceToNextStepM <= MANEUVER_HERE_M && legacyHere) return 'here'
   const trustedSoon = fresh && quality !== 'poor' && quality !== 'hold'
-  if (turnLike && state.distanceToNextStepM <= MANEUVER_IMMINENT_M && trustedSoon) return 'imminent'
+  if (turnLike && state.distanceToNextStepM <= LEGACY_MANEUVER_IMMINENT_M && trustedSoon) return 'imminent'
   return 'approach'
 }
 
@@ -257,18 +303,46 @@ export class NavigationEngine {
   private fixSeq = 0
   private remainingDisp = new DisplayHysteresis()
   private nextTurnDisp = new DisplayHysteresis()
-  private arrival = new ArrivalStateMachine()
+  private arrival: ArrivalStateMachine
   private staleMs: number
   private minDisplayIntervalMs: number
   private last: NavigationSnapshot | null = null
   private lastFixAt = 0
+  private lastBleSendOkAt = 0
   private health: LocationHealth = 'live'
   private recoveredUntilMs = 0
   private prevQuality: FixQuality | 'stale' | null = null
+  private readonly arrivalV2: boolean
+  private readonly adaptiveTurn: boolean
+  /** v1.0.0(#8) — `여기서 ○○` 일관성: 연속으로 5m 이내 + acc ≤25m 인 fix 수 */
+  private hereRun = 0
 
   constructor(opts: NavigationEngineOpts = {}) {
     this.staleMs = opts.staleMs ?? EST_STALE_MS
     this.minDisplayIntervalMs = opts.minDisplayIntervalMs ?? 0
+    this.arrivalV2 = opts.arrivalV2 !== false
+    this.adaptiveTurn = opts.adaptiveTurnDistance !== false
+    this.arrival = new ArrivalStateMachine({ v2: this.arrivalV2 })
+  }
+
+  /** v1.0.0(#9) — 마지막 BLE 전송 성공 시각 기록(마지막 fix 수신 시각과 분리) */
+  noteBleSendOk(nowMs: number): void {
+    this.lastBleSendOkAt = nowMs
+    if (this.last) {
+      const snap: NavigationSnapshot = Object.freeze({ ...this.last, lastBleSendOkAtMs: nowMs })
+      this.last = snap
+    }
+  }
+
+  /** v1.0.0(#12) — 사용자 확인(`도착 확인`) — 위치 정확도와 무관하게 도착으로 확정한다 */
+  confirmArrival(nowMs: number): NavigationSnapshot | null {
+    const prev = this.last
+    if (!prev) return null
+    if (prev.mode === 'straight') this.arrival.confirm()
+    if (prev.arrival === 'arrived') return prev
+    const snap: NavigationSnapshot = Object.freeze({ ...prev, revision: ++this.rev, arrival: 'arrived', updatedAtMs: nowMs })
+    this.last = snap
+    return snap
   }
 
   /** 표시값 최소 변경 간격(ms) — 다이얼(Medium) 간격과 같게 두면 글자·다이얼 숫자가 어긋나지 않는다 */
@@ -297,6 +371,7 @@ export class NavigationEngine {
     this.arrival.reset()
     this.last = null
     this.lastFixAt = 0
+    this.hereRun = 0
     this.health = 'live'
     this.recoveredUntilMs = 0
     this.prevQuality = null
@@ -369,6 +444,8 @@ export class NavigationEngine {
       weakGps: est.approx,
       locating: this.health === 'locating',
       locationHealth: this.health,
+      lastFixAtMs: this.lastFixAt,
+      lastBleSendOkAtMs: this.lastBleSendOkAt,
       updatedAtMs: nowMs,
       category: 'straight',
     }
@@ -388,14 +465,31 @@ export class NavigationEngine {
       minIntervalMs: this.minDisplayIntervalMs,
       force,
     })
+    // v1.0.0(#8) — 단계형 회전 카운트다운(≥100m 10m · 30~100m 5m · 10~30m 2m · <10m 1m · 불량 정확도는 보수적)
+    const turnOpts = this.adaptiveTurn
+      ? (() => {
+          const stepM = nextTurnStepM(state.distanceToNextStepM, est.quality)
+          return { forceStepM: stepM, minM: stepM }
+        })()
+      : { forceStepM: NAV_NEXT_TURN_STEP_M, minM: NAV_NEXT_TURN_MIN_M }
     const turn = this.nextTurnDisp.update(state.distanceToNextStepM, est.quality, est.motion, nowMs, {
       minIntervalMs: this.minDisplayIntervalMs,
-      forceStepM: NAV_NEXT_TURN_STEP_M,
-      minM: NAV_NEXT_TURN_MIN_M,
+      ...turnOpts,
       force,
     })
     const phase: ArrivalPhase = state.arrivalPhase ?? (state.arrived ? 'arrived' : state.near ? 'near' : 'approach')
-    const maneuverPhase = computeManeuverPhase(state, est.quality, this.health)
+    // v1.0.0(#8) — `여기서 ○○` 2 fix 일관성: 5m 이내 + 정확도 ≤25m 인 fix 가 연속으로 쌓인 횟수
+    const accM = typeof est.accuracy === 'number' && Number.isFinite(est.accuracy) ? est.accuracy : null
+    if (state.distanceToNextStepM <= MANEUVER_HERE_M && accM != null && accM <= MANEUVER_HERE_MAX_ACC_M && !state.arrived && !state.offRoute) {
+      this.hereRun++
+    } else {
+      this.hereRun = 0
+    }
+    const maneuverPhase = computeManeuverPhase(state, est.quality, this.health, {
+      adaptive: this.adaptiveTurn,
+      accuracyM: accM,
+      hereRun: this.hereRun,
+    })
     const snap: NavigationSnapshot = {
       revision: ++this.rev,
       tripEpoch: this.tripEpoch,
@@ -428,6 +522,8 @@ export class NavigationEngine {
       weakGps: est.approx,
       locating: this.health === 'locating',
       locationHealth: this.health,
+      lastFixAtMs: this.lastFixAt,
+      lastBleSendOkAtMs: this.lastBleSendOkAt,
       updatedAtMs: nowMs,
       category: 'route',
     }

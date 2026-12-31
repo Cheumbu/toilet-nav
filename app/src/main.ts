@@ -21,6 +21,7 @@ import { ToiletDataLoader } from './data/loader.ts'
 import { createOfflineRoadPackStore } from './data/roads-regions.ts'
 import { errorText, type DiagSnapshot } from './diag.ts'
 import { ToiletGlassesPlugin, type GlassesBridgeLike } from './glasses/plugin.ts'
+import { isAbsoluteCompassSupported } from './glasses/compass-prompt.ts'
 import { mountPhoneDiag, type PhoneDiagOptions, type PhoneDiagView } from './phone-diag.ts'
 import { browserLocalStorage, createLangPrefStore, effectiveLanguage, type LangPref } from './ui-lang.ts'
 
@@ -317,6 +318,14 @@ export async function bootG2(): Promise<void> {
       imperial: prefersImperial(langTag),
       routingSettings,
       routingManager,
+      // v1.0.0(#6 compassPrompt) — Android deviceorientationabsolute 지원 기기에서만 1회 안내 카드 · 동의 시 setCompassToggle(true)
+      compassSupport: () =>
+        isAbsoluteCompassSupported(
+          typeof window !== 'undefined'
+            ? (window as unknown as { DeviceOrientationEvent?: unknown; ondeviceorientationabsolute?: unknown })
+            : null,
+        ),
+      onCompassConsent: () => setCompassToggle(true),
       onDiag: (d) => {
         state.plugin = d
         publish()

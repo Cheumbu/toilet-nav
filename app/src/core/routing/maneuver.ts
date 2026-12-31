@@ -166,12 +166,54 @@ export interface ApproachParts {
   dist: string
 }
 
+/** v1.0.0(#8) — `곧 ○○` 5개 국어 어휘(회전 임박 30m 이내) — 음성·시험·문구 공용 */
+export function soonWord(type: ManeuverType, lang: Lang3): string {
+  const base: ManeuverType = type === 'depart' ? 'straight' : type
+  const word = MANEUVER_WORDS[base]?.[lang] ?? MANEUVER_WORDS.unknown[lang]
+  const isZh = lang === 'zh-Hans' || lang === 'zh-Hant'
+  if (lang === 'ko') {
+    const short =
+      base === 'slight_left' ? '왼쪽' : base === 'slight_right' ? '오른쪽' : base === 'sharp_left' ? '급좌회전' : base === 'sharp_right' ? '급우회전' : base === 'uturn' ? '유턴' : word
+    return `곧 ${short}`
+  }
+  if (lang === 'en') return `${base === 'uturn' ? 'U-turn' : word} soon`
+  if (isZh) return `${lang === 'zh-Hans' ? '即将' : '即將'}${word}`
+  return `まもなく${word}`
+}
+
+/**
+ * v1.0.0(#8) — 단계형 회전 거리 표기: ≥100m 10m · 30~100m 5m · 10~30m 2m · <10m 1m.
+ *  10m 미만은 1m 단위 정수(행동 문구는 approachParts 가 here/imminent 로 처리).
+ */
+export function formatTurnDistance(distanceM: number, imperial = false): string {
+  if (!Number.isFinite(distanceM) || distanceM <= 0) return '0m'
+  if (imperial) {
+    const feet = distanceM * 3.28084
+    if (feet < 1000) {
+      const step = distanceM >= 30 ? 10 : distanceM >= 10 ? 5 : 5
+      return `${Math.max(step, Math.round(feet / step) * step)} ft`
+    }
+    const miles = feet / 5280
+    return `${miles < 10 ? miles.toFixed(1) : Math.round(miles)} mi`
+  }
+  if (distanceM >= 1000) return kmText(distanceM / 1000)
+  if (distanceM >= 100) {
+    const rounded = Math.round(distanceM / 10) * 10
+    if (rounded >= 1000) return '1km'
+    return `${rounded}m`
+  }
+  if (distanceM >= 30) return `${Math.round(distanceM / 5) * 5}m`
+  if (distanceM >= 10) return `${Math.round(distanceM / 2) * 2}m`
+  return `${Math.max(1, Math.round(distanceM))}m`
+}
+
 /**
  * 2줄 회전 지침 — 방향과 거리를 분리해 핵심 지시가 156px 에서 잘리지 않게 한다.
  *  - 도착: dir=arriveWord, dist=''
  *  - 알 수 없는 코드: dir=`경로 확인`, dist=''
  *  - 직진형(직진·회전교차로·계단·횡단보도): dir=어휘, dist=거리 구문(≤5m 이면 없음)
- *  - 회전류: v0.7.1 F-10 — phase==='here' 이면 `여기서 ○○`(거리 구문 없음). 그 외 ≤15m `곧`, 그 밖 거리 구문.
+ *  - 회전류: v0.7.1 F-10 — phase==='here' 이면 `여기서 ○○`(거리 구문 없음). 그 외 ≤30m `곧`, 그 밖 거리 구문.
+ *  v1.0.0(#8) — 거리 구문은 단계형(formatTurnDistance: 100/30/10m 경계 · <10m 1m).
  */
 export function approachParts(
   type: ManeuverType,
@@ -190,18 +232,18 @@ export function approachParts(
   if (straightLike) {
     const dir = lang === 'en' && word === 'Go straight' ? 'Straight' : word
     if (!Number.isFinite(distanceM) || distanceM <= 5) return { dir, dist: '' }
-    return { dir, dist: distPhrase(formatStepDistance(distanceM, imperial)) }
+    return { dir, dist: distPhrase(formatTurnDistance(distanceM, imperial)) }
   }
   // v0.7.1 F-10 — 행동 단계(표시 숫자와 분리): 신뢰도 양호·신선할 때만 here
   if (phase === 'here' && Number.isFinite(distanceM)) {
     return { dir: hereWord(type, lang), dist: '' }
   }
-  // v0.7.0 — 직전 회전: `곧 우회전`(≤15m) — 10m 단위 숫자 + 표현
+  // v0.7.0 — 직전 회전: `곧 우회전`(≤30m, v1.0.0) — 단계형 숫자 + 표현
   if (distanceM <= MANEUVER_IMMINENT_M) {
     const soon = lang === 'ko' ? '곧' : lang === 'en' ? 'Soon' : isZh ? (lang === 'zh-Hans' ? '即将' : '即將') : 'まもなく'
     return { dir: word, dist: soon }
   }
-  return { dir: word, dist: distPhrase(formatStepDistance(distanceM, imperial)) }
+  return { dir: word, dist: distPhrase(formatTurnDistance(distanceM, imperial)) }
 }
 
 /** v0.7.0 — 바로 앞 회전 어휘(`여기서 우회전` · `Turn right here` · `ここで右折` · `在此右转`). 156px 안으로 줄인다 */

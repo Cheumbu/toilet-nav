@@ -18,7 +18,7 @@ import type { MessageKey } from '../i18n/index.ts'
 export type LocationGuideState = 'none' | 'locating' | 'permission' | 'phoneFirst'
 export type LocationGuideCardState = Exclude<LocationGuideState, 'none'>
 /** 메시지 카드 다음 행동(둘째 줄) 종류 — buildMessageView 가 cardAction* 키로 옮긴다 */
-export type MessageAction = 'retry' | 'expand' | 'location' | 'locating' | 'permission' | 'phoneFirst'
+export type MessageAction = 'retry' | 'expand' | 'location' | 'locating' | 'permission' | 'phoneFirst' | 'compass'
 
 export interface LocationGuideCard {
   /** 카드 제목 키 */

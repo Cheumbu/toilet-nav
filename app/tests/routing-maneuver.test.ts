@@ -6,6 +6,7 @@ import {
   approachInstruction,
   arriveText,
   formatStepDistance,
+  formatTurnDistance,
   instructionFor,
   maneuverArrowDeg,
   maneuverWord,
@@ -34,17 +35,25 @@ describe('maneuver — 자체 ko/en/ja 지침 (v0.4.0)', () => {
     expect(approachInstruction('right', 50, 'ko')).toBe('50m 후 우회전')
     expect(approachInstruction('right', 50, 'en')).toBe('Turn right in 50m')
     expect(approachInstruction('right', 50, 'ja')).toBe('50m先を右折')
-    expect(approachInstruction('left', 30, 'ko')).toBe('30m 후 좌회전')
-    expect(approachInstruction('left', 30, 'en')).toBe('Turn left in 30m')
-    expect(approachInstruction('left', 30, 'ja')).toBe('30m先を左折')
+    // v1.0.0(#8) — 30m 이하는 `곧 ○○`(임박 30m) · 35m 는 거리 문구
+    expect(approachInstruction('left', 30, 'ko')).toBe('곧 좌회전')
+    expect(approachInstruction('left', 30, 'en')).toBe('Turn left soon')
+    expect(approachInstruction('left', 30, 'ja')).toBe('まもなく左折')
+    expect(approachInstruction('left', 35, 'ko')).toBe('40m 후 좌회전')
+    // v1.0.0(#8) — 안경 거리 줄(dirDist)은 단계형 formatTurnDistance(30~100m 5m · 10~30m 2m · <10m 1m)
+    expect(formatTurnDistance(35)).toBe('35m')
+    expect(formatTurnDistance(14)).toBe('14m')
+    expect(formatTurnDistance(7)).toBe('7m')
+    expect(formatTurnDistance(126)).toBe('130m')
   })
 
-  it('임박(≤15m)은 곧 우회전 / Turn right soon / まもなく右折', () => {
-    expect(MANEUVER_IMMINENT_M).toBe(15)
+  it('v1.0.0(#8) 임박(≤30m)은 곧 우회전 / Turn right soon / まもなく右折', () => {
+    expect(MANEUVER_IMMINENT_M).toBe(30)
     expect(approachInstruction('right', 15, 'ko')).toBe('곧 우회전')
     expect(approachInstruction('right', 15, 'en')).toBe('Turn right soon')
     expect(approachInstruction('right', 15, 'ja')).toBe('まもなく右折')
-    expect(approachInstruction('right', 16, 'ko')).toBe('20m 후 우회전')
+    expect(approachInstruction('right', 30, 'ko')).toBe('곧 우회전')
+    expect(approachInstruction('right', 31, 'ko')).toBe('30m 후 우회전')
   })
 
   it('직진은 거리 포함 — 직진 120m / Straight 120m / 直進 120m', () => {
@@ -60,7 +69,9 @@ describe('maneuver — 자체 ko/en/ja 지침 (v0.4.0)', () => {
     expect(approachInstruction('right', 50, 'zh-Hant')).toBe('50m後右轉')
     expect(approachInstruction('right', 15, 'zh-Hans')).toBe('即将右转')
     expect(approachInstruction('right', 15, 'zh-Hant')).toBe('即將右轉')
-    expect(approachInstruction('right', 16, 'zh-Hans')).toBe('20m后右转')
+    // v1.0.0(#8) — 16m 도 임박(≤30m) · 31m 는 거리 문구(30m 반올림)
+    expect(approachInstruction('right', 16, 'zh-Hans')).toBe('即将右转')
+    expect(approachInstruction('right', 31, 'zh-Hans')).toBe('30m后右转')
     expect(approachInstruction('unknown', 50, 'zh-Hans')).toBe('查看路线')
     expect(approachInstruction('arrive', 0, 'zh-Hans')).toBe('已到达 · 环顾四周')
     expect(approachInstruction('arrive', 0, 'zh-Hant')).toBe('已抵達 · 環顧四周')

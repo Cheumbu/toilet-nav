@@ -275,7 +275,7 @@ describe('v0.9.1 ② MAP_POLICY — 상세 약도 정책 상수', () => {
     expect(DEFAULT_FEATURE_FLAGS.headingUp).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.detailSketchV1).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.ofmDetailKoreaV1).toBe(true)
-    expect(APP_VERSION).toBe('0.9.6')
+    expect(APP_VERSION).toBe('1.0.0')
   })
 })
 
@@ -922,7 +922,7 @@ describe('v0.9.1 ④⑥ plugin — 한국 roads/kr + OFM z14 병행 · 무중단
     expect(s.plugin.snapshot().routeActive).toBe(true)
   })
 
-  it('이탈 배너 중에도 탭 = 보기 전환 · 배너 문구 `경로 이탈 45m · 메뉴에서 재탐색` · 힌트에 길게: 메뉴 1회', async () => {
+  it('이탈 배너 중에도 탭 = 보기 전환 · 배너 문구 `경로 이탈 45m · 복귀 방향으로 ↘`(v1.0.0) · 힌트에 길게: 메뉴 1회', async () => {
     const s = await setupPlugin()
     await s.toMove()
     const p: any = s.plugin as any
@@ -938,7 +938,9 @@ describe('v0.9.1 ④⑥ plugin — 한국 roads/kr + OFM z14 병행 · 무중단
     p.dialModel = { mode: 'arrow', arrowDeg: 90, distanceText: '50m' }
     await p.renderPage()
     await sleep(5)
-    expect(s.plugin.snapshot().routeBanner).toBe('경로 이탈 45m · 메뉴에서 재탐색')
+    // v1.0.0(#11 localRejoinHint) — 이탈 배너는 로컬 복귀 방향 화살표(경로 선분 투영 · API 0회)를 함께 보여 준다
+    const banner = s.plugin.snapshot().routeBanner!
+    expect(banner).toMatch(/^경로 이탈 45m · 복귀 방향으로 [↑↗→↘↓↙←↖]$/)
     const spec = s.plugin.buildSpec()
     // v0.9.2(MX-01) — 이탈 배너 동안 메뉴(길게) 발견성 문구 1회
     expect(textOf(spec, 'hintMove')).toBe('탭: 방향 보기 · 더블탭: 뒤로 · 길게: 메뉴')
@@ -949,6 +951,6 @@ describe('v0.9.1 ④⑥ plugin — 한국 roads/kr + OFM z14 병행 · 무중단
     expect(s.plugin.snapshot().moveViewMode).toBe('direction')
     const dirPushes = s.calls.images.filter((im: any) => im.containerName === 'sketch')
     expect(dirPushes.length).toBeGreaterThanOrEqual(1)
-    expect(dirPushes[dirPushes.length - 1].imageData).toEqual(directionCardRawBytes(p.dialModel, 288, 144, '경로 이탈 45m · 메뉴에서 재탐색'))
+    expect(dirPushes[dirPushes.length - 1].imageData).toEqual(directionCardRawBytes(p.dialModel, 288, 144, banner))
   })
 })

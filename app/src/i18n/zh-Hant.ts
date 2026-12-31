@@ -218,4 +218,21 @@ export const zhHant: Record<MessageKey, string> = {
   feedbackForm: '傳送意見回饋',
   feedbackIssues: 'GitHub Issues',
   feedbackNote: '無需登入 · 請勿填寫個人資料',
+
+  // v1.0.0 — 整合即時導航補丁(位置新鮮度 · 到達 v2 · 本地返回方向 · 指南針提示卡 · 快速切換)
+  locUpdating: '正在更新位置',
+  locDelaySec: 'GPS延遲 · {sec}秒前',
+  locWaiting: '等待定位訊號',
+  locRecoverDone: '位置已更新',
+  arriveNear: '廁所附近',
+  arriveEntrance: '請確認入口',
+  arriveChecking: '目的地附近 ·\n正在確認位置',
+  routeBannerRejoin: '偏離路線 {dist} · 返回方向 {arrow}',
+  compassPromptTitle: '開啟指南針方向？',
+  compassPromptSub: '站著轉身也能顯示方向',
+  compassPromptHint: '點按：開啟 · 雙擊：跳過',
+  cardActionCompass: '點按即可開啟指南針方向',
+  menuSwitchCloser: '更近的廁所',
+  switchConfirmHint: '點按：切換到{name} {dist} · 雙擊：取消',
+  menuArriveConfirm: '確認到達',
 }

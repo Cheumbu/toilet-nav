@@ -17,6 +17,7 @@ import {
   RENDER_SKETCH_MIN_MS,
   RENDER_SKETCH_MOVE_M,
   RENDER_SKETCH_ROTATE_DEG,
+  SHARED_IMAGE_BUDGET_PER_MIN_BYTES,
   SKETCH_SCALE_HYSTERESIS,
   SKETCH_SCALE_STEPS_M,
   SKETCH_IMAGE_BYTES,
@@ -26,6 +27,10 @@ import {
   URGENT_BUDGET_CAPACITY_BYTES,
   URGENT_BUDGET_PER_MIN_BYTES,
   URGENT_DIAL_MIN_MS,
+  URGENT_SKETCH_BUDGET,
+  URGENT_SKETCH_BURST,
+  URGENT_SKETCH_CONGESTED_INTERVAL_MS,
+  URGENT_SKETCH_MIN_MS,
 } from '../config.ts'
 import { haversineM } from '../core/geo.ts'
 
@@ -99,6 +104,10 @@ export interface RenderTierIntervals {
   sketchMoveM: number
   sketchRotateDeg: number
   sketchMaxWaitMs: number
+  /** v1.0.0(#2) — 긴급 약도 하한(ms). 기본 URGENT_SKETCH_MIN_MS(1,500) */
+  urgentSketchMs?: number
+  /** v1.0.0(#2) — BLE 적체 시 약도 폴백 간격(ms). 기본 URGENT_SKETCH_CONGESTED_INTERVAL_MS(5,000) */
+  congestedSketchMs?: number
 }
 
 export const DEFAULT_RENDER_INTERVALS: RenderTierIntervals = {
@@ -108,6 +117,64 @@ export const DEFAULT_RENDER_INTERVALS: RenderTierIntervals = {
   sketchMoveM: RENDER_SKETCH_MOVE_M,
   sketchRotateDeg: RENDER_SKETCH_ROTATE_DEG,
   sketchMaxWaitMs: RENDER_SKETCH_MAX_WAIT_MS,
+  urgentSketchMs: URGENT_SKETCH_MIN_MS,
+  congestedSketchMs: URGENT_SKETCH_CONGESTED_INTERVAL_MS,
+}
+
+/**
+ * v1.0.0(#3 unifiedScheduler) — 모든 이미지 전송(다이얼·약도·긴급·전환)을 합산하는 공통 예산(잠정 550KB/min).
+ *  기능별로 예산을 따로 늘리지 않고, 상한을 넘으면 긴급 슬롯부터 멈춘다(예약 티어만 유지).
+ *  최근 60초 창에 실제로 보낸 바이트를 기록해 판정한다.
+ */
+export class SharedImageBudget {
+  private readonly capPerMin: number
+  private sent: Array<{ at: number; bytes: number }> = []
+
+  constructor(capPerMinBytes: number = SHARED_IMAGE_BUDGET_PER_MIN_BYTES) {
+    this.capPerMin = Math.max(0, capPerMinBytes)
+  }
+
+  reset(): void {
+    this.sent = []
+  }
+
+  private pruned(nowMs: number): Array<{ at: number; bytes: number }> {
+    this.sent = this.sent.filter((e) => e.at > nowMs - 60_000 && e.at <= nowMs)
+    return this.sent
+  }
+
+  bytesLastMinute(nowMs: number): number {
+    return this.pruned(nowMs).reduce((s, e) => s + e.bytes, 0)
+  }
+
+  remaining(nowMs: number): number {
+    return Math.max(0, this.capPerMin - this.bytesLastMinute(nowMs))
+  }
+
+  /** 지금 bytes 를 더 보내도 상한 안인가(소모하지 않음) */
+  canSend(bytes: number, nowMs: number): boolean {
+    return this.bytesLastMinute(nowMs) + bytes <= this.capPerMin
+  }
+
+  /** 실제 전송 성공 시 기록(상한을 넘겨도 기록은 한다 — 이후 전송이 멈춘다) */
+  record(bytes: number, nowMs: number): void {
+    this.pruned(nowMs)
+    this.sent.push({ at: nowMs, bytes })
+  }
+
+  /** 지금 bytes 를 보낼 수 있게 될 때까지 기다릴 시간(ms) — 창에서 가장 오래된 기록이 빠지는 시각 기준 */
+  waitMs(bytes: number, nowMs: number): number {
+    let over = this.bytesLastMinute(nowMs) + bytes - this.capPerMin
+    if (over <= 0) return 0
+    const list = this.pruned(nowMs)
+    let wait = 0
+    for (const e of list) {
+      over -= e.bytes
+      wait = Math.max(wait, e.at + 60_000 - nowMs)
+      if (over <= 0) break
+    }
+    return Math.max(0, wait)
+  }
 }
 
 export interface SketchAnchor {
@@ -162,9 +229,17 @@ export class RenderScheduler {
   private urgentBudget = new UrgentImageBudget()
   /** v0.9.3 — 탭 보기 전환 스케치 전용 예산(다이얼 긴급 예산과 분리). 다른 경로의 약도는 쓰지 않는다 */
   private sketchSwitchBudget = new UrgentImageBudget(SKETCH_SWITCH_BUDGET_CAPACITY_BYTES, SKETCH_SWITCH_BUDGET_PER_MIN_BYTES)
+  /** v1.0.0(#2) — 긴급 약도 예산(버스트 20,736B = 1장 · 분당 41,472B = 2장). 전환 전용 예산과 분리 */
+  private urgentSketchBudget = new UrgentImageBudget(URGENT_SKETCH_BURST, URGENT_SKETCH_BUDGET)
+  /** v1.0.0(#3) — 공통 이미지 예산 상한(550KB/min). sharedBudget=false 면 판정하지 않는다 */
+  private sharedBudget = new SharedImageBudget(SHARED_IMAGE_BUDGET_PER_MIN_BYTES)
+  private sharedBudgetEnabled = true
+  /** v1.0.0(#2) — BLE 적체 상태면 긴급 약도를 끄고 5초 간격으로 폴백한다 */
+  private congested = false
 
-  constructor(opts: Partial<RenderTierIntervals> = {}) {
+  constructor(opts: Partial<RenderTierIntervals> = {}, flags: { sharedBudget?: boolean } = {}) {
     this.intervals = { ...DEFAULT_RENDER_INTERVALS, ...opts }
+    this.sharedBudgetEnabled = flags.sharedBudget !== false
   }
 
   reset(): void {
@@ -174,6 +249,76 @@ export class RenderScheduler {
     this.sketchPendingSince = null
     this.urgentBudget.reset()
     this.sketchSwitchBudget.reset()
+    this.urgentSketchBudget.reset()
+    this.sharedBudget.reset()
+    this.congested = false
+  }
+
+  // ------------------------------------------------------------------ v1.0.0(#2 #3) 긴급 약도 · 적체 · 공통 예산
+  /** BLE 적체 상태 설정 — true 면 긴급 약도를 멈추고 약도 간격을 5초로 폴백 */
+  setCongested(on: boolean): void {
+    this.congested = on === true
+  }
+
+  isCongested(): boolean {
+    return this.congested
+  }
+
+  /** 현재 약도 예약 간격(ms) — 적체면 5초(설정값보다 짧지 않게)로 폴백 */
+  sketchIntervalMs(): number {
+    if (!this.congested) return this.intervals.sketchMs
+    return Math.max(this.intervals.sketchMs, this.intervals.congestedSketchMs ?? URGENT_SKETCH_CONGESTED_INTERVAL_MS)
+  }
+
+  /** v1.0.0(#2) — 긴급 약도 하한(1,500ms)이 지났는가 */
+  sketchUrgentDue(nowMs: number): boolean {
+    if (this.congested) return false
+    return nowMs - this.lastSketchAt >= Math.min(this.intervals.sketchMs, this.intervals.urgentSketchMs ?? URGENT_SKETCH_MIN_MS)
+  }
+
+  sketchUrgentBudgetOk(nowMs: number): boolean {
+    if (this.congested) return false
+    return this.urgentSketchBudget.canConsume(SKETCH_IMAGE_BYTES, nowMs)
+  }
+
+  /** 공통 이미지 예산까지 통과해야 긴급 약도를 보낸다 */
+  sketchUrgentReady(nowMs: number): boolean {
+    if (!this.sketchUrgentDue(nowMs) || !this.sketchUrgentBudgetOk(nowMs)) return false
+    return this.sharedImageOk(SKETCH_IMAGE_BYTES, nowMs)
+  }
+
+ /** 긴급 약도를 보내기까지 남은 하한 시간(ms) */
+  sketchUrgentWaitMs(nowMs: number): number {
+    const minMs = Math.min(this.intervals.sketchMs, this.intervals.urgentSketchMs ?? URGENT_SKETCH_MIN_MS)
+    return Math.max(0, minMs - (nowMs - this.lastSketchAt))
+  }
+
+  sketchUrgentBudgetRemaining(nowMs: number): number {
+    return this.urgentSketchBudget.remaining(nowMs)
+  }
+
+  sketchUrgentBytesLastMinute(nowMs: number): number {
+    return this.urgentSketchBudget.bytesLastMinute(nowMs)
+  }
+
+  /** v1.0.0(#3) — 공통 이미지 예산에 bytes 를 더 보내도 되는가 */
+  sharedImageOk(bytes: number, nowMs: number): boolean {
+    if (!this.sharedBudgetEnabled) return true
+    return this.sharedBudget.canSend(bytes, nowMs)
+  }
+
+  /** v1.0.0(#3) — 공통 이미지 예산 대기(ms) */
+  sharedImageWaitMs(bytes: number, nowMs: number): number {
+    if (!this.sharedBudgetEnabled) return 0
+    return this.sharedBudget.waitMs(bytes, nowMs)
+  }
+
+  sharedImageBytesLastMinute(nowMs: number): number {
+    return this.sharedBudget.bytesLastMinute(nowMs)
+  }
+
+  sharedImageRemaining(nowMs: number): number {
+    return this.sharedBudget.remaining(nowMs)
   }
 
   fastDue(nowMs: number): boolean {
@@ -214,7 +359,7 @@ export class RenderScheduler {
   }
 
   sketchDue(nowMs: number): boolean {
-    return nowMs - this.lastSketchAt >= this.intervals.sketchMs
+    return nowMs - this.lastSketchAt >= this.sketchIntervalMs()
   }
 
   /**
@@ -257,7 +402,7 @@ export class RenderScheduler {
   }
 
   sketchWaitMs(nowMs: number): number {
-    return Math.max(0, this.intervals.sketchMs - (nowMs - this.lastSketchAt))
+    return Math.max(0, this.sketchIntervalMs() - (nowMs - this.lastSketchAt))
   }
 
   markFastSent(nowMs: number): void {
@@ -277,16 +422,23 @@ export class RenderScheduler {
     if (urgent && nowMs - this.lastDialAt < this.intervals.dialMs) {
       this.urgentBudget.consume(DIAL_IMAGE_BYTES, nowMs)
     }
+    this.sharedBudget.record(DIAL_IMAGE_BYTES, nowMs)
     this.lastDialAt = nowMs
     this.lastSentTier = 'dial'
   }
 
-  markSketchSent(nowMs: number, urgent = false): void {
-    // v0.9.3 — 보기 전환 긴급 스케치가 5초 예약 간격보다 먼저 나갔을 때만 전환 전용 예산을 소모한다
-    // (일반 5초 티어가 이미 보내는 경우는 대체이므로 중복 계산하지 않는다)
+  /**
+   * v0.9.3 — 약도 전송 기록. 긴급 전송은 종류별로 전용 예산을 소모한다:
+   *  · kind 'switch'(기본) = 탭 보기 전환 전용 예산(v0.9.3)
+   *  · kind 'urgent' = v1.0.0 긴급 약도 예산(큰 회전·임박·이탈·재탐색·목적지 변경)
+   * 둘 다 예약 간격보다 먼저 나갔을 때만 소모한다(예약 전송은 대체이므로 중복 계산하지 않는다).
+   */
+  markSketchSent(nowMs: number, urgent = false, kind: 'switch' | 'urgent' = 'switch'): void {
     if (urgent && nowMs - this.lastSketchAt < this.intervals.sketchMs) {
-      this.sketchSwitchBudget.consume(SKETCH_IMAGE_BYTES, nowMs)
+      if (kind === 'urgent') this.urgentSketchBudget.consume(SKETCH_IMAGE_BYTES, nowMs)
+      else this.sketchSwitchBudget.consume(SKETCH_IMAGE_BYTES, nowMs)
     }
+    this.sharedBudget.record(SKETCH_IMAGE_BYTES, nowMs)
     this.lastSketchAt = nowMs
     this.sketchPendingSince = null
     this.lastSentTier = 'sketch'

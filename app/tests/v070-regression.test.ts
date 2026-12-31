@@ -233,7 +233,7 @@ describe('v0.7.0 RouteTracker — 순방향 창·후퇴 확인·거리 비율 �
 })
 
 describe('v0.7.0 플러그인 통합 — fix 당 1회 · O-1 · 도로 재요청 0회', () => {
-  it('경로 모드 — fix 당 tracker.update 정확히 1회, 3m 전진마다 글자만 갱신되고 약도는 재전송되지 않는다(O-1)', async () => {
+  it('경로 모드 — fix 당 tracker.update 정확히 1회, v1.0.0 3m·3초 티어로 약도 갱신(1°/5m 토큰 없음 · O-1) · 도로 재요청 0회', async () => {
     const s = await setup()
     await toMove(s.plugin)
     expect(await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('routed')
@@ -250,8 +250,8 @@ describe('v0.7.0 플러그인 통합 — fix 당 1회 · O-1 · 도로 재요청
     const nextTurn0 = s.plugin.snapshot().displayedNextTurnM!
     expect(nextTurn0).toBe(80)
 
-    // 2m 씩 전진 + 1° 씩 heading 흔들림 — 표시 남은 거리(2m 단계) 글자는 갱신되지만
-    // 약도는 Slow 정책(10m · 15°)을 못 넘어 재전송되지 않는다(O-1: 1°·5m 토큰 제거)
+    // 2m 씩 전진 + 1° 씩 heading 흔들림 — 표시 남은 거리(2m 단계) 글자는 즉시 갱신,
+    // 약도는 v1.0.0(#1 adaptiveSketch) 기준(3m 이동 · 3초 티어)을 넘은 3번째 fix(t=3,000ms·6m)에서 1장 갱신된다
     for (let i = 1; i <= 3; i++) {
       s.advance(1000)
       const p = eastPoint(i * 2)
@@ -261,10 +261,11 @@ describe('v0.7.0 플러그인 통합 — fix 당 1회 · O-1 · 도로 재요청
     expect(updates).toBe(3) // fix 수 = tracker.update 횟수
     expect(s.plugin.snapshot().displayedRemainingM!).toBeLessThan(78)
     expect(s.fb.calls.upgrade.length).toBeGreaterThan(upgrades0) // bodyInfo 남은 거리 글자 갱신
+    // v1.0.0(#1) 3m 기준 — 4m 지점에서 기준점이 한 번 옮겨졌지만 같은 1e-4 셀(≈9m)이라 약도 키는 그대로(재전송 0)
     expect(imageCount(s.fb, CID.sketch)).toBe(sketches0)
     expect(s.roadLoads.length).toBe(roads0)
 
-    // 10m 이상 전진 — 다음 회전 거리 표시(10m 단위)가 70m 로 바뀌어 다이얼 재전송, 약도 기준점도 갱신(10m)
+    // 12m 전진 — 다음 회전 거리 표시(단계형: 30~100m 5m 단위 → 66m → 65m)가 바뀌어 다이얼 재전송, 약도도 갱신(3m 기준 · 새 셀)
     for (let i = 4; i <= 6; i++) {
       s.advance(1000)
       const p = eastPoint(i * 2)
@@ -272,9 +273,11 @@ describe('v0.7.0 플러그인 통합 — fix 당 1회 · O-1 · 도로 재요청
       await sleep(20)
     }
     expect(updates).toBe(6)
-    expect(s.plugin.snapshot().displayedNextTurnM!).toBe(70)
+    expect(s.plugin.snapshot().displayedNextTurnM!).toBe(65)
     expect(imageCount(s.fb, CID.dial)).toBeGreaterThan(dials0)
     expect(imageCount(s.fb, CID.sketch)).toBeGreaterThan(sketches0)
+    // 도로선 재요청 0회(같은 커버리지)
+    expect(s.roadLoads.length).toBe(roads0)
     // 도로선 재요청 0회(같은 커버리지)
     expect(s.roadLoads.length).toBe(roads0)
 

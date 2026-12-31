@@ -127,7 +127,7 @@ const dialTextOf = (plugin: ToiletGlassesPlugin): string => {
 }
 
 describe('이동 화면 따라오기 (v0.2.1 → v0.3.0)', () => {
-  it('v0.6.5 — 2m 단위로 거리·다이얼을 바로 갱신하고, 약도·도로선 재생성은 8m/centerKey 기준을 유지한다 — 화면은 이동 유지, 텍스트만/이미지 분리 갱신', async () => {
+  it('v1.0.0(#1) — 2m 단위로 거리·다이얼을 바로 갱신하고, 약도는 3m·셀 기준으로 갱신한다 — 화면은 이동 유지, 텍스트만/이미지 분리 갱신', async () => {
     const fb = fakeBridge()
     const { plugin } = makePlugin(fb, [F1])
     await plugin.start()
@@ -149,33 +149,33 @@ describe('이동 화면 따라오기 (v0.2.1 → v0.3.0)', () => {
     expect(textOf(plugin, 'bodyInfo')).toMatch(/도착까지 █{19}▁{1}/)
     expect((plugin as any).dialModel.distanceText).toBe('96m')
     expect(dialCount()).toBe(startDial + 1)
-    // 약도는 아직 10m 미만이라 다시 만들지 않는다(대역폭 보호)
+    // v1.0.0(#1 adaptiveSketch) — 3m 기준을 넘었지만 EMA 추정 위치가 아직 같은 1e-4 셀(≈9m)이라 약도는 그대로
     expect(sketchCount()).toBe(startSketch)
 
-    // 2) 누적 +10m — 92m: 진행 막대 18/20, 다이얼 92m. 추정 이동이 아직 10m 미만이라 약도는 그대로
+    // 2) 누적 +10m — 92m: 진행 막대 18/20, 다이얼 92m. 3m 기준 + 새 셀 → 약도 1장 갱신
     fb.loc({ ...B, longitude: B.longitude + 10 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
     await sleep(15)
     expect(textOf(plugin, 'bodyInfo')).toMatch(/도착까지 █{18}▁{2}/)
     expect((plugin as any).dialModel.distanceText).toBe('92m')
     expect(dialCount()).toBe(startDial + 2)
-    expect(sketchCount()).toBe(startSketch)
+    expect(sketchCount()).toBe(startSketch + 1)
     // 이동 중에는 전체 rebuild 가 일어나지 않는다
     expect(fb.calls.rebuild.length).toBe(rebuildsAfterMove)
 
-    // 3) +15m — 88m: Slow 약도 기준점이 10m 를 넘어 다시 만들어진다(약도 새로 전송)
+    // 3) +15m — 88m: EMA 추정 위치가 아직 같은 셀(≈13m)이라 약도는 그대로
     fb.loc({ ...B, longitude: B.longitude + 15 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
     await sleep(15)
     expect((plugin as any).dialModel.distanceText).toBe('86m') // v0.7.1 — good α 0.72(구 unknown 0.65)로 2m 이른 수렴
     expect(dialCount()).toBe(startDial + 3)
     expect(sketchCount()).toBe(startSketch + 1)
 
-    // 4) +20m — 82m(16/20칸): 마지막 약도 기준점(+15m)에서 10m 미만이라 약도는 그대로
+    // 4) +20m — 82m(16/20칸): 추정 위치가 다음 셀로 넘어가 약도가 한 번 더 갱신된다
     fb.loc({ ...B, longitude: B.longitude + 20 * LON_PER_M, heading: 0, timestamp: NOW.getTime() })
     await sleep(15)
     expect(textOf(plugin, 'bodyInfo')).toMatch(/도착까지 █{16}▁{4}/)
     expect((plugin as any).dialModel.distanceText).toBe('82m')
     expect(dialCount()).toBe(startDial + 4)
-    expect(sketchCount()).toBe(startSketch + 1)
+    expect(sketchCount()).toBe(startSketch + 2)
 
     // 이동 중 목록 화면(rebuild with listObject)으로 튀지 않았다
     const laterRebuilds = (fb.calls.rebuild.slice(rebuildsAfterMove) as any[]).filter((r) => r.listObject?.length > 0)

@@ -400,9 +400,10 @@ describe('v0.8.1 ④·⑤ 상태 머신 — HOLD / NORTH / RECOVERING · 정지 
 
 // =========================================================================== ⑥ 보수적 변위 벡터 fallback
 describe('v0.8.1 ⑥ 보수적 변위 벡터 fallback — 기본 OFF · 3m 변위 금지', () => {
-  it('기본 feature flag — headingEngineV2 켜짐 · headingDisplacement 꺼짐', () => {
+  it('기본 feature flag — headingEngineV2 켜짐 · v1.0.0 headingDisplacement 기본 ON(롤백 autoHeadingFusion)', () => {
     expect(DEFAULT_FEATURE_FLAGS.headingEngineV2).toBe(true)
-    expect(DEFAULT_FEATURE_FLAGS.headingDisplacement).toBe(false)
+    expect(DEFAULT_FEATURE_FLAGS.headingDisplacement).toBe(true)
+    expect(DEFAULT_FEATURE_FLAGS.autoHeadingFusion).toBe(true)
   })
 
   it('3m 변위는 금지 — 누적 12m 미만이면 null', () => {
@@ -537,16 +538,19 @@ describe('v0.8.1 ⑦ 긴급 다이얼 갱신 — 하한 1,000ms · 분당 60KB �
     expect(b.remaining(600_000)).toBe(URGENT_BUDGET_CAPACITY_BYTES)
   })
 
-  it('약도 기본 티어는 5,000ms 유지 — 긴급 스케치는 v0.9.3 보기 전환 플래그·전용 예산 경로로만 열린다', () => {
+  it('약도 예약 티어(v1.0.0 3,000ms) — 긴급 약도는 별도 예산(1,500ms·41,472B/min), 전환은 300ms·전용 예산', () => {
     const s = new RenderScheduler()
     s.reset()
     s.markSketchSent(1000)
-    expect(s.sketchDue(5999)).toBe(false)
-    expect(s.sketchDue(6000)).toBe(true)
-    // v0.9.3 — 일반 약도는 5초 티어 그대로. 전환 긴급 경로(하한 300ms)는 별도 플래그·예산을 쓰는 호출부에서만 탄다
+    expect(s.sketchDue(3999)).toBe(false)
+    expect(s.sketchDue(4000)).toBe(true)
+    // v0.9.3 — 전환 긴급 경로(하한 300ms)는 별도 플래그·예산을 쓰는 호출부에서만 탄다
     expect(s.sketchSwitchDue(1299)).toBe(false)
     expect(s.sketchSwitchDue(1300)).toBe(true)
-    expect(typeof (s as any).urgentSketch).toBe('undefined')
+    // v1.0.0(#2) — 긴급 약도는 전환 예산과 분리된 자체 예산(버스트 1장 20,736B · 분당 41,472B)
+    expect(s.sketchUrgentDue(2499)).toBe(false)
+    expect(s.sketchUrgentDue(2500)).toBe(true)
+    expect(s.sketchUrgentBudgetRemaining(1000)).toBe(20_736)
   })
 })
 
@@ -579,7 +583,10 @@ describe('v0.8.1 ⑧ 회전 5m 이내 `여기서` — `10m`↔`여기서 ○○`
     const at = { lat: c47[1], lon: c47[0], accuracy: 8 }
     const st = tracker.update(at, 1000)
     expect(st.distanceToNextStepM).toBeLessThanOrEqual(5)
-    const snap = eng.updateRoute({ est: { ...good, ...at }, state: st, directDistanceM: 31, headingDeg: 90, nowMs: 1000, routeRevision: 1, provider: 'ors' })
+    // v1.0.0(#8) — `여기서` 는 연속 2 fix 일관성: 첫 fix 는 imminent, 두 번째 fix 에서 here
+    const snap1 = eng.updateRoute({ est: { ...good, ...at }, state: st, directDistanceM: 31, headingDeg: 90, nowMs: 1000, routeRevision: 1, provider: 'ors' })
+    expect(snap1.maneuverPhase).toBe('imminent')
+    const snap = eng.updateRoute({ est: { ...good, ...at }, state: st, directDistanceM: 31, headingDeg: 90, nowMs: 2000, routeRevision: 1, provider: 'ors' })
     expect(snap.maneuverPhase).toBe('here')
     for (const lang of SUPPORTED_LANGUAGES) {
       const rt = buildRouteMoveTexts({
@@ -774,8 +781,12 @@ describe('v0.8.1 ⑩ plugin 통합 — 긴급 다이얼 · 안내 문구 · `여
     expect(await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })).toBe('routed')
     expect(s.plugin.snapshot().moveMode).toBe('route')
     expect(textOf(s.plugin.buildSpec(), 'dialLabel')).toBe('회전까지')
-    // 47m 지점으로 이동 — 회전(50m) 3m 전 → 여기서 우회전
+    // 47m 지점으로 이동 — 회전(50m) 3m 전 → v1.0.0(#8) 연속 2 fix 일관성 뒤 `여기서 우회전`
     s.advance(1000)
+    s.fb.loc({ ...eastPoint(47), heading: 90, timestamp: s.nowMs() })
+    await sleep(20)
+    expect(s.plugin.snapshot().maneuverPhase).toBe('imminent') // 첫 fix — 2 fix 일관성 대기
+    s.advance(300)
     s.fb.loc({ ...eastPoint(47), heading: 90, timestamp: s.nowMs() })
     await sleep(20)
     expect(s.plugin.snapshot().maneuverPhase).toBe('here')

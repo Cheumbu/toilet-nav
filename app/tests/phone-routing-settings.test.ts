@@ -550,7 +550,7 @@ describe('v0.8.0 폰 설정 — 자동 재탐색 토글(옵트인 · 기본 OFF)
     expect(desc).toContain('최대 3회')
   })
 
-  it('키 저장 + 동의 뒤 켜면 저장소 autoReroute=true · settingsRevision 증가 · onChanged 호출, 끄면 false', async () => {
+  it('v1.0.0 — 키 저장 + 동의 뒤 기본 ON(checked) · 끄면 false · 다시 켜면 true · settingsRevision 증가 · onChanged 호출', async () => {
     const store = new RoutingSettingsStore(createMemoryRoutingStorage(), { now: () => new Date('2026-12-27T16:10:00+09:00') })
     await store.load()
     await store.setKey('ors', 'eyKEYTOGGLE1234567')
@@ -562,20 +562,20 @@ describe('v0.8.0 폰 설정 — 자동 재탐색 토글(옵트인 · 기본 OFF)
       settings: store, manager, lang: 'ko', onChanged: () => { changed++ },
     })
     const box = container.byClass('tn-routing-auto-box')!
-    expect(box.checked).toBe(false) // 기본 OFF
+    expect(box.checked).toBe(true) // v1.0.0 — BYOK 키·동의가 있으면 기본 ON
     expect(box.disabled).toBe(false) // 키·동의 있음
     const rev0 = store.revision
-    box.checked = true
-    box.fire('change')
-    await sleep(10)
-    expect(store.autoReroute).toBe(true)
-    expect(store.revision).toBe(rev0 + 1)
-    expect(changed).toBe(1)
-    expect(box.checked).toBe(true)
     box.checked = false
     box.fire('change')
     await sleep(10)
     expect(store.autoReroute).toBe(false)
+    expect(store.revision).toBe(rev0 + 1)
+    expect(changed).toBe(1)
+    expect(box.checked).toBe(false)
+    box.checked = true
+    box.fire('change')
+    await sleep(10)
+    expect(store.autoReroute).toBe(true)
     expect(changed).toBe(2)
     // 동의 철회 → 토글 비활성(자동 재탐색 무시)
     await store.withdrawConsent()

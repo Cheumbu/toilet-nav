@@ -17,11 +17,11 @@ function anchor(over: Partial<SketchAnchor> = {}): SketchAnchor {
 }
 
 describe('v0.7.0 RenderScheduler — 3-tier 간격', () => {
-  it('Fast 600ms · Medium 다이얼 1,500ms · Slow 약도 5,000ms 간격', () => {
+  it('Fast 600ms · Medium 다이얼 1,500ms · Slow 약도 3,000ms(v1.0.0) 간격', () => {
     const s = new RenderScheduler()
     expect(s.intervals.fastMs).toBe(600)
     expect(s.intervals.dialMs).toBe(1500)
-    expect(s.intervals.sketchMs).toBe(5000)
+    expect(s.intervals.sketchMs).toBe(3000)
     expect(s.fastDue(0)).toBe(true)
     s.markFastSent(1000)
     expect(s.fastDue(1599)).toBe(false)
@@ -31,41 +31,41 @@ describe('v0.7.0 RenderScheduler — 3-tier 간격', () => {
     expect(s.dialDue(2500)).toBe(true)
     expect(s.dialWaitMs(2000)).toBe(500)
     s.markSketchSent(1000)
-    expect(s.sketchDue(5999)).toBe(false)
-    expect(s.sketchDue(6000)).toBe(true)
+    expect(s.sketchDue(3999)).toBe(false)
+    expect(s.sketchDue(4000)).toBe(true)
     // 화면 재구축 후에는 첫 다이얼·약도를 바로 보낸다
     s.resetImageTimers()
     expect(s.dialDue(6000)).toBe(true)
     expect(s.sketchDue(6000)).toBe(true)
   })
 
-  it('약도 기아 방지 — 15초 넘게 밀리면 다이얼보다 약도 먼저, 둘 다 준비되면 번갈아 보낸다', () => {
+  it('약도 기아 방지 — 최대 대기(6초)를 넘기면 다이얼보다 약도 먼저, 둘 다 준비되면 번갈아 보낸다', () => {
     const s = new RenderScheduler()
     s.noteSketchPending(1000)
-    expect(s.sketchStarved(15_999)).toBe(false)
-    expect(s.sketchStarved(16_000)).toBe(true)
-    expect(s.pickImageFirst({ dial: true, sketch: true }, 16_000)).toBe('sketch')
+    expect(s.sketchStarved(6_999)).toBe(false)
+    expect(s.sketchStarved(7_000)).toBe(true)
+    expect(s.pickImageFirst({ dial: true, sketch: true }, 7_000)).toBe('sketch')
     // 기아가 아니면 다이얼 우선
-    s.markSketchSent(16_000)
-    expect(s.pickImageFirst({ dial: true, sketch: true }, 16_500)).toBe('dial')
+    s.markSketchSent(7_000)
+    expect(s.pickImageFirst({ dial: true, sketch: true }, 7_500)).toBe('dial')
     // 직전에 다이얼을 보냈으면 약도를 번갈아
-    s.markDialSent(16_500)
-    expect(s.pickImageFirst({ dial: true, sketch: true }, 17_000)).toBe('sketch')
-    expect(s.pickImageFirst({ dial: true, sketch: false }, 17_000)).toBe('dial')
-    expect(s.pickImageFirst({ dial: false, sketch: true }, 17_000)).toBe('sketch')
-    expect(s.pickImageFirst({ dial: false, sketch: false }, 17_000)).toBeNull()
+    s.markDialSent(7_500)
+    expect(s.pickImageFirst({ dial: true, sketch: true }, 8_000)).toBe('sketch')
+    expect(s.pickImageFirst({ dial: true, sketch: false }, 8_000)).toBe('dial')
+    expect(s.pickImageFirst({ dial: false, sketch: true }, 8_000)).toBe('sketch')
+    expect(s.pickImageFirst({ dial: false, sketch: false }, 8_000)).toBeNull()
   })
 })
 
 describe('v0.7.0 RenderScheduler — Slow 약도 기준점 정책', () => {
-  it('10m 이동 전에는 다시 잡지 않고, 10m 이상이면 다시 잡는다', () => {
+  it('3m 이동 전에는 다시 잡지 않고, 3m 이상이면 다시 잡는다(v1.0.0)', () => {
     const s = new RenderScheduler()
     const prev = anchor()
     expect(s.needsReanchor(prev, anchor())).toBe(false)
-    // 약 5m 이동 — 그대로
-    expect(s.needsReanchor(prev, anchor({ lon: prev.lon + 5 / 91064 }))).toBe(false)
-    // 약 11m 이동 — 다시 기준
-    expect(s.needsReanchor(prev, anchor({ lon: prev.lon + 11 / 91064 }))).toBe(true)
+    // 약 2m 이동 — 그대로
+    expect(s.needsReanchor(prev, anchor({ lon: prev.lon + 2 / 91064 }))).toBe(false)
+    // 약 4m 이동 — 다시 기준
+    expect(s.needsReanchor(prev, anchor({ lon: prev.lon + 4 / 91064 }))).toBe(true)
   })
 
   it('회전 15° 이상 · 방향 기준(north↔heading) 전환 · 경로 버전/다음 회전 변경에서만 다시 잡는다', () => {

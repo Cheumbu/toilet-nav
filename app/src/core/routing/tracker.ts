@@ -170,6 +170,8 @@ export interface TrackerOpts {
   /** v0.8.0 — 복귀(해제) 히스테리시스 거리(m)와 연속 fix 수 */
   releaseM?: number
   releaseFixes?: number
+  /** v1.0.0(#12) — arrivalV2. false 면 v0.7.1 도착 상태 머신 */
+  arrivalV2?: boolean
 }
 
 /** v0.8.0 — 정지·위치 보정 중에는 이탈 타이머를 새로 올리지 않는다(실내 튐 방지). 실내 고정(accuracy > 50m)은 추정값으로 판단 */
@@ -201,12 +203,14 @@ export class RouteTracker {
   private releaseRun = 0
   private offDistanceM = 0
   private offNearest: TrackPoint | null = null
-  private arrival = new ArrivalStateMachine()
+  private arrival: ArrivalStateMachine
   private prevAlongM: number | null = null
   private lastUpdateAt: number | null = null
   private prevNextIdx: number | null = null
   private backRun: { count: number } | null = null
   private pendingPass: { index: number; count: number } | null = null
+  /** v1.0.0(#12) — 사용자 확인(`도착 확인`) — 다음 update 까지도 도착을 유지한다 */
+  private userConfirmedArrival = false
 
   constructor(points: TrackPoint[], cum: number[], totalM: number, durationSec: number, steps: RouteStep[], opts: TrackerOpts = {}) {
     this.points = points
@@ -220,6 +224,7 @@ export class RouteTracker {
     this.deviationHoldMs = opts.deviationHoldMs ?? ROUTE_DEVIATION_HOLD_MS
     this.releaseM = opts.releaseM ?? ROUTE_OFFROUTE_RELEASE_M
     this.releaseFixes = Math.max(1, opts.releaseFixes ?? ROUTE_OFFROUTE_RELEASE_FIXES)
+    this.arrival = new ArrivalStateMachine({ v2: opts.arrivalV2 !== false })
     this.stepAnchorsM = computeStepAnchors(steps, points, cum, this.geometryTotalM > 0 ? this.geometryTotalM : this.totalM)
     const last = points.length > 0 ? points[points.length - 1] : { lat: 0, lon: 0 }
     const arriveStep = steps.find((s) => s.maneuverType === 'arrive' && s.location)
@@ -240,6 +245,12 @@ export class RouteTracker {
     this.releaseRun = 0
     this.offDistanceM = 0
     this.offNearest = null
+  }
+
+  /** v1.0.0(#12) — 사용자 확인(`도착 확인`) — 정확도와 무관하게 도착으로 확정 */
+  confirmArrival(): ArrivalPhase {
+    this.userConfirmedArrival = true
+    return this.arrival.confirm()
   }
 
   /** provider 전체 거리 기준 남은 거리 — 폴리라인 alongM 을 비율 보정한다(종점에서 0) */
@@ -308,14 +319,19 @@ export class RouteTracker {
     const remainingM = this.remainingFor(alongM)
     const etaSec = this.totalM > 0 ? this.durationSec * (remainingM / this.totalM) : 0
 
-    // 3) 도착 상태 머신 — 직선거리 + 정확도 + 경로 남은 거리 + 2 fix 일치 / 해제 >32m
+    // 3) 도착 상태 머신 — 직선거리 + 정확도 + 경로 남은 거리 + 연속 fix / 해제 >32m (v1.0.0 arrivalV2)
     const directM = haversineM(loc.lat, loc.lon, this.destination.lat, this.destination.lon)
-    const arrivalPhase = this.arrival.update({
+    let arrivalPhase = this.arrival.update({
       directM,
       accuracyM: acc,
       routeRemainingM: remainingM,
       nowMs,
     })
+    if (this.userConfirmedArrival && arrivalPhase !== 'arrived' && directM <= ARRIVE_EXIT_M) {
+      arrivalPhase = this.arrival.confirm()
+    } else if (this.userConfirmedArrival && directM > ARRIVE_EXIT_M) {
+      this.userConfirmedArrival = false
+    }
     const arrived = arrivalPhase === 'arrived'
     const near = arrivalPhase !== 'approach' || remainingM <= 30
 

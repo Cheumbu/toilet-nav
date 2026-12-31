@@ -343,7 +343,8 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     let spec = s.plugin.buildSpec()
     expect(s.plugin.snapshot().routeDistanceToNextM).toBeCloseTo(30, 0)
     expect(textOf(spec, 'dirWord')).toBe('우회전')
-    expect(textOf(spec, 'dirDist')).toBe('30m 후')
+    // v1.0.0(#8) — 30m 이하는 `곧 ○○`(임박 30m)
+    expect(textOf(spec, 'dirDist')).toBe('곧')
     expect(textOf(spec, 'bodyInfo').split('\n')[0]).toBe('남은 100m · 약 1분')
     expect((s.plugin as any).dialModel.distanceText).toBe('30m')
 
@@ -355,7 +356,7 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
     spec = s.plugin.buildSpec()
     expect(s.plugin.snapshot().routeNextManeuver).toBe('left')
     expect(textOf(spec, 'dirWord')).toBe('좌회전')
-    expect(textOf(spec, 'dirDist')).toBe('30m 후')
+    expect(textOf(spec, 'dirDist')).toBe('곧')
     expect((s.plugin as any).dialModel).toMatchObject({ mode: 'arrow', arrowDeg: 270, distanceText: '30m' })
     expect(s.calls).toHaveLength(1)
     expectValidPage(s.plugin)

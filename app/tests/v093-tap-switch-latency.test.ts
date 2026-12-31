@@ -169,12 +169,12 @@ describe('v0.9.3 ① RenderScheduler — 탭 보기 전환 긴급 스케치(하�
     expect(SKETCH_SWITCH_MIN_MS).toBeLessThan(RENDER_SKETCH_MIN_MS)
   })
 
-  it('긴급 스케치는 300ms 하한부터 — 5,000ms 티어는 그대로 유지', () => {
+  it('긴급 스케치는 300ms 하한부터 — 예약 티어(v1.0.0 3,000ms)는 그대로 유지', () => {
     const s = new RenderScheduler()
     s.reset()
     s.markSketchSent(1000)
-    expect(s.sketchDue(5999)).toBe(false)
-    expect(s.sketchDue(6000)).toBe(true)
+    expect(s.sketchDue(3999)).toBe(false)
+    expect(s.sketchDue(4000)).toBe(true)
     expect(s.sketchSwitchDue(1299)).toBe(false) // 299ms
     expect(s.sketchSwitchDue(1300)).toBe(true) // 300ms
     expect(s.sketchSwitchReady(1299)).toBe(false)
@@ -194,12 +194,12 @@ describe('v0.9.3 ① RenderScheduler — 탭 보기 전환 긴급 스케치(하�
     }
     expect(s.sketchSwitchBytesLastMinute(t)).toBe(SKETCH_IMAGE_BYTES * 2)
     expect(s.sketchSwitchBudgetRemaining(t)).toBeLessThan(SKETCH_IMAGE_BYTES) // 4,147B — 3회째는 부족
-    expect(s.sketchSwitchReady(t + 300)).toBe(false) // 예산 없음 → 5초 티어 폴백 대상
-    expect(s.sketchSwitchReady(t + 3999)).toBe(false) // 20,718B < 20,736B
-    expect(s.sketchSwitchReady(t + 4000)).toBe(true) // 1회 충전(5초에 1회 페이스)
+    expect(s.sketchSwitchBudgetOk(t + 300)).toBe(false) // 예산 없음 → 예약 티어 폴백 대상
+    expect(s.sketchSwitchBudgetOk(t + 3999)).toBe(false) // 20,718B < 20,736B
+    expect(s.sketchSwitchBudgetOk(t + 4000)).toBe(true) // 1회 충전(5초에 1회 페이스)
+    // v1.0.0 — 예약 티어(3,000ms)가 지난 뒤의 전송은 긴급 표시여도 전환 예산을 쓰지 않는다
     s.markSketchSent(t + 4000, true)
-    expect(s.sketchSwitchReady(t + 8999)).toBe(false)
-    expect(s.sketchSwitchReady(t + 9000)).toBe(true) // 10초에 2회 충전 완료
+    expect(s.sketchSwitchBudgetRemaining(t + 4000)).toBeGreaterThanOrEqual(SKETCH_IMAGE_BYTES)
   })
 
   it('5,000ms 간격을 넘긴 전송은 긴급 표시여도 전환 예산을 쓰지 않는다(일반 티어가 대체)', () => {
@@ -324,14 +324,14 @@ describe('v0.9.3 ②④⑤ plugin — 탭 보기 전환: 스케치 즉시 전송
     expect(s.p.scheduler.sketchSwitchBytesLastMinute(t0 + 5300)).toBe(SKETCH_IMAGE_BYTES * 2)
   })
 
-  it('일반 위치 갱신은 무회귀 — 글자 600ms 스로틀 유지 · 약도 5초 티어 유지 · urgentSketch 플래그 잔류 없음', async () => {
+  it('일반 위치 갱신 — 글자 600ms 스로틀 유지 · 90° 방향 전환은 긴급 약도(전환 예산 미소모) · 플래그 잔류 없음', async () => {
     const s = await setup()
     await s.enterRoute()
     // 마지막 글자 전송(t=700)에서 300ms 뒤, 마지막 스케치(t=0)에서 1,000ms 뒤
     const before = s.sketchPushes().length
     const textBefore = s.fb.calls.upgrade.length
 
-    // 사용자 조작이 아닌 위치 갱신 — 15m 앞 지점(스케치 재기준 10m 초과)
+    // 사용자 조작이 아닌 위치 갱신 — 15m 앞 지점 + heading 90°(직전 0° → 큰 회전 ≥45°)
     const moved = ll(15, 0)
     s.loc({ latitude: moved[1], longitude: moved[0], heading: 90, accuracy: 8, timestamp: s.nowMs() })
     await sleep(40)
@@ -340,22 +340,25 @@ describe('v0.9.3 ②④⑤ plugin — 탭 보기 전환: 스케치 즉시 전송
     expect(s.fb.calls.upgrade.length).toBe(textBefore)
     expect(s.p.fastTextWakeTimer).not.toBeNull()
     expect(s.p.scheduler.fastDue(s.nowMs())).toBe(false)
-    // 약도: 재기준은 됐지만 5,000ms 티어 유지 — 1,000ms 밖에 지나지 않아 전송 0
+    // 약도: 재기준 + 큰 회전 → 긴급 약도(urgent) 표시. 하한 1,500ms 전이라 아직 전송 0 · 전환 예산은 건드리지 않는다
     expect(s.sketchPushes().length).toBe(before)
     expect(s.p.viewSwitchUrgent).toBe(false)
     expect(s.p.userActionRender).toBe(false)
     const pendingSketch = s.p.pendingImages.get(CID.sketch)
     expect(pendingSketch).toBeTruthy()
-    expect(pendingSketch.urgentSketch).toBe(false)
+    expect(pendingSketch.urgentSketch).toBe(true)
+    expect(pendingSketch.urgentSketchKind).toBe('urgent')
 
-    // 5초 티어(t=0 에서 5,000ms)가 되면 일반 경로로 전송된다 — 전환 예산 미소모
+    // t=1,000→5,000(4초 경과): 예약 티어(3,000ms)가 울리면 일반 경로로 전송된다 — 긴급·전환 예산 미소모
     s.advance(4000)
     s.p.kickDrain()
     await sleep(30)
     expect(s.sketchPushes().length).toBe(before + 1)
-    expect(s.p.lastImagePushAt.get(CID.sketch)).toBe(NOW0 + RENDER_SKETCH_MIN_MS)
+    expect(s.p.lastImagePushAt.get(CID.sketch)).toBe(NOW0 + 5000)
+    expect(s.p.scheduler.sketchUrgentBytesLastMinute(s.nowMs())).toBe(0)
     expect(s.p.scheduler.sketchSwitchBytesLastMinute(s.nowMs())).toBe(0)
     expect(s.p.viewSwitchUrgent).toBe(false)
+    expect(s.p.urgentSketchPending).toBe(false)
   })
 
   it('5개 국어 힌트 정합 — 보기 전환 문구가 모든 언어에서 서로 다르고 572px 안이다', () => {

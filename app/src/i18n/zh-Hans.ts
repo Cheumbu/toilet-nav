@@ -218,4 +218,21 @@ export const zhHans: Record<MessageKey, string> = {
   feedbackForm: '发送反馈',
   feedbackIssues: 'GitHub Issues',
   feedbackNote: '无需登录 · 请勿填写个人信息',
+
+  // v1.0.0 — 整合实时导航补丁(位置新鲜度 · 到达 v2 · 本地返回方向 · 指南针提示卡 · 快速切换)
+  locUpdating: '正在更新位置',
+  locDelaySec: 'GPS延迟 · {sec}秒前',
+  locWaiting: '等待定位信号',
+  locRecoverDone: '位置已更新',
+  arriveNear: '厕所附近',
+  arriveEntrance: '请确认入口',
+  arriveChecking: '目的地附近 ·\n正在确认位置',
+  routeBannerRejoin: '偏离路线 {dist} · 返回方向 {arrow}',
+  compassPromptTitle: '开启指南针方向？',
+  compassPromptSub: '站着转身也能显示方向',
+  compassPromptHint: '点按：开启 · 双击：跳过',
+  cardActionCompass: '点按即可开启指南针方向',
+  menuSwitchCloser: '更近的厕所',
+  switchConfirmHint: '点按：切换到{name} {dist} · 双击：取消',
+  menuArriveConfirm: '确认到达',
 }

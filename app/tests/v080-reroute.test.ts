@@ -131,6 +131,7 @@ async function setup(opts: SetupOpts = {}) {
   if (opts.key !== null) await store.setKey('ors', opts.key ?? 'eyTESTKEY1234567890')
   if (opts.consent !== false) await store.setConsent()
   if (opts.autoReroute === true) await store.setAutoReroute(true)
+  else if (opts.autoReroute === false) await store.setAutoReroute(false) // v1.0.0 — 미저장 기본 ON 이므로 명시 '0'
   const calls: Array<{ req: RouteRequest; key: string; provider: ProviderId }> = []
   const mk = (id: ProviderId): RoutingProvider => ({
     id, attribution: 'x',
@@ -531,7 +532,7 @@ describe('v0.8.0 옵트인 자동 재탐색 — 3중 안전장치 (AutoRerouteGu
 // =========================================================================== 4. 플러그인 통합 — 배너·탭·더블탭·자동 재탐색 차단·카운터
 describe('v0.8.0 플러그인 통합 — 반자동 배너 · 자동 재탐색 기본 OFF/옵트인 · 제스처', () => {
   it('버전 0.9.1 · 진단 카운터 초기값 0', () => {
-    expect(APP_VERSION).toBe('0.9.6')
+    expect(APP_VERSION).toBe('1.0.0')
     const d = createPluginDiag()
     expect(d.autoRerouteCount).toBe(0)
     expect(d.manualRerouteCount).toBe(0)
@@ -561,7 +562,8 @@ describe('v0.8.0 플러그인 통합 — 반자동 배너 · 자동 재탐색 �
     expect(diag.offRouteEvents).toBe(1)
     // 반자동 배너 문구 + 약도 픽셀(상단 반전 띠) + N 나침반 하향 + 복귀 점선
     const banner = s.plugin.snapshot().routeBanner
-    expect(banner).toMatch(/^경로 이탈 \d+m · 메뉴에서 재탐색$/)
+    // v1.0.0(#11 localRejoinHint) — 배너에 로컬 복귀 방향 화살표(API 0회)
+    expect(banner).toMatch(/^경로 이탈 \d+m · 복귀 방향으로 [↑↗→↘↓↙←↖]$/)
     const sketch = (s.plugin as any).sketch as SketchModel
     expect(sketch.banner).toBe(banner)
     expect(sketch.returnPoint).not.toBeNull()
@@ -824,19 +826,20 @@ describe('v0.8.0 i18n — 이탈 배너 · 자동 재탐색 상한 · 이동 화
   })
 })
 
-// =========================================================================== 6. 설정 저장/복원 · 기본값 OFF
-describe('v0.8.0 설정 — 자동 재탐색 토글(옵트인 · 기본 OFF)', () => {
-  it('기본값 OFF — 저장된 값이 없으면 autoReroute=false · load() 뒤에도 false', async () => {
+// =========================================================================== 6. 설정 저장/복원 · v1.0.0 기본값 ON(명시 '0' 이면 OFF)
+describe("v1.0.0 설정 — 자동 재탐색(v0.8.0 옵트인 → v1.0.0 기본 ON · 미저장 시 true · 명시 '0' 이면 OFF)", () => {
+  it('기본값 ON — 저장된 값이 없으면 autoReroute=true · load() 뒤에도 true · 저장값은 비어 있다', async () => {
     const storage = createMemoryRoutingStorage()
     const store = new RoutingSettingsStore(storage)
-    expect(store.autoReroute).toBe(false)
+    expect(store.autoReroute).toBe(true)
     await store.load()
-    expect(store.autoReroute).toBe(false)
-    expect(store.snapshot().autoReroute).toBe(false)
+    expect(store.autoReroute).toBe(true)
+    expect(store.snapshot().autoReroute).toBe(true)
+    expect(store.autoRerouteExplicit).toBe(false)
     expect(storage.dump()[ROUTING_STORAGE_KEYS.autoReroute] ?? '').toBe('')
   })
 
-  it("setAutoReroute(true) — 저장값 '1' · settingsRevision 증가 · 다시 load() 해도 ON", async () => {
+  it("setAutoReroute — 켜면 '1' · 끄면 '0' (명시 OFF) · settingsRevision 증가 · 다시 load() 해도 유지", async () => {
     const storage = createMemoryRoutingStorage()
     const store = new RoutingSettingsStore(storage)
     await store.load()
@@ -849,12 +852,17 @@ describe('v0.8.0 설정 — 자동 재탐색 토글(옵트인 · 기본 OFF)', (
     const again = new RoutingSettingsStore(storage)
     await again.load()
     expect(again.autoReroute).toBe(true)
-    // 끄면 빈 문자열 · 다시 false
+    // 끄면 '0' — 미저장 기본 ON 을 덮는 명시 OFF
     expect(await again.setAutoReroute(false)).toBe(true)
     expect(again.autoReroute).toBe(false)
-    expect(storage.dump()[ROUTING_STORAGE_KEYS.autoReroute]).toBe('')
+    expect(again.autoRerouteExplicit).toBe(true)
+    expect(storage.dump()[ROUTING_STORAGE_KEYS.autoReroute]).toBe('0')
     const third = new RoutingSettingsStore(storage)
     await third.load()
     expect(third.autoReroute).toBe(false)
+    // 롤백 플래그(autoRerouteDefault=false) → v0.9.6 처럼 미저장은 OFF
+    const legacy = new RoutingSettingsStore(createMemoryRoutingStorage(), { autoRerouteDefault: false })
+    await legacy.load()
+    expect(legacy.autoReroute).toBe(false)
   })
 })

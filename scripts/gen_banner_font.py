@@ -44,6 +44,15 @@ BANNER_SAMPLES = [
     "경로 이탈 1.2 km · 메뉴에서 재탐색",
     "Off route 1.2 mi · Reroute in menu",
     "Off route 130 ft · Reroute in menu",
+    # v1.0.0(#11 localRejoinHint) — 로컬 복귀 방향 화살표 8종(진행 방향 기준) + 5개 국어 문구
+    "경로 이탈 40m · 복귀 방향으로 ↘",
+    "경로 이탈 120m · 복귀 방향으로 ↑",
+    "Off route 40m · Head back ↙",
+    "Off route 120m · Head back ↗",
+    "経路逸脱 40m · 戻る方向へ →",
+    "偏离路线 40m · 返回方向 ←",
+    "偏离路线 120m · 返回方向 ↓",
+    "偏離路線 40m · 返回方向 ↖",
 ]
 
 

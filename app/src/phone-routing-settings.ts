@@ -544,9 +544,10 @@ export function mountPhoneRoutingSettings(container: HTMLElement, deps: PhoneRou
     saveBtn.disabled = busy
     delBtn.disabled = busy || !hasKey
     withdrawBtn.disabled = busy || !deps.settings.hasConsent()
-    // v0.8.0 — 자동 재탐색 토글: 기본 OFF · 키·동의가 없으면 비활성(키 없이·동의 철회 시 자동 호출 없음)
-    autoBox.checked = deps.settings.autoReroute === true
-    autoBox.disabled = busy || !hasKey || !deps.settings.hasConsent()
+    // v0.8.0 → v1.0.0 — 자동 재탐색 토글: BYOK 키·동의가 있으면 기본 ON(미저장 시 true) · 없으면 비활성·꺼짐 표시(자동 호출 없음)
+    const autoAvailable = hasKey && deps.settings.hasConsent()
+    autoBox.checked = autoAvailable && deps.settings.autoReroute === true
+    autoBox.disabled = busy || !autoAvailable
   }
 
   function onProviderChange(provider: ProviderId): void {

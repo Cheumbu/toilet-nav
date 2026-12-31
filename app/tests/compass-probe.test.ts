@@ -243,7 +243,9 @@ describe('v0.8.2 센서 프로브 — 자동 요청 0회 · 기본 비활성', (
     // v0.9.0 부터 코드 게이트는 true — 실제 동작은 사용자 opt-in(CompassSettingsStore 기본 false)과 함께일 때만
     expect(DEFAULT_FEATURE_FLAGS.compassFusionV1).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.headingEngineV2).toBe(true)
-    expect(DEFAULT_FEATURE_FLAGS.headingDisplacement).toBe(false)
+    // v1.0.0(#5 autoHeadingFusion) — 변위 벡터 헤딩 기본 ON
+    expect(DEFAULT_FEATURE_FLAGS.headingDisplacement).toBe(true)
+    expect(DEFAULT_FEATURE_FLAGS.autoHeadingFusion).toBe(true)
   })
 
   it('compass-probe 모듈은 plugin · HeadingEngine 을 import 하지 않는다(격리)', () => {
@@ -321,7 +323,7 @@ describe('v0.8.2 센서 프로브 — iOS requestPermission', () => {
     expect(r.firstEventMs).toBe(0)
     expect(r.lastEventMs).toBe(900)
     expect(r.platform.platform).toBe('ios')
-    expect(r.appVersion).toBe('0.9.6')
+    expect(r.appVersion).toBe('1.0.0')
     expect(h.listenerCount).toBe(0) // 끝나면 리스너 해제
     expect(h.probe.running).toBe(false)
   })

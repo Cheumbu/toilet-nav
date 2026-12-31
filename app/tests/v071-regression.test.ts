@@ -198,7 +198,7 @@ describe('v0.7.1 F-02 — accuracy 결측(unknown) 안전 정책 · near 역설 
     expect(third?.approx).toBe(true)
   })
 
-  it('도착 상태 머신 — accuracy 미제공(unknown)은 연속 4 fix 확인 전까지 arrived 금지(near 유지)', async () => {
+  it('도착 상태 머신 — accuracy 미제공(unknown)은 연속 4 fix 확인 전까지 arrived 금지(checking 유지 · v1.0.0)', async () => {
     const here = { id: 'osm:n9', name: '코앞 화장실', access: 'public', opening_hours: '24/7', timezone: 'Asia/Seoul', fee: 'no', wheelchair: 'yes', changing_table: null, source_refs: ['osm:n9'], source_updated_at: null, location_confidence: 0.9, layer: 'odbl', lat: BASE.lat, lon: BASE.lon + 9 / (Math.cos((BASE.lat * Math.PI) / 180) * 111320) } as DisplayFacility
     let nowMs = NOW0
     const store = new RoutingSettingsStore(createMemoryRoutingStorage(), { now: () => new Date(nowMs) })
@@ -221,8 +221,8 @@ describe('v0.7.1 F-02 — accuracy 결측(unknown) 안전 정책 · near 역설 
     await plugin.handleEvent({ sysEvent: { eventType: CLICK } })
     await sleep(10)
     expect(plugin.snapshot().view).toBe('move')
-    // unknown → `위치 약함` + `~` 표시
-    expect(textOf(plugin.buildSpec(), 'dirState')).toContain('위치 약함')
+    // v1.0.0(#12 arrivalV2) — 9m 앞 + 정확도 미제공(unknown) → `목적지 근처 · 위치 확인 중` + 거리 `~` 표시
+    expect(textOf(plugin.buildSpec(), 'dirState')).toContain('목적지 근처')
     expect((plugin as any).dialModel.distanceText).toContain('~')
     // fix 2, fix 3 — 아직 near(곧 도착), arrived 아님
     nowMs += 1000
@@ -232,7 +232,8 @@ describe('v0.7.1 F-02 — accuracy 결측(unknown) 안전 정책 · near 역설 
     fb.locRaw({ latitude: BASE.lat, longitude: BASE.lon, heading: 90, timestamp: nowMs })
     await sleep(15)
     expect(plugin.snapshot().navArrival).not.toBe('arrived')
-    expect(plugin.snapshot().navArrival).toBe('near')
+    // v1.0.0(#12 arrivalV2) — 정확도 미제공(unknown)은 `checking`(목적지 근처 · 위치 확인 중)으로만 둔다
+    expect(plugin.snapshot().navArrival).toBe('checking')
     // fix 4 — 연속 4 fix 확인 → arrived
     nowMs += 1000
     fb.locRaw({ latitude: BASE.lat, longitude: BASE.lon, heading: 90, timestamp: nowMs })
@@ -272,7 +273,10 @@ describe('v0.7.1 F-10 — `여기서 ○○` 행동 단계(신뢰 fix·신선·�
     // 47m — 회전(50m)까지 3m
     const st = tracker.update(at(47), 1000)
     expect(st.distanceToNextStepM).toBeLessThanOrEqual(5)
-    const snap = eng.updateRoute({ est: { ...good, ...at(47) }, state: st, directDistanceM: 31, headingDeg: 90, nowMs: 1000, routeRevision: 1, provider: 'ors' })
+    // v1.0.0(#8) — `여기서` 는 연속 2 fix 일관성(정확도 ≤25m): 첫 fix 는 imminent
+    const snap1 = eng.updateRoute({ est: { ...good, ...at(47) }, state: st, directDistanceM: 31, headingDeg: 90, nowMs: 1000, routeRevision: 1, provider: 'ors' })
+    expect(snap1.maneuverPhase).toBe('imminent')
+    const snap = eng.updateRoute({ est: { ...good, ...at(47) }, state: st, directDistanceM: 31, headingDeg: 90, nowMs: 1500, routeRevision: 1, provider: 'ors' })
     expect(snap.maneuverPhase).toBe('here')
     const rt = buildRouteMoveTexts({
       lang: 'ko', state: st, headingFresh: true, provider: 'ors', status: 'active',
@@ -313,8 +317,12 @@ describe('v0.7.1 F-10 — `여기서 ○○` 행동 단계(신뢰 fix·신선·�
     expect(label).toMatchObject({ y: MOVE_DIAL_LABEL_Y, textColor: 2, zOrderIndex: 9 })
     expect(label.x).toBeGreaterThanOrEqual(0)
     expect(label.x + label.w).toBeLessThanOrEqual(132)
-    // 47m 지점으로 이동 — 회전 3m 전
+    // 47m 지점으로 이동 — 회전 3m 전 → v1.0.0(#8) 연속 2 fix 일관성 뒤 `여기서 우회전`
     s.advance(1000)
+    s.fb.loc({ ...eastPoint(47), heading: 90, timestamp: s.nowMs() })
+    await sleep(20)
+    expect(s.plugin.snapshot().maneuverPhase).toBe('imminent') // 첫 fix — 일관성 대기
+    s.advance(300)
     s.fb.loc({ ...eastPoint(47), heading: 90, timestamp: s.nowMs() })
     await sleep(20)
     spec = s.plugin.buildSpec()
@@ -376,30 +384,30 @@ describe('v0.7.1 F-03·F-18 — 위치 지연 중간 안내 · poor 고정 해�
     expect(live.locationHealth).toBe('live')
   })
 
-  it('플러그인 통합 — 3초 공백 `위치 갱신 지연` → 5초 `위치 확인 중` → 10초 `위치 보정 중` → fix `위치 복구` → 3초 뒤 정상', async () => {
+  it('플러그인 통합 — v1.0.0(#9): 3초 공백 `위치 갱신 중` → 5~10초 `GPS 지연 · N초 전` → 10초 `위치 신호 대기` → fix `위치 갱신 완료` → 3초 뒤 정상', async () => {
     const s = await setup({ moveLocationPollMs: 15, locResponse: null })
     await toMove(s.plugin)
     expect(s.plugin.snapshot().locationHealth).toBe('live')
-    // 3.5초 공백
+    // 3.5초 공백 — `위치 갱신 중`
     s.advance(3500)
     await sleep(80)
     expect(s.plugin.snapshot().locationHealth).toBe('delay')
-    expect(textOf(s.plugin.buildSpec(), 'dirState')).toContain('위치 갱신 지연')
-    // 6초 공백
+    expect(textOf(s.plugin.buildSpec(), 'dirState')).toContain('위치 갱신 중')
+    // 6초 공백 — `GPS 지연 · N초 전`
     s.advance(2500)
     await sleep(80)
     expect(s.plugin.snapshot().locationHealth).toBe('checking')
-    expect(textOf(s.plugin.buildSpec(), 'dirState')).toContain('위치 확인 중')
-    // 10.5초 공백 → locating(위치 보정 중)
+    expect(textOf(s.plugin.buildSpec(), 'dirState')).toContain('GPS 지연 · 6초 전')
+    // 10.5초 공백 → locating(위치 신호 대기)
     s.advance(4500)
     await sleep(80)
     expect(s.plugin.snapshot().navLocating).toBe(true)
-    expect(textOf(s.plugin.buildSpec(), 'dirState')).toContain('위치 보정 중')
-    // 새 fix → 위치 복구(3초)
+    expect(textOf(s.plugin.buildSpec(), 'dirState')).toContain('위치 신호 대기')
+    // 새 fix → 위치 갱신 완료(3초)
     s.fb.loc({ ...eastPoint(3), heading: 90, timestamp: s.nowMs() })
     await sleep(30)
     expect(s.plugin.snapshot().locationHealth).toBe('recovered')
-    expect(textOf(s.plugin.buildSpec(), 'dirState')).toContain('위치 복구')
+    expect(textOf(s.plugin.buildSpec(), 'dirState')).toContain('위치 갱신 완료')
     // 3초 표시가 지나면(새 fix 가 오는 중) 정상 상태 줄로 복귀
     s.advance(1500)
     s.fb.loc({ ...eastPoint(4), heading: 90, timestamp: s.nowMs() })

@@ -660,7 +660,8 @@ describe('제스처 계약 v1 — 메뉴 항목별 행동', () => {
     expect(await menu(s.plugin, 1)).toBe('switched')
     expect(s.plugin.snapshot().moveMode).toBe('straight')
     expect(s.plugin.snapshot().routeStatus).toBe('idle')
-    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:뒤로', '2:경로 탐색', '3:직선 재탐색'])
+    // v1.0.0(#12) — 도착 근처(30m 이내)면 직선 화면 메뉴에 `도착 확인`이 함께 뜬다
+    expect(menuOf(s.plugin.buildSpec())).toEqual(['1:뒤로', '2:경로 탐색', '3:도착 확인', '4:직선 재탐색'])
   })
 
   it('메뉴 선택은 현재 화면의 itemID 와 다시 대조한다 — 없는 ID·다른 화면 ID 는 무시', async () => {

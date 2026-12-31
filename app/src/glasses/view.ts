@@ -57,7 +57,8 @@ export interface ViewOpts {
   /** v0.7.0 — NavigationSnapshot 표시값 공유: 표시 거리(m)·`~` 접두·도착 상태·상태 문구 덮어쓰기 */
   displayedDistanceM?: number | null
   approx?: boolean
-  arrivalOverride?: ArrivalState | null
+  /** v1.0.0(#12) — arrivalV2 단계(entrance·checking 포함)도 받는다 */
+  arrivalOverride?: ArrivalState | 'entrance' | 'checking' | null
   stateOverride?: string | null
   /** v0.9.4 — 절충안: 목록·상세가 지금 세션의 마지막 픽스를 기준으로 표시되고 있다(`마지막 위치 기준`) */
   staleLastFix?: boolean
@@ -330,7 +331,8 @@ export interface MoveHeader {
   distanceText: string
   /** 방향 어휘 키(`relAhead` … 또는 `directionSW`) */
   wordKey: MessageKey
-  arrival: ArrivalState
+  /** v1.0.0(#12) — arrivalV2 단계(entrance·checking) 포함 */
+  arrival: ArrivalState | 'entrance' | 'checking'
   arrived: boolean
 }
 
@@ -373,9 +375,12 @@ export function buildMoveHeader(entry: DisplayEntry, opts: ViewOpts): MoveHeader
   }
 }
 
-export function arrivalLabel(state: ReturnType<typeof arrivalState>, lang: string): string {
+export function arrivalLabel(state: ReturnType<typeof arrivalState> | string, lang: string): string {
   const l = glassesLanguage(lang)
   if (state === 'arrived') return t(l, 'arriveConfirm')
+  // v1.0.0(#12 arrivalV2) — 30m 근처 · 15m 입구 확인 · 정확도 불량 확인 중
+  if (state === 'entrance') return t(l, 'arriveEntrance')
+  if (state === 'checking') return t(l, 'arriveChecking')
   if (state === 'near') return t(l, 'nearConfirm')
   return t(l, 'approaching')
 }
@@ -477,6 +482,7 @@ export function buildMessageView(
     : action === 'locating' ? 'cardActionLocating'
     : action === 'permission' ? 'cardActionPermission'
     : action === 'phoneFirst' ? 'cardActionPhoneFirst'
+    : action === 'compass' ? 'cardActionCompass'
     : 'cardActionRetry'
   return {
     title: fitLinePx(t(l, main), MESSAGE_CARD_TEXT_PX),

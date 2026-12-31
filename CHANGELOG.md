@@ -1,5 +1,44 @@
 # Changelog
 
+## [1.0.0] — 2026-12-31 (data `2026.12.27.4`, unchanged) — Beta: integrated live-navigation patch. One Beta package that turns the moving screen into a live navigator: faster adaptive sketch, urgent sketch for turns and off-route, one shared image budget, faster location fallback, heading fusion on by default, optional one-time compass prompt, map-first unified view, stepped turn countdown with `Turn right soon` / `Right here` in five languages, freshness UI, auto-reroute on by default with a 40/50 daily reserve, local rejoin arrow on the off-route banner, arrival v2, optional voice/haptic (default OFF) and a confirmed quick switch to a closer toilet. Every item has an internal rollback flag in `DEFAULT_FEATURE_FLAGS`; the 0-KRW architecture (GitHub Pages + jsDelivr + OpenFreeMap + BYOK ORS/TMAP), permissions and SDK are unchanged; store status stays Beta (no Public release).
+
+### 1. Feature flags (`config.ts` `DEFAULT_FEATURE_FLAGS`) — rollback table
+| Flag | Default | Turned off → v0.9.6 behaviour |
+|---|---|---|
+| `adaptiveSketch` | true | sketch tier 5000 ms · 10 m · max wait 15000 ms (`LEGACY_RENDER_SKETCH_*`) |
+| `urgentSketch` | true | no urgent sketch (1500 ms cap · 20,736 B burst · 41,472 B/min) |
+| `unifiedScheduler` | true | shared 550 KB/min image budget off |
+| `fastLocationFallback` | true | `LOC_POLL_INTERVAL_MS` 1500→2000 · `LOC_PUSH_DEGRADED_GAP_MS` 2000→3000 |
+| `autoHeadingFusion` | true | `headingDisplacement` false (displacement-vector heading off) |
+| `compassPrompt` | true | no one-time compass opt-in card (`compassEnabled` stays OFF by default) |
+| `unifiedNavView` | true | direction-only card is the map fallback only |
+| `adaptiveTurnDistance` | true | 10 m/10 m next-turn display (`nextTurnStepM` legacy) · imminent 15 m |
+| `freshnessUI` | true | `위치 갱신 지연` / `위치 확인 중` / `위치 보정 중` / `위치 복구` |
+| `autoRerouteDefault` | true | auto-reroute default OFF (opt-in only, v0.8.0) |
+| `localRejoinHint` | true | off-route banner `경로 이탈 N m · 메뉴에서 재탐색` |
+| `arrivalV2` | true | v0.7.1 arrival state machine |
+| `voiceHaptic` | **false** | voice/haptic OFF (always, until turned on) |
+| `quickDestinationSwitch` | true | no `더 가까운 화장실` menu entry |
+| `headingDisplacement` | true (was false) | — |
+
+### 2. What changed
+1. **adaptiveSketch** — `RENDER_SKETCH_MIN_MS` 5000→3000 · `RENDER_SKETCH_MOVE_M` 10→3 · `RENDER_SKETCH_MAX_WAIT_MS` 15000→6000 (`ROTATE` 15° kept).
+2. **urgentSketch** — `URGENT_SKETCH_MIN_MS=1500` · `URGENT_SKETCH_BUDGET=41472` · `URGENT_SKETCH_BURST=20736`; `RenderScheduler.urgentSketchBudget`; triggers: large heading turn (≥45°), imminent next turn, off-route entry, reroute, destination change; congested BLE queue (slow send/failure → `setCongested`) falls back to the 5 s sketch cadence + `sketchIntervalMs()`.
+3. **unifiedScheduler** — `SharedImageBudget` cap 550 KB/min (`SHARED_IMAGE_BUDGET_PER_MIN_BYTES`), sketch priority when both sketch and dial are due; latest-wins queue (`pendingImages` map holds one job per container); jobs whose `journeyId` ≠ active `tripEpoch` are discarded.
+4. **fastLocationFallback** — `LOC_PUSH_DEGRADED_GAP_MS` 3000→2000 · `LOC_POLL_INTERVAL_MS` 2000→1500 (single-flight, watchdog and resume dedupe guard kept).
+5. **autoHeadingFusion** — `DEFAULT_FEATURE_FLAGS.headingDisplacement` false→true (≥12 m displacement, accuracy/speed gates kept).
+6. **compassPrompt** — one-time opt-in card on the first move start, only when `isAbsoluteCompassSupported()` (Android `deviceorientationabsolute`, no `requestPermission`); tap = accept (`onCompassConsent` → `setCompassEnabled(true)`), double-tap = skip; shown flag stored in `tn.heading.v1.compassPromptShown`; `compassEnabled` default stays OFF.
+7. **unifiedNavView** — default view `map` (sketch always visible), direction card is the tap fallback; left column (`dirWord`/`dirDist`/`dialLabel`) always carries the next action; tap/double-tap contracts unchanged.
+8. **adaptiveTurnDistance** — `nextTurnStepM()` stepped countdown (≥100 m→10 m, 30–100 m→5 m, 10–30 m→2 m, <10 m→1 m; poor/hold/unknown/stale keep conservative 10 m/5 m), `MANEUVER_IMMINENT_M` 15→30, `MANEUVER_HERE_M=5` + `MANEUVER_HERE_MAX_ACC_M` 15→25 + 2-fix consistency; `soonWord()` / `hereWord()` / `formatTurnDistance()`; 5-language `곧 우회전` / `여기서 우회전`.
+9. **freshnessUI** — `freshness.ts` maps health → `위치 갱신 중` / `GPS 지연 · N초 전` / `위치 신호 대기` / `위치 갱신 완료`; snapshot tracks `lastFixAtMs` and `lastBleSendOkAtMs` separately (`noteBleSendOk`).
+10. **autoRerouteDefault** — `RoutingSettingsStore` default true when unset (`autoRerouteDefault` option) · explicit `'1'`/`'0'` persisted; `AutoRerouteGuard`: `distanceGateM(acc) = max(35, 2×acc)`, `heading_hold`, `in_flight`, `daily_limit` at 40 of 50 (10 reserved for manual requests).
+11. **localRejoinHint** — `core/routing/rejoin.ts` `computeRejoinHint()` projects the current position onto the nearest recent route segment (API 0 calls) and returns bearing/relative angle/8-way arrow (`↑↗→↘↓↙←↖`); banner `경로 이탈 {dist} · 복귀 방향으로 {arrow}` in 5 languages; banner font regenerated (165 glyphs incl. arrows).
+12. **arrivalV2** — `ArrivalStateMachine({v2})`: 30 m approach → near, 15 m `입구를 확인하세요` (entrance), 2 consistent fixes or `confirm()`/menu `도착 확인` → arrived; poor accuracy (>25 m) stays `checking` (`목적지 근처 · 위치 확인 중`) and never auto-ends navigation; release >32 m.
+13. **voiceHaptic** — `glasses/voice-haptic.ts` capability detection (`speechSynthesis`, `navigator.vibrate`), 5-language copy for 20–30 m before turn, here, off-route, rerouted, arriving, vibration patterns, dedupe; feature flag default **OFF**.
+14. **quickDestinationSwitch** — `core/navigation/quick-switch.ts` `rankQuickSwitchCandidates()` (≥25 m gain, top 3); OS menu `더 가까운 화장실` → confirmation overlay (tap = switch + straight-line guidance, double-tap = cancel, 8 s window) — 0 API calls, never automatic.
+15. **Version 1.0.0** — `config.ts` `APP_VERSION`, `app.json`, `package.json`, `package-lock.json`; `.ehpk` `build/toilet-nav-v1.0.0.ehpk` (207,813 bytes).
+16. **Tests** — new `app/tests/v100-live-nav.test.ts` (46) and `app/tests/v100-plugin.test.ts` (21); existing tests updated for the v1.0.0 defaults; **70 files / 1,133 tests pass**, `tsc --noEmit` clean, Python 62 tests OK, layer separation 0, public audit 0 hits.
+
 ## [0.9.6] — 2026-12-29 (data `2026.12.27.4`, unchanged) — Beta: passed-route 25 m tail (지나온 길 25m 꼬리). On the small 288×144 monochrome sketch, keeping the whole walked path made the map cluttered, while erasing it entirely lost the sense of direction after passing a corner (§57714 · §57719 · §57811). The walked path (`route.passed`) now keeps only the last 25 m behind the current position (progress point), cut by real geographic distance along the polyline — not pixels — so the tail is the same at any zoom/scale and in heading-up/north-up, and the bold route ahead (`route.ahead`) stands out. No Public submission; the `Privacy and terms` public phone number stays blank; no new manifest permission, SDK, network host or data change (`PRIVACY.md` content unchanged — version reference only); Store listing unchanged. `headingUp: true` default kept; opt-in automatic reroute (default OFF) + triple safety guard unchanged; v0.9.5 version-only · v0.9.4 standalone launch guide + last-location fallback · v0.9.3 tap view-switch immediacy · v0.9.2 detail contract · v0.9.1 z14 detail sketch + MoveInteractionModel · v0.9.0 compass fusion · v0.8.1 HeadingEngine · v0.8.0 reroute · B+ gesture unchanged.
 
 ### 1. Constant — `SKETCH_PASSED_TAIL_M = 25` (`config.ts`)

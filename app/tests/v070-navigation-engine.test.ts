@@ -163,7 +163,7 @@ describe('v0.7.0 NavigationEngine — 불변 스냅샷 · 표시값 공유 · st
     expect(s2.revision).toBeGreaterThan(snap.revision)
   })
 
-  it('경로 스냅샷 — 남은 거리(2/5/10m)와 다음 회전 거리(10m·최소 10m)를 분리하고, 도착은 트래커 상태 머신을 따른다', () => {
+  it('경로 스냅샷 — 남은 거리(2/5/10m)와 다음 회전 거리(단계형 v1.0.0: 50m→50m·0m→1m)를 분리하고, 도착은 트래커 상태 머신을 따른다', () => {
     const eng = new NavigationEngine()
     eng.resetTrip('route')
     const snap = eng.updateRoute({ est: est(), state: trackerState(), directDistanceM: 60, headingDeg: 0, nowMs: 1000, routeRevision: 3 })
@@ -177,7 +177,8 @@ describe('v0.7.0 NavigationEngine — 불변 스냅샷 · 표시값 공유 · st
       directDistanceM: 4, headingDeg: 0, nowMs: 2000, routeRevision: 3,
     })
     expect(arrived.arrival).toBe('arrived')
-    expect(arrived.displayedNextTurnM).toBe(10) // 최소 10m
+    // v1.0.0(#8) — <10m 단계는 1m: 0m → 최소 1m
+    expect(arrived.displayedNextTurnM).toBe(1)
   })
 
   it('표시 최소 간격(다이얼 cadence)을 엔진에 주면 표시값이 그 간격보다 빨리 바뀌지 않는다', () => {

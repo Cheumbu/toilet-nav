@@ -40,9 +40,11 @@ import {
 } from '@evenrealities/even_hub_sdk'
 import {
   COMPASS_ENGINE_MIN_INTERVAL_MS,
+  COMPASS_PROMPT_STORAGE_KEY,
   DATA_TAG,
   DEFAULT_FEATURE_FLAGS,
   DIAL_HEIGHT,
+  DIAL_IMAGE_BYTES,
   DIAL_WIDTH,
   EST_STALE_MS,
   EXPANDED_SEARCH_RADIUS_M,
@@ -51,6 +53,10 @@ import {
   IMAGE_MIN_INTERVAL_MS,
   LAST_FIX_MAX_AGE_MS,
   LAST_FIX_STALE_MS,
+  LEGACY_RENDER_SKETCH_MAX_WAIT_MS,
+  LEGACY_RENDER_SKETCH_MIN_MS,
+  LEGACY_RENDER_SKETCH_MOVE_M,
+  LEGACY_LOC_PUSH_DEGRADED_GAP_MS,
   LOADING_ART_HEIGHT,
   LOADING_ART_WIDTH,
   LOADING_ART_Y,
@@ -65,6 +71,7 @@ import {
   LOC_CHECKING_MS,
   LOC_DELAY_MS,
   LOC_POLL_INTERVAL_MS,
+  LOC_PUSH_DEGRADED_GAP_MS,
   MAP_POLICY,
   MOVE_LIVE_BUCKET_FAR_M,
   MOVE_LIVE_BUCKET_NEAR_M,
@@ -81,12 +88,19 @@ import {
   RENDER_RETRY_DELAY_MS,
   RENDER_SKETCH_MIN_MS,
   ROUTE_NOTICE_MS,
+  BLE_CONGESTION_HOLD_MS,
+  BLE_CONGESTION_SEND_MS,
   SKETCH_HEIGHT,
+  SKETCH_IMAGE_BYTES,
   SKETCH_MIN_ROTATE_DEG,
   SKETCH_WIDTH,
   STALE_PROBE_TIMEOUT_MS,
   STALE_RETRY_INTERVAL_MS,
   STALE_RETRY_REQUEST_MS,
+  URGENT_SKETCH_MIN_MS,
+  URGENT_SKETCH_TURN_DEG,
+  VOICE_TURN_SOON_MAX_M,
+  VOICE_TURN_SOON_MIN_M,
   type FeatureFlags,
 } from '../config.ts'
 import { createPluginDiag, errorText, osEventLabel, type PluginDiag } from '../diag.ts'
@@ -97,10 +111,15 @@ import { sortByDistance, type NearbyFacility } from '../core/pack.ts'
 import { buildRouteSketchModel, buildSketchModel, routeSketchSpanForDistance, sketchSpanForDistance, type RoadLine, type SketchDetailSource, type SketchModel } from '../core/roads.ts'
 import { RoutingManager } from '../core/routing/manager.ts'
 import { AutoRerouteGuard } from '../core/routing/auto-reroute.ts'
+import { computeRejoinHint } from '../core/routing/rejoin.ts'
+import { rankQuickSwitchCandidates, type QuickSwitchCandidate } from '../core/navigation/quick-switch.ts'
+import { isAbsoluteCompassSupported, shouldShowCompassPrompt } from './compass-prompt.ts'
+import { freshnessStatusText } from './freshness.ts'
+import { VoiceHapticController, type VoiceHapticEvent } from './voice-haptic.ts'
 import { redactSecrets } from '../core/routing/redact.ts'
 import { RoutingSettingsStore } from '../core/routing/settings.ts'
 import { RouteTracker, type TrackerState } from '../core/routing/tracker.ts'
-import type { ProviderId, RouteResult } from '../core/routing/types.ts'
+import type { ManeuverType, ProviderId, RouteResult } from '../core/routing/types.ts'
 import { LocationEstimator, type Estimate } from '../core/location/estimator.ts'
 import { LocationInputManager, type FixReason } from '../core/location/source.ts'
 import { NavigationEngine, type LocationHealth, type NavigationSnapshot } from '../core/navigation/engine.ts'
@@ -288,6 +307,12 @@ export interface ToiletPluginDeps {
   locationGuide?: { firstRequestMs?: number; retryIntervalMs?: number; retryRequestMs?: number; retryTotalMs?: number; maxAttempts?: number }
   /** v0.9.4 — 테스트용: 절충안(마지막 위치 기준) 정책 덮어쓰기(기본 config LAST_FIX_* · STALE_* 상수) */
   lastFixPolicy?: { staleMs?: number; maxAgeMs?: number; retryIntervalMs?: number; retryRequestMs?: number; probeTimeoutMs?: number }
+  /** v1.0.0(#6) — 이 기기가 Android `deviceorientationabsolute` 지원 기기인가(없으면 전역 탐지) */
+  compassSupport?: () => boolean
+  /** v1.0.0(#6) — 나침반 안내 카드에서 사용자가 동의했을 때 호출(센서 시작은 main 이 맡는다) */
+  onCompassConsent?: () => void
+  /** v1.0.0(#13) — 진동·TTS 기능 탐지 환경 덮어쓰기(테스트용) */
+  voiceHapticEnv?: Record<string, unknown> | null
 }
 
 export type PluginView = 'loading' | 'list' | 'detail' | 'move' | 'message'
@@ -563,6 +588,10 @@ interface ImageTask {
   urgent?: boolean
   /** v0.9.3 — 탭 보기 전환(지도↔방향) 직후의 스케치 1회 긴급 전송(하한 300ms · 전환 전용 예산) */
   urgentSketch?: boolean
+  /** v1.0.0(#2) — 긴급 스케치 종류: 'switch' = 탭 전환 전용 예산 · 'urgent' = 긴급 약도 예산(1,500ms · 41,472B/min) */
+  urgentSketchKind?: 'switch' | 'urgent'
+  /** v1.0.0(#3) — 이 이미지 작업이 속한 이동 세션(tripEpoch). 현재와 다르면 버린다(이전 여정 화면 재등장 금지) */
+  journeyId?: number
 }
 
 export class ToiletGlassesPlugin {
@@ -638,6 +667,25 @@ export class ToiletGlassesPlugin {
   private dialUrgentPending = false
   /** v0.9.3 — 탭 보기 전환 직후 다음 스케치 1회를 긴급 전송으로 표시한다(전송 성공·폐기 시 해제) */
   private viewSwitchUrgent = false
+  /** v1.0.0(#2) — 긴급 약도 요청(큰 회전·다음 회전 임박·이탈·재탐색·목적지 변경). 스케치 전송·폐기 시 해제 */
+  private urgentSketchPending = false
+  /** v1.0.0(#2) — 마지막 긴급 약도 기준 heading(큰 회전 ≥45° 판정) */
+  private lastUrgentSketchHeading: number | null = null
+  /** v1.0.0(#2) — BLE 적체 유지 종료 시각(ms). 이 시각 전이면 긴급 약도를 끄고 5초 간격으로 폴백 */
+  private bleCongestedUntil = 0
+  /** v1.0.0(#9) — 마지막 BLE 전송 성공 시각(ms, 마지막 fix 수신 시각과 분리) */
+  private lastBleSendOkAt = 0
+  /** v1.0.0(#9) — checking(5~10초) 상태에서 마지막으로 `N초 전` 을 그린 초 */
+  private lastCheckingSec = -1
+  /** v1.0.0(#6) — 나침반 1회 안내 카드를 이미 보여 줬는가 / 지금 보고 있는가 */
+  private compassPromptShown = false
+  private compassPromptPending = false
+  /** v1.0.0(#14) — 더 가까운 화장실 전환 확인 대기(탭=전환 · 더블탭=취소) */
+  private switchConfirm: { facilityId: string; name: string; distanceM: number; until: number } | null = null
+  /** v1.0.0(#13) — 진동·TTS 컨트롤러(플래그 기본 OFF) */
+  private voice: VoiceHapticController
+  /** v1.0.0(#13) — 직전 voice 이벤트 중복 방지용 마지막 상태 */
+  private voiceLastPhase: string | null = null
   /** v0.9.3 — 사용자 조작(탭 보기 전환) 직후 이번 렌더 1회만 글자 Fast 티어(600ms) 보류를 우회한다 */
   private userActionRender = false
   private headingSmoothed: number | null = null
@@ -830,23 +878,53 @@ export class ToiletGlassesPlugin {
     this.staleRetryRequestMs = Math.max(1, lf.retryRequestMs ?? STALE_RETRY_REQUEST_MS)
     this.staleProbeTimeoutMs = Math.max(1, lf.probeTimeoutMs ?? STALE_PROBE_TIMEOUT_MS)
     this.flags = { ...DEFAULT_FEATURE_FLAGS, ...(deps.flags ?? {}) }
-    this.heading = new HeadingEngine({ displacementEnabled: this.flags.headingDisplacement === true })
+    // v1.0.0(#5 autoHeadingFusion) — 변위 벡터 헤딩 기본 ON. 롤백 플래그(autoHeadingFusion=false)면 v0.8.1 처럼 OFF
+    this.heading = new HeadingEngine({
+      displacementEnabled: this.flags.headingDisplacement === true && this.flags.autoHeadingFusion !== false,
+    })
+    this.voice = new VoiceHapticController({
+      enabled: this.flags.voiceHaptic === true,
+      env: (deps.voiceHapticEnv ?? undefined) as never,
+      getLang: () => this.langOf(),
+      now: () => this.now().getTime(),
+      minGapMs: 1500,
+    })
     this.searchRadiusM = this.radiusM
-    this.routingSettings = deps.routingSettings ?? new RoutingSettingsStore(null, { now: () => this.now() })
+    this.routingSettings =
+      deps.routingSettings ??
+      new RoutingSettingsStore(null, { now: () => this.now(), autoRerouteDefault: this.flags.autoRerouteDefault !== false })
     this.routingManager = deps.routingManager ?? new RoutingManager({ settings: this.routingSettings, now: () => this.now() })
 
+    // v1.0.0(#4 fastLocationFallback) — 폴링 공백 단축(2s 공백 → 1.5s 폴링). 롤백이면 v0.9.6(3s·2s)
+    const fastLoc = this.flags.fastLocationFallback !== false
+    if (deps.moveLocationPollMs === undefined) {
+      this.moveLocationPollMs = fastLoc ? LOC_POLL_INTERVAL_MS : MOVE_LOCATION_POLL_MS
+    }
     // v0.7.0 — 5단 분리 구성(①입력 → ②추정 → ③엔진 → ④스케줄러 → ⑤drainSdkQueue)
     const imageOverride = deps.imageMinIntervalMs
     const fastMs = deps.renderTiers?.fastMs ?? (imageOverride !== undefined ? 0 : RENDER_FAST_MIN_MS)
     const dialMs = deps.renderTiers?.dialMs ?? imageOverride ?? RENDER_DIAL_MIN_MS
-    const sketchMs = deps.renderTiers?.sketchMs ?? imageOverride ?? RENDER_SKETCH_MIN_MS
-    this.scheduler = new RenderScheduler({ fastMs, dialMs, sketchMs, ...(deps.renderTiers ?? {}) })
+    // v1.0.0(#1 adaptiveSketch) — 약도 3초·3m·최대 대기 6초. 롤백이면 v0.9.6(5초·10m·15초)
+    const adaptiveSketch = this.flags.adaptiveSketch !== false
+    const sketchMs = deps.renderTiers?.sketchMs ?? imageOverride ?? (adaptiveSketch ? RENDER_SKETCH_MIN_MS : LEGACY_RENDER_SKETCH_MIN_MS)
+    const legacySketchTiers = adaptiveSketch
+      ? {}
+      : { sketchMoveM: LEGACY_RENDER_SKETCH_MOVE_M, sketchMaxWaitMs: LEGACY_RENDER_SKETCH_MAX_WAIT_MS }
+    this.scheduler = new RenderScheduler(
+      { fastMs, dialMs, sketchMs, ...legacySketchTiers, ...(deps.renderTiers ?? {}) },
+      { sharedBudget: this.flags.unifiedScheduler !== false },
+    )
     // 표시값 갱신 간격을 다이얼 간격과 같게 두어 글자·다이얼 숫자가 어긋나지 않게 한다
     // (레거시 imageMinIntervalMs 테스트에서는 0 — 글자는 바로, 다이얼만 간격 제한)
     const displayCadenceMs = deps.renderTiers?.dialMs ?? (imageOverride !== undefined ? 0 : RENDER_DIAL_MIN_MS)
-    this.engine = new NavigationEngine({ staleMs: EST_STALE_MS, minDisplayIntervalMs: displayCadenceMs })
+    this.engine = new NavigationEngine({
+      staleMs: EST_STALE_MS,
+      minDisplayIntervalMs: displayCadenceMs,
+      arrivalV2: this.flags.arrivalV2 !== false,
+      adaptiveTurnDistance: this.flags.adaptiveTurnDistance !== false,
+    })
     this.estimator = new LocationEstimator()
-    const tickMs = Math.max(1, this.moveLocationPollMs > 0 ? this.moveLocationPollMs : LOC_POLL_INTERVAL_MS)
+    const tickMs = Math.max(1, this.moveLocationPollMs > 0 ? this.moveLocationPollMs : fastLoc ? LOC_POLL_INTERVAL_MS : MOVE_LOCATION_POLL_MS)
     const b = this.bridge
     this.source = new LocationInputManager({
       bridge: {
@@ -857,6 +935,7 @@ export class ToiletGlassesPlugin {
       now: () => this.now().getTime(),
       tickMs,
       pollIntervalMs: tickMs,
+      pushDegradedGapMs: fastLoc ? LOC_PUSH_DEGRADED_GAP_MS : LEGACY_LOC_PUSH_DEGRADED_GAP_MS,
       onFix: (_fix, meta) => {
         if (meta.poll) this.diag.locationPolls = this.source.stats().polls
         else this.notePushFix()
@@ -873,6 +952,9 @@ export class ToiletGlassesPlugin {
    */
   moveInteraction(): MoveInteractionModel {
     const routeActive = this.routeActive() && this.routeState != null
+    const arrival = this.navSnapshot?.arrival ?? null
+    const near = arrival === 'near' || arrival === 'entrance' || arrival === 'checking'
+    const closer = this.view === 'move' && this.flags.quickDestinationSwitch !== false && this.quickSwitchCandidates().length > 0
     return resolveMoveInteraction({
       pageEpoch: this.pageEpoch,
       interactionEpoch: this.interactionEpoch,
@@ -884,6 +966,8 @@ export class ToiletGlassesPlugin {
       routingAvailable: this.routingAvailable(),
       viewMode: this.moveViewMode,
       fallbackKind: this.routeFallbackKind,
+      closer,
+      near,
     })
   }
 
@@ -993,6 +1077,21 @@ export class ToiletGlassesPlugin {
       compassHeadingRevision: this.heading.compassHeadingRevision,
       compassSource: this.heading.snapshot?.source ?? null,
       compassCalibrationHint: this.compassFusion.calibrationHintAt(this.now().getTime()),
+      // v1.0.0 — 통합 실시간 내비 패치 관찰용
+      lastFixAt: this.lastLocationFixAt,
+      lastBleSendOkAt: this.lastBleSendOkAt,
+      sketchUrgentPending: this.urgentSketchPending,
+      bleCongested: this.isBleCongested(),
+      sharedImageBytesLastMinute: this.scheduler.sharedImageBytesLastMinute(this.now().getTime()),
+      compassPromptShown: this.compassPromptShown,
+      compassPromptPending: this.compassPromptPending,
+      voiceHapticEnabled: this.flags.voiceHaptic === true,
+      voiceHapticCapabilities: this.voice.capabilities(),
+      voiceHapticLastEvent: this.voice.lastEvent,
+      switchConfirm: this.switchConfirm ? { ...this.switchConfirm } : null,
+      quickSwitchCandidates: this.quickSwitchCandidates().map((c) => ({ id: c.id, distanceM: c.distanceM, savedM: c.savedM })),
+      autoRerouteExplicit: this.routingSettings.autoRerouteExplicit,
+      dailyRouteCount: this.routingSettings.getDailyUsage().count,
     }
   }
 
@@ -1032,6 +1131,11 @@ export class ToiletGlassesPlugin {
     const on = enabled === true && this.flags.compassFusionV1 === true && this.flags.headingEngineV2 === true
     if (on === this.compassEnabled) return
     this.compassEnabled = on
+    if (on) {
+      // v1.0.0(#6) — 동의로 켠 것이니 남은 안내 카드 상태는 끝난다
+      this.compassPromptPending = false
+      this.compassPromptShown = true
+    }
     this.compassFusion.reset()
     this.lastCompassSample = null
     this.lastCompassEvalAt = null
@@ -1492,6 +1596,8 @@ export class ToiletGlassesPlugin {
         this.recordError('routingSettings', e)
       }
     }
+    // v1.0.0(#6) — 나침반 1회 안내 카드를 이미 보여 줬는지(1비트만 저장)
+    if (this.flags.compassPrompt !== false && !this.compassPromptShown) await this.loadCompassPromptShown()
     this.unsubscribers.push(
       this.bridge.onEvenHubEvent((ev) => {
         void this.handleEvent(ev).catch((e) => this.recordError('handleEvent', e))
@@ -2079,10 +2185,21 @@ export class ToiletGlassesPlugin {
     else if (gap >= LOC_DELAY_MS) next = 'delay'
     else if (this.engine.locationHealth === 'recovered' && nowMs < this.engine.recoveredUntil) next = 'recovered'
     else next = 'live'
-    if (next === this.navSnapshot.locationHealth) return
+    if (next === this.navSnapshot.locationHealth) {
+      // v1.0.0(#9 freshnessUI) — checking(5~10초) 이면 `GPS 지연 · N초 전` 의 초가 바뀔 때마다 가볍게 다시 그린다(약도 재전송 0)
+      if (this.flags.freshnessUI !== false && next === 'checking') {
+        const sec = Math.floor(gap / 1000)
+        if (sec !== this.lastCheckingSec) {
+          this.lastCheckingSec = sec
+          void this.renderPage()
+        }
+      }
+      return
+    }
     const snap = this.engine.setLocationHealth(next, nowMs)
     if (snap) {
       this.navSnapshot = snap
+      this.lastCheckingSec = next === 'checking' ? Math.floor(gap / 1000) : -1
       void this.renderPage()
     }
   }
@@ -2222,13 +2339,21 @@ export class ToiletGlassesPlugin {
       if (prevSnap && prevSnap.maneuverPhase !== snap.maneuverPhase && snap.maneuverPhase === 'here') this.dialUrgentPending = true
       if (prevOffRoute !== (this.routeState?.offRoute ?? false)) this.dialUrgentPending = true
       if (prevLimit !== this.autoGuard.limitReached) this.dialUrgentPending = true
-      // v0.8.0 — 옵트인 자동 재탐색(기본 OFF → 이 호출은 아무 API 도 부르지 않는다)
+      // v1.0.0(#2 urgentSketch) — 다음 회전 임박 전이 · 이탈 · 큰 회전(≥45°) → 긴급 약도
+      if (prevSnap && prevSnap.maneuverPhase !== snap.maneuverPhase && snap.maneuverPhase === 'imminent') this.markUrgentSketch(nowMs)
+      if (prevOffRoute !== (this.routeState?.offRoute ?? false)) this.markUrgentSketch(nowMs)
+      this.noteSketchHeadingTurn(nowMs)
+      // v1.0.0(#13 voiceHaptic) — 상태 전이만 — 플래그 기본 OFF
+      this.voiceTransitions(snap, prevSnap)
+      // v0.8.0 — 옵트인 자동 재탐색(기본 ON · BYOK 동의 한정 → 이 호출은 조건이 맞을 때만 API 를 부른다)
       this.maybeAutoReroute(nowMs, st, snap)
       return
     }
     snap = this.engine.updateStraight({ est, directDistanceM: direct, headingDeg: heading, headingMode, headingConfidence, nowMs })
     this.navSnapshot = snap
     this.updateSketchForSnapshot(snap, opts)
+    if (this.flags.urgentSketch !== false) this.noteSketchHeadingTurn(nowMs)
+    this.voiceTransitions(snap, prevSnap)
   }
 
   /**
@@ -2238,6 +2363,8 @@ export class ToiletGlassesPlugin {
   private maybeAutoReroute(nowMs: number, st: TrackerState, snap: NavigationSnapshot): void {
     const routeActive = this.view === 'move' && this.routeActive() && this.routeStatus === 'active'
     const trustedFix = snap.quality === 'good' || snap.quality === 'fair'
+    const accM = this.lastEstimate?.accuracy ?? null
+    const usage = this.routingSettings.getDailyUsage()
     const verdict = this.autoGuard.evaluate({
       nowMs,
       tripEpoch: this.tripEpoch,
@@ -2250,15 +2377,24 @@ export class ToiletGlassesPlugin {
       paused: snap.paused,
       locating: snap.locating,
       managerCooldown: this.routingManager.cooldownRemainingMs(nowMs) > 0,
+      // v1.0.0(#10) — 정확도 보정 max(35m, 2×acc) · HOLD 금지 · 동시 1건 · 40/50 예약 중지
+      accuracyM: accM,
+      headingHold: this.flags.headingEngineV2 && this.heading.mode === 'hold',
+      inFlight: this.routeStatus === 'requesting' || this.pendingRequest != null,
+      dailyCount: usage.count,
+      dailyCap: usage.cap,
     })
     if (verdict !== 'eligible') return
     this.autoGuard.noteAttempt(nowMs)
     void this.requestWalkingRoute('auto').catch((e) => this.recordError('autoReroute', e))
   }
 
-  /** v0.8.0 — 자동 재탐색이 사실상 유효한가: 설정 ON + BYOK 키·동의·경로 모드(routingAvailable) */
+  /** v1.0.0(#10) — 자동 재탐색이 사실상 유효한가: 설정 ON + BYOK 키·동의·경로 모드(routingAvailable) */
   private autoRerouteActive(): boolean {
-    return this.routingSettings.autoReroute === true && this.routingAvailable()
+    const s = this.routingSettings
+    // 롤백 플래그(autoRerouteDefault=false) → v0.9.6 처럼 명시 '1' 저장 때만 동작
+    const settingOn = this.flags.autoRerouteDefault === false ? s.autoRerouteExplicit === true && s.autoReroute === true : s.autoReroute === true
+    return settingOn && this.routingAvailable()
   }
 
   /**
@@ -2266,7 +2402,9 @@ export class ToiletGlassesPlugin {
    * v0.9.1 — 문구의 출처도 MoveInteractionModel.bannerKey 다(힌트·메뉴·동작과 100% 정합):
    *  · 반자동: `경로 이탈 40m · 메뉴=재탐색` (단일 탭은 보기 전환 고정 · 재탐색은 OS 메뉴에서만)
    *  · 자동 재탐색 3회 상한 도달 뒤: `자동 재탐색 3회 완료 · 메뉴=재탐색`
-   * 거리는 100m 미만 5m · 이상 10m 단위로 양자화한다.
+   *  v1.0.0(#11 localRejoinHint) — 경로 이탈 배너에 로컬 복귀 방향 화살표(경로 선분 투영 · API 0회):
+   *   `경로 이탈 40m · 복귀 방향으로 ↘`. 진행 방향 기준 상대 8방향 화살표다.
+   *  거리는 100m 미만 5m · 이상 10m 단위로 양자화한다.
    */
   private offRouteBannerText(): string | null {
     if (this.view !== 'move') return null
@@ -2277,7 +2415,234 @@ export class ToiletGlassesPlugin {
     const raw = this.routeState?.offRouteDistanceM ?? 0
     const q = !Number.isFinite(raw) || raw <= 0 ? 0 : raw < 100 ? Math.max(5, Math.round(raw / 5) * 5) : Math.round(raw / 10) * 10
     const dist = formatDistance(q, { accuracyM: 0, imperial: this.deps.imperial === true })
+    if (this.flags.localRejoinHint !== false) {
+      const hint = this.localRejoinHint()
+      if (hint) return t(l, 'routeBannerRejoin', { dist, arrow: hint.arrow })
+    }
     return t(l, 'routeBanner', { dist })
+  }
+
+  /** v1.0.0(#11) — 이탈 중 현재 위치 → 최근 경로 구간 복귀점 방향(로컬 계산 · API 0회) */
+  private localRejoinHint(): { arrow: string; bearingDeg: number; distanceM: number } | null {
+    const loc = this.location
+    const tracker = this.routeTracker
+    if (!loc || !tracker) return null
+    return computeRejoinHint(
+      { lat: loc.latitude, lon: loc.longitude },
+      tracker.points,
+      tracker.cum,
+      { anchorAlongM: this.routeState?.alongM ?? null, headingDeg: this.currentHeading() },
+    )
+  }
+
+  // ------------------------------------------------------------------ v1.0.0 통합 실시간 내비 헬퍼
+  /** v1.0.0(#2) — BLE 적체 상태(이미지 전송이 느려 긴급 약도를 5초 간격으로 폴백) */
+  private isBleCongested(): boolean {
+    return this.now().getTime() < this.bleCongestedUntil
+  }
+
+  /** v1.0.0(#9) — BLE 전송 성공 시각 기록(마지막 fix 수신 시각과 분리) */
+  private noteBleSendOk(nowMs: number = this.now().getTime()): void {
+    this.lastBleSendOkAt = nowMs
+    this.engine.noteBleSendOk(nowMs)
+  }
+
+  /** v1.0.0(#2) — 긴급 약도 요청(큰 회전 ≥45° · 다음 회전 임박 · 이탈 · 재탐색 · 목적지 변경) */
+  private markUrgentSketch(nowMs: number = this.now().getTime()): void {
+    if (this.flags.urgentSketch === false) return
+    // 적체 중에는 긴급 슬롯을 쓰지 않는다(5초 간격 폴백)
+    if (nowMs < this.bleCongestedUntil) return
+    this.urgentSketchPending = true
+  }
+
+  /** v1.0.0(#2) — heading 큰 회전 판정: 직전 기준에서 ≥45° 돌면 긴급 약도 */
+  private noteSketchHeadingTurn(nowMs: number): void {
+    if (this.flags.urgentSketch === false) return
+    const h = this.currentHeading()
+    if (h == null) return
+    if (this.lastUrgentSketchHeading == null) {
+      this.lastUrgentSketchHeading = h
+      return
+    }
+    const d = Math.abs((((h - this.lastUrgentSketchHeading) % 360) + 540) % 360 - 180)
+    if (d >= URGENT_SKETCH_TURN_DEG) {
+      this.markUrgentSketch(nowMs)
+      this.lastUrgentSketchHeading = h
+    }
+  }
+
+  /** v1.0.0(#13) — 상태 전이 1건을 진동·TTS 로 낸다(플래그 기본 OFF — 컨트롤러가 무동작) */
+  private voiceEmit(event: VoiceHapticEvent, maneuver: ManeuverType = 'straight'): void {
+    if (this.flags.voiceHaptic !== true) return
+    this.voice.emit(event, maneuver)
+  }
+
+  /** v1.0.0(#13) — 회전 임박(20~30m) · 여기서 · 이탈 · 근처 전이를 호출부로 본다 */
+  private voiceTransitions(snap: NavigationSnapshot, prev: NavigationSnapshot | null): void {
+    if (this.flags.voiceHaptic !== true) return
+    const maneuver = (snap.maneuver ?? 'straight') as ManeuverType
+    if (snap.mode === 'route') {
+      const dist = snap.nextTurnM ?? Infinity
+      if (snap.maneuverPhase === 'imminent' && prev?.maneuverPhase !== 'imminent' && dist >= VOICE_TURN_SOON_MIN_M && dist <= VOICE_TURN_SOON_MAX_M) {
+        this.voiceEmit('turnSoon', maneuver)
+      }
+      if (snap.maneuverPhase === 'here' && prev?.maneuverPhase !== 'here') this.voiceEmit('turnHere', maneuver)
+      if (snap.offRoute && !prev?.offRoute) this.voiceEmit('offRoute', maneuver)
+    }
+    if (prev && prev.arrival === 'approach' && (snap.arrival === 'near' || snap.arrival === 'entrance')) this.voiceEmit('arriving')
+  }
+
+  /** v1.0.0(#14) — 더 가까운 화장실 후보(캐시 재정렬 — 네트워크 0) */
+  quickSwitchCandidates(): QuickSwitchCandidate[] {
+    if (this.flags.quickDestinationSwitch === false) return []
+    if (this.view !== 'move' || !this.selectedFacility || !this.location) return []
+    const cur = this.selectedEntry()
+    if (!cur) return []
+    const loc = this.location
+    return rankQuickSwitchCandidates(
+      { lat: loc.latitude, lon: loc.longitude },
+      this.selectedFacility.id,
+      cur.distanceM,
+      this.entries.map((e) => ({ id: e.facility.id, name: e.facility.name, lat: e.facility.lat, lon: e.facility.lon })),
+    )
+  }
+
+  /** v1.0.0(#14) — 전환 확인 대기 열기(자동 전환 금지 — 탭으로만 확인) */
+  private beginSwitchConfirm(): PluginEventResult {
+    if (this.view !== 'move' || this.routeStatus === 'requesting') return 'ignored'
+    const top = this.quickSwitchCandidates()[0]
+    if (!top) return 'ignored'
+    const name = top.name ?? t(this.langOf(), 'unnamedFacility')
+    this.switchConfirm = {
+      facilityId: top.id,
+      name,
+      distanceM: top.distanceM,
+      until: this.now().getTime() + 8000,
+    }
+    this.interactionEpoch++
+    void this.renderPage()
+    return 'updated'
+  }
+
+  /** v1.0.0(#14) — 목적지 전환 + 즉시 직선 안내(API 0회 · 캐시 재정렬만) */
+  private async performQuickSwitch(facilityId: string): Promise<PluginEventResult> {
+    if (this.view !== 'move') return 'ignored'
+    const target = this.entries.find((e) => e.facility.id === facilityId)?.facility ?? this.facilities.find((f) => f.id === facilityId)
+    if (!target) return 'ignored'
+    this.switchConfirm = null
+    this.selectedId = target.id
+    this.selectedFacility = target
+    this.tripFacilityId = target.id
+    this.tripEpoch++
+    this.autoGuard.syncTrip(this.tripEpoch)
+    this.routingManager.cancelRoute()
+    this.routingManager.endTrip()
+    this.routingManager.beginTrip(target.id)
+    this.resetRouteState()
+    this.routeRevision++
+    this.moveViewMode = 'map'
+    this.interactionEpoch++
+    this.sketchAnchor = null
+    this.sketch = null
+    this.sketchKey = ''
+    this.roadCoverage = null
+    this.roadLines = null
+    this.navSnapshot = null
+    this.engine.resetTrip('straight')
+    const loc = this.location
+    if (loc) this.moveStartDistanceM = haversineM(loc.latitude, loc.longitude, target.lat, target.lon)
+    // 목적지 변경 → 긴급 약도 1장
+    this.markUrgentSketch()
+    await this.updateNavigation(this.now().getTime(), { forceAnchor: true })
+    await this.renderPage()
+    return 'switched'
+  }
+
+  /** v1.0.0(#12) — 사용자 확인(`도착 확인`)으로 도착 확정(GPS 반경만으로 자동 종료하지 않는다) */
+  private async confirmArrival(): Promise<PluginEventResult> {
+    if (this.view !== 'move') return 'ignored'
+    const nowMs = this.now().getTime()
+    if (this.moveMode === 'route' && this.routeTracker) {
+      this.routeTracker.confirmArrival()
+      await this.updateNavigation(nowMs)
+    } else {
+      const snap = this.engine.confirmArrival(nowMs)
+      if (snap) this.navSnapshot = snap
+    }
+    await this.renderPage()
+    return 'updated'
+  }
+
+  /** v1.0.0(#6) — 이 기기가 Android 절대 방향 센서를 지원하는가 */
+  private compassSupported(): boolean {
+    if (this.deps.compassSupport) {
+      try {
+        return this.deps.compassSupport() === true
+      } catch {
+        return false
+      }
+    }
+    return isAbsoluteCompassSupported(globalThis as unknown as { DeviceOrientationEvent?: unknown; ondeviceorientationabsolute?: unknown })
+  }
+
+  /** v1.0.0(#6) — 나침반 1회 안내 카드를 이미 보여 줬는지 불러오기(1비트만 저장) */
+  private async loadCompassPromptShown(): Promise<void> {
+    try {
+      const g = this.bridge.getLocalStorage
+      if (typeof g === 'function') {
+        const v = await g.call(this.bridge, COMPASS_PROMPT_STORAGE_KEY)
+        if (String(v ?? '').trim() === '1') this.compassPromptShown = true
+      }
+    } catch {
+      /* 저장 읽기 실패 — 메모리 기준 유지 */
+    }
+  }
+
+  private async persistCompassPromptShown(): Promise<void> {
+    try {
+      const s = this.bridge.setLocalStorage
+      if (typeof s === 'function') await s.call(this.bridge, COMPASS_PROMPT_STORAGE_KEY, '1')
+    } catch {
+      /* 저장 실패 — 다음 이동에서 다시 물을 뿐 */
+    }
+  }
+
+  /**
+   * v1.0.0(#6 compassPrompt) — 첫 이동 시작 시 1회 opt-in 카드(Android 절대 방향 지원 기기 · 미동의 시 무언 무시).
+   *  카드를 보여 줬으면 true(이번 openMove 는 카드에서 멈춘다). 자동으로 켜지 않는다(동의는 탭).
+   */
+  private async maybeCompassPrompt(): Promise<boolean> {
+    if (this.flags.compassPrompt === false) return false
+    if (this.view === 'move') return false
+    if (this.compassEnabled || this.compassPromptShown || this.compassPromptPending) return false
+    const supported = this.compassSupported()
+    if (!shouldShowCompassPrompt({ flagOn: true, supported, compassEnabled: this.compassEnabled, alreadyShown: this.compassPromptShown })) return false
+    this.compassPromptShown = true
+    this.compassPromptPending = true
+    void this.persistCompassPromptShown()
+    this.showMessage('compassPromptTitle', 'compassPromptHint', 'compass')
+    await this.renderPage()
+    return true
+  }
+
+  /** 카드에서 동의를 탭함 — 나침반을 켜고 이동 화면을 연다 */
+  private async acceptCompassPrompt(): Promise<PluginEventResult> {
+    this.compassPromptPending = false
+    try {
+      this.deps.onCompassConsent?.()
+    } catch {
+      /* main 센서 시작 실패 — GPS 방향만으로 계속 */
+    }
+    this.setCompassEnabled(true)
+    await this.openMove()
+    return 'moved'
+  }
+
+  /** 카드에서 더블탭(건너뛰기) — 다시 묻지 않고 이동 화면을 연다 */
+  private async skipCompassPrompt(): Promise<PluginEventResult> {
+    this.compassPromptPending = false
+    await this.openMove()
+    return 'moved'
   }
 
   /** 이동 화면에서 화면에 보일 내용(글자·다이얼·약도)이 바뀌었을 때만 렌더를 요청한다 */
@@ -2419,6 +2784,8 @@ export class ToiletGlassesPlugin {
    * v0.5.1 — 탭은 여전히 재시도·확장, 반경 확장은 메뉴 `5km 확장 검색`으로도 닿는다.
    */
   async retry(): Promise<PluginEventResult> {
+    // v1.0.0(#6) — 나침반 opt-in 카드: 탭 = 켜기(동의) → 이동 화면으로
+    if (this.view === 'message' && this.messageAction === 'compass') return this.acceptCompassPrompt()
     if (this.view === 'message' && this.messageAction === 'expand' && !this.expanded) return this.expandSearch()
     if (this.view === 'message' && this.locationGuide !== 'none') {
       await this.restartLocationGuide()
@@ -2836,6 +3203,11 @@ export class ToiletGlassesPlugin {
     this.detailRetryKey = ''
     this.detailRetryAt = 0
     this.moveViewMode = 'map'
+    // v1.0.0 — 여정 전환·종료 시 대기 중 확인·긴급 플래그 정리
+    this.switchConfirm = null
+    this.urgentSketchPending = false
+    this.lastUrgentSketchHeading = null
+    this.voice.reset()
     this.engine.resetTrip('straight')
   }
 
@@ -2845,6 +3217,8 @@ export class ToiletGlassesPlugin {
    *  · 같은 시설로 복귀 + 활성 경로 있음 → 기존 경로를 그대로 이어 쓴다(재요청 0, 회전 지시 유지)
    */
   private async openMove(): Promise<void> {
+    // v1.0.0(#6 compassPrompt) — 첫 이동 시작 시 1회 나침반 opt-in 카드(Android 절대 방향 지원 기기만 · 자동 켜기 없음)
+    if (await this.maybeCompassPrompt()) return
     // v0.6.5 — 오래된 좌표로 이동 화면을 열지 않도록 최신 위치를 먼저 시도한다(실패/null 이면 기존 위치 유지)
     await this.refreshLocationFromBridge('move-enter', MOVE_LOCATION_POLL_TIMEOUT_MS)
     const entry = this.selectedEntry()
@@ -2878,8 +3252,12 @@ export class ToiletGlassesPlugin {
     this.sketchKey = ''
     this.roadCoverage = null
     this.roadLines = null
-    // v0.9.1 — 이동 화면에 들어올 때 보기 모드는 지도(기본)로 돌린다(상세 소스는 커버리지로 재사용).
+    // v1.0.0(#7 unifiedNavView) — 이동 화면 진입은 항상 약도 보기(기본 map) · 방향 카드는 탭 보조
     this.moveViewMode = 'map'
+    this.switchConfirm = null
+    this.urgentSketchPending = false
+    this.lastUrgentSketchHeading = null
+    this.lastCheckingSec = -1
     this.interactionEpoch++
     this.navSnapshot = null
     this.engine.resetTrip(resumingRoute ? 'route' : 'straight')
@@ -2898,6 +3276,9 @@ export class ToiletGlassesPlugin {
       this.pageEpoch++
       this.cancelRoadFetch()
       this.moveViewMode = 'map'
+      // v1.0.0 — 화면을 떠나면 전환 확인·긴급 약도 플래그를 정리
+      this.switchConfirm = null
+      this.urgentSketchPending = false
       this.interactionEpoch++
       this.routeRequestSeq++
       this.routingManager.cancelRoute()
@@ -3076,7 +3457,7 @@ export class ToiletGlassesPlugin {
     if (outcome.ok) {
       this.clearRouteNotice()
       this.routeResult = outcome.result
-      this.routeTracker = RouteTracker.fromRoute(outcome.result)
+      this.routeTracker = RouteTracker.fromRoute(outcome.result, { arrivalV2: this.flags.arrivalV2 !== false })
       this.moveMode = 'route'
       this.routeStatus = 'active'
       this.routeFallbackKind = null
@@ -3084,6 +3465,11 @@ export class ToiletGlassesPlugin {
       this.routeState = null
       this.routeRevision++
       this.engine.resetTrip('route')
+      // v1.0.0(#2) — 재탐색 완료 → 긴급 약도 1장 · v1.0.0(#13) — 재탐색 완료 안내
+      if (reason !== 'initial') {
+        this.markUrgentSketch()
+        this.voiceEmit('rerouted')
+      }
       // 경로 모드 첫 추적 — tracker.update 는 이 한 번만 호출된다(fix 당 1회 계약)
       await this.updateNavigation(this.now().getTime(), { forceAnchor: true })
       await this.renderPage()
@@ -3185,6 +3571,15 @@ export class ToiletGlassesPlugin {
   private async handleDoubleTap(): Promise<PluginEventResult> {
     if (this.exitPending) return 'ignored'
     if (this.locked) return 'locked'
+    // v1.0.0(#6) — 나침반 안내 카드에서 더블탭 = 건너뛰기(종료 확인 아님) → 다시 묻지 않고 이동 화면으로
+    if (this.view === 'message' && this.messageAction === 'compass') return this.skipCompassPrompt()
+    // v1.0.0(#14) — 더 가까운 화장실 전환 확인 중 더블탭 = 취소(뒤로 가지 않는다)
+    if (this.view === 'move' && this.switchConfirm) {
+      this.switchConfirm = null
+      this.interactionEpoch++
+      await this.renderPage()
+      return 'ignored'
+    }
     if (this.view === 'loading' || this.view === 'message' || this.view === 'list') return this.requestExit()
     if (this.view === 'detail') return this.goBack() // 목록으로
     if (this.view === 'move') return this.goBack() // (요청 중이면 요청 취소 후) 상세로
@@ -3208,6 +3603,11 @@ export class ToiletGlassesPlugin {
         // v0.7.1 F-14 — 요청 중 탭은 무시하지 않고 요청 상태를 다시 표시한다(멈춘 것으로 보이지 않게)
         await this.renderPage()
         return 'ignored'
+      }
+      // v1.0.0(#14) — 더 가까운 화장실 전환 확인 중 탭 = 전환 확정(직선 안내 즉시 · API 0회)
+      if (this.switchConfirm) {
+        if (this.now().getTime() <= this.switchConfirm.until) return this.performQuickSwitch(this.switchConfirm.facilityId)
+        this.switchConfirm = null
       }
       // v0.9.1 — MoveInteractionModel 단일 출처: 경로 보행 중 탭은 **항상 보기 전환**(지도 ↔ 방향) 고정.
       //  이탈 배너 유무로 탭 의미가 바뀌지 않는다 → 오발·의도치 않은 도보 경로 API 재탐색 0회(4인 회의 1순위).
@@ -3239,9 +3639,13 @@ export class ToiletGlassesPlugin {
     if (this.view === 'list') return { kind: 'list', expanded: this.expanded }
     if (this.view === 'detail') return { kind: 'detail' }
     if (this.routeStatus === 'requesting') return { kind: 'move-requesting' }
-    if (this.routeActive()) return { kind: 'move-route', arrived: this.routeState?.arrived === true }
+    // v1.0.0(#14·#12) — 가까운 화장실 후보 · 근처(30m) 도착 확인 메뉴 조건
+    const closer = this.flags.quickDestinationSwitch !== false && this.quickSwitchCandidates().length > 0
+    const arrival = this.navSnapshot?.arrival ?? null
+    const near = arrival === 'near' || arrival === 'entrance' || arrival === 'checking'
+    if (this.routeActive()) return { kind: 'move-route', arrived: this.routeState?.arrived === true, closer, near }
     if (this.routeStatus === 'fallback') return { kind: 'move-fallback' }
-    return { kind: 'move-straight', hasKey: this.routingAvailable() }
+    return { kind: 'move-straight', hasKey: this.routingAvailable(), closer, near }
   }
 
   /** 현재 화면의 OS 컨텍스트 메뉴(선언) */
@@ -3320,6 +3724,10 @@ export class ToiletGlassesPlugin {
         return this.cancelPendingRoute()
       case 'keyHelp':
         return this.requestWalkingRoute('initial') // 키 없으면 no_key 폴백 안내(폰에서 키 설정)
+      case 'switchCloser':
+        return this.beginSwitchConfirm()
+      case 'confirmArrival':
+        return this.confirmArrival()
       default:
         return 'ignored'
     }
@@ -3449,11 +3857,23 @@ export class ToiletGlassesPlugin {
   private moveStatusOverride(snap: NavigationSnapshot | null): string | null {
     if (!snap) return null
     const l = this.langOf()
-    if (snap.locating || snap.locationHealth === 'locating') return t(l, 'locating')
-    if (snap.locationHealth === 'delay') return t(l, 'locDelay')
-    if (snap.locationHealth === 'checking') return t(l, 'locChecking')
-    if (snap.locationHealth === 'recovered') return t(l, 'locRecovered')
-    if (snap.weakGps) return t(l, 'weakGps')
+    if (this.flags.freshnessUI !== false) {
+      // v1.0.0(#9) — 3~5s `위치 갱신 중` · 5~10s `GPS 지연 · N초 전` · 10s+ `위치 신호 대기` · 회복 `위치 갱신 완료`
+      const ageMs = this.lastLocationFixAt > 0 ? this.now().getTime() - this.lastLocationFixAt : 0
+      const health: LocationHealth = snap.locating || snap.locationHealth === 'locating' ? 'locating' : snap.locationHealth
+      const fresh = freshnessStatusText(l, health, { v2: true, ageMs })
+      if (fresh) return fresh
+    } else {
+      if (snap.locating || snap.locationHealth === 'locating') return t(l, 'locating')
+      if (snap.locationHealth === 'delay') return t(l, 'locDelay')
+      if (snap.locationHealth === 'checking') return t(l, 'locChecking')
+      if (snap.locationHealth === 'recovered') return t(l, 'locRecovered')
+    }
+    if (snap.weakGps) {
+      // v1.0.0(#12 arrivalV2) — 목적지 근처인데 정확도 불량이면 `목적지 근처 · 위치 확인 중`(자동 종료 없음)
+      if (this.flags.arrivalV2 !== false && snap.arrival === 'checking') return t(l, 'arriveChecking')
+      return t(l, 'weakGps')
+    }
     // v0.8.1 — 방향 없음/재획득 중: `방향 잡는 중` + (572px 줄) `몇 걸음 걸어 보세요`
     if (this.headingGuidanceActive(snap)) return t(l, 'headingFinding')
     if (snap.paused) return t(l, 'paused')
@@ -3748,6 +4168,11 @@ export class ToiletGlassesPlugin {
     if (inter.bannerKey != null && !this.menuHintSeen) {
       hint = fitLinePx(`${hint} · ${t(l, 'hintLongPressMenu')}`, 572)
     }
+    // v1.0.0(#14 quickDestinationSwitch) — 전환 확인 중에는 탭=이 화장실로 전환 · 더블탭=취소를 힌트로 명시(자동 전환 없음)
+    if (this.switchConfirm && this.now().getTime() <= this.switchConfirm.until) {
+      const dist = formatDistance(this.switchConfirm.distanceM, { accuracyM: 0, imperial: this.deps.imperial === true })
+      hint = fitLinePx(t(l, 'switchConfirmHint', { name: this.switchConfirm.name, dist }), 572)
+    }
     // v0.8.1 — 방향 없음/재획득 중이면 직선 화면 첫 본문 줄을 행동 유도(`몇 걸음 걸어 보세요`)로 바꿔
     //  `방향 잡는 중`(dirState 156px)과 함께 행동을 안내한다(우선순위 상태 문구가 있을 때는 그대로)
     if (
@@ -3972,15 +4397,23 @@ export class ToiletGlassesPlugin {
   }
 
   /**
-   * v0.7.0 — 다음에 보낼 이미지 작업(④ 3-tier 정책):
+   * v0.7.0 — 다음에 보낼 이미지 작업(④ 3-tier 정책) → v1.0.0(#2 #3):
    *  · Medium 다이얼 — 최소 1,500ms · 방향 22.5°/표시 거리 변경 시
-   *  · Slow 약도 — 최소 5,000ms (15초 넘게 밀리면 기아 방지로 다이얼보다 먼저)
-   *  · 그 밖(로딩 아트 등) — 즉시
-   * 다른 화면 세대(epoch)의 작업은 버린다.
+   *  · Slow 약도 — 최소 3,000ms(v1.0.0 · 6초 최대 대기 · 적체 시 5초 폴백)
+   *  · 긴급 약도(urgentSketch) — 1,500ms 하한 + 분당 41,472B 예산(큰 회전·다음 회전 임박·이탈·재탐색·목적지 변경)
+   *  · 공통 이미지 예산(550KB/min) — 긴급 슬롯부터 막고, 예약 티어가 둘 다 되면 약도(지도) 우선
+   *  · 다른 화면 세대(epoch)·이전 여정(journeyId)의 작업은 버린다(최신 것 1개만 대기 — latest wins).
    */
   private pickNextImage(): { task?: ImageTask; waitMs?: number } {
     const nowMs = this.now().getTime()
+    const unified = this.flags.unifiedScheduler !== false
+    const urgentOn = this.flags.urgentSketch !== false
+    // v1.0.0(#2) — BLE 적체면 긴급 약도를 끄고 5초 간격으로 폴백
+    if (urgentOn) this.scheduler.setCongested(nowMs < this.bleCongestedUntil)
     let waitMs: number | null = null
+    const bumpWait = (w: number): void => {
+      waitMs = waitMs == null ? w : Math.min(waitMs, w)
+    }
     const ready: ImageTask[] = []
     let other: ImageTask | null = null
     let dial: ImageTask | null = null
@@ -3989,12 +4422,20 @@ export class ToiletGlassesPlugin {
       // v0.5.4 NEW-01 — 늦은 로딩 이미지·이전 화면 약도는 보내지 않는다
       if (task.epoch != null && task.epoch !== this.pageEpoch) {
         this.pendingImages.delete(id)
-        if (task.urgentSketch === true) this.viewSwitchUrgent = false
+        if (task.urgentSketchKind === 'switch') this.viewSwitchUrgent = false
+        if (task.urgentSketchKind === 'urgent') this.urgentSketchPending = false
+        continue
+      }
+      // v1.0.0(#3) — 이전 여정(journeyId)의 늦은 이미지 작업은 버린다(이전 여정 화면 재등장 금지)
+      if (unified && task.journeyId != null && task.journeyId !== this.tripEpoch) {
+        this.pendingImages.delete(id)
+        if (task.urgentSketchKind === 'switch') this.viewSwitchUrgent = false
+        if (task.urgentSketchKind === 'urgent') this.urgentSketchPending = false
         continue
       }
       if (this.pushedImageKeys.get(id) === task.key) {
         this.pendingImages.delete(id)
-        if (task.urgentSketch === true) this.viewSwitchUrgent = false
+        if (task.urgentSketchKind === 'switch') this.viewSwitchUrgent = false
         continue
       }
       if (id === CID.dial) dial = task
@@ -4002,35 +4443,72 @@ export class ToiletGlassesPlugin {
       else if (!other) other = task
     }
     if (other) ready.push(other)
+
+    // --- 후보 판정(자체 예산 + 적체 + 간격) ---
+    const canShare = (bytes: number): boolean => !unified || this.scheduler.sharedImageOk(bytes, nowMs)
+    let dialDueNow = false
+    let sketchDueNow = false
     if (dial) {
       // v0.8.1 — 중요 회전 이벤트로 표시된 다이얼은 하한 1,000ms + 추가 예산(분당 60KB·버스트 32KB) 안에서 예약 간격보다 먼저 보낸다
-      const urgentReady = dial.urgent === true && this.scheduler.urgentDialReady(nowMs)
-      if (urgentReady || this.scheduler.dialDue(nowMs)) ready.push(dial)
-      else {
+      const urgentOk = dial.urgent === true && this.scheduler.urgentDialReady(nowMs)
+      if (urgentOk || this.scheduler.dialDue(nowMs)) {
+        dialDueNow = true
+      } else {
         const w =
           dial.urgent === true && this.scheduler.dialUrgentDue(nowMs)
             ? this.scheduler.dialUrgentWaitMs(nowMs)
             : this.scheduler.dialWaitMs(nowMs)
-        waitMs = waitMs == null ? w : Math.min(waitMs, w)
+        bumpWait(w)
       }
     }
     if (sketch) {
       this.scheduler.noteSketchPending(nowMs)
+      const kind = sketch.urgentSketchKind
       if (this.scheduler.sketchDue(nowMs)) {
-        // 일반 5초 티어(긴급 플래그가 있어도 예약 시각이면 이 경로 — 예산 소모 없음)
-        ready.push(sketch)
-      } else if (sketch.urgentSketch === true && this.scheduler.sketchSwitchReady(nowMs)) {
-        // v0.9.3 — 탭 보기 전환 긴급 스케치: 5초 티어를 건너뛰고 하한 300ms + 전환 전용 예산 안에서 보낸다.
-        //  다이얼과 같이 ready 집합에 넣고 선택은 기존 pickImageFirst 규칙을 따른다(동시 긴급 다이얼이면 기존 규칙).
-        ready.push(sketch)
+        // 일반 예약 티어(긴급 플래그가 있어도 예약 시각이면 이 경로 — 예산 소모 없음)
+        sketchDueNow = true
+      } else if (kind === 'switch' && this.scheduler.sketchSwitchReady(nowMs)) {
+        // v0.9.3 — 탭 보기 전환 긴급 스케치: 하한 300ms + 전환 전용 예산
+        sketchDueNow = true
+      } else if (kind === 'urgent' && urgentOn && this.scheduler.sketchUrgentReady(nowMs)) {
+        // v1.0.0(#2) — 긴급 약도: 하한 1,500ms + 긴급 예산(41,472B/min) + 공통 예산
+        sketchDueNow = true
       } else {
         let w = this.scheduler.sketchWaitMs(nowMs)
-        if (sketch.urgentSketch === true && this.scheduler.sketchSwitchBudgetOk(nowMs)) {
-          // 하한(300ms)만 남았으면 그 시각에 깨운다. 예산이 없으면 기존 5초 티어로 폴백한다
+        if (kind === 'switch' && this.scheduler.sketchSwitchBudgetOk(nowMs)) {
+          // 하한(300ms)만 남았으면 그 시각에 깨운다. 예산이 없으면 예약 티어로 폴백한다
           w = Math.min(w, this.scheduler.sketchSwitchWaitMs(nowMs))
+        } else if (kind === 'urgent' && urgentOn && this.scheduler.sketchUrgentBudgetOk(nowMs)) {
+          w = Math.min(w, this.scheduler.sketchUrgentWaitMs(nowMs))
         }
-        waitMs = waitMs == null ? w : Math.min(waitMs, w)
+        bumpWait(w)
       }
+    }
+
+    // --- 공통 이미지 예산(550KB/min) 관문 ---
+    if (unified) {
+      if (dialDueNow && sketchDueNow) {
+        if (canShare(SKETCH_IMAGE_BYTES + DIAL_IMAGE_BYTES)) {
+          ready.push(dial!, sketch!)
+        } else if (canShare(SKETCH_IMAGE_BYTES)) {
+          ready.push(sketch!)
+          bumpWait(this.scheduler.sharedImageWaitMs(DIAL_IMAGE_BYTES, nowMs))
+        } else if (canShare(DIAL_IMAGE_BYTES)) {
+          ready.push(dial!)
+          bumpWait(this.scheduler.sharedImageWaitMs(SKETCH_IMAGE_BYTES, nowMs))
+        } else {
+          bumpWait(this.scheduler.sharedImageWaitMs(SKETCH_IMAGE_BYTES, nowMs))
+        }
+      } else if (dialDueNow) {
+        if (canShare(DIAL_IMAGE_BYTES)) ready.push(dial!)
+        else bumpWait(this.scheduler.sharedImageWaitMs(DIAL_IMAGE_BYTES, nowMs))
+      } else if (sketchDueNow) {
+        if (canShare(SKETCH_IMAGE_BYTES)) ready.push(sketch!)
+        else bumpWait(this.scheduler.sharedImageWaitMs(SKETCH_IMAGE_BYTES, nowMs))
+      }
+    } else {
+      if (dialDueNow) ready.push(dial!)
+      if (sketchDueNow) ready.push(sketch!)
     }
     if (other) return { task: other }
     const first = this.scheduler.pickImageFirst({ dial: dial != null && ready.includes(dial), sketch: sketch != null && ready.includes(sketch) }, nowMs)
@@ -4044,41 +4522,60 @@ export class ToiletGlassesPlugin {
     const send = this.bridge.updateImageRawData
     if (!send) return
     this.pendingImages.delete(task.id)
+    const clearUrgentFlags = (): void => {
+      if (task.urgentSketchKind === 'switch') this.viewSwitchUrgent = false
+      if (task.urgentSketchKind === 'urgent') this.urgentSketchPending = false
+    }
     if (task.epoch != null && task.epoch !== this.pageEpoch) {
-      if (task.urgentSketch === true) this.viewSwitchUrgent = false
+      clearUrgentFlags()
+      return
+    }
+    // v1.0.0(#3) — 이전 여정 작업은 전송하지 않는다
+    if (this.flags.unifiedScheduler !== false && task.journeyId != null && task.journeyId !== this.tripEpoch) {
+      clearUrgentFlags()
       return
     }
     if (this.pushedImageKeys.get(task.id) === task.key) {
-      if (task.urgentSketch === true) this.viewSwitchUrgent = false
+      clearUrgentFlags()
       return
     }
+    const startedAt = this.now().getTime()
     try {
       const raw = task.raw()
       await send.call(this.bridge, new ImageRawDataUpdate({ containerID: task.id, containerName: task.name, imageData: raw as number[] }))
       // 전송 도중 화면이 바뀌었으면 성공 기록을 남기지 않는다(새 화면이 자기 이미지를 다시 보낸다)
       if (task.epoch != null && task.epoch !== this.pageEpoch) return
       const nowMs = this.now().getTime()
+      // v1.0.0(#2) — 이미지 1건 전송이 1.5초를 넘으면 BLE 적체로 보고 15초간 긴급 약도를 끈다(5초 간격 폴백)
+      if (this.flags.urgentSketch !== false && nowMs - startedAt > BLE_CONGESTION_SEND_MS) {
+        this.bleCongestedUntil = nowMs + BLE_CONGESTION_HOLD_MS
+      }
       this.pushedImageKeys.set(task.id, task.key)
       this.lastImagePushAt.set(task.id, nowMs)
+      this.noteBleSendOk(nowMs)
       // v0.7.0 — 성공한 key 만 applied 로 기록(실패 시 dirty 유지)
       if (task.id === CID.dial) {
         this.scheduler.markDialSent(nowMs, task.urgent === true)
         if (task.urgent === true) this.dialUrgentPending = false
       } else if (task.id === CID.sketch) {
         // v0.9.3 — 긴급 스케치 예산은 전송 성공 시에만 소모하고, 플래그는 그 한 번의 전송으로 해제한다
-        this.scheduler.markSketchSent(nowMs, task.urgentSketch === true)
-        if (task.urgentSketch === true) this.viewSwitchUrgent = false
+        const kind = task.urgentSketchKind === 'urgent' ? 'urgent' : 'switch'
+        this.scheduler.markSketchSent(nowMs, task.urgentSketchKind != null || task.urgentSketch === true, kind)
+        if (task.urgentSketchKind === 'switch' || (task.urgentSketchKind == null && task.urgentSketch === true)) this.viewSwitchUrgent = false
+        if (task.urgentSketchKind === 'urgent') this.urgentSketchPending = false
       }
     } catch (e) {
       /* 이미지 전송 실패 — 텍스트로 계속 동작, 최대 3회 제한 재시도 */
       this.recordError('updateImageRawData', e)
       task.attempts = (task.attempts ?? 0) + 1
+      // v1.0.0(#2) — 전송 실패는 적체 신호 — 15초간 긴급 약도를 끈다
+      if (this.flags.urgentSketch !== false) this.bleCongestedUntil = this.now().getTime() + BLE_CONGESTION_HOLD_MS
       if (task.attempts < 3 && task.epoch != null && task.epoch === this.pageEpoch) {
         this.pendingImages.set(task.id, task)
         this.scheduleWake(500)
-      } else if (task.urgentSketch === true) {
+      } else {
         // 재시도 없이 폐기되면 플래그도 해제한다
-        this.viewSwitchUrgent = false
+        clearUrgentFlags()
       }
     }
   }
@@ -4094,6 +4591,7 @@ export class ToiletGlassesPlugin {
     if (!this.created) {
       const ok = await this.createStartUpPage(page)
       if (!ok) return false
+      this.noteBleSendOk()
       this.lastSpec = spec
       this.pushedImageKeys.clear()
       this.afterSpecApplied(spec)
@@ -4122,6 +4620,7 @@ export class ToiletGlassesPlugin {
         return false
       }
       // 기기에 새 레이아웃이 적용됐다 — 그 사이 화면이 또 바뀌었어도 lastSpec 은 실제 기기 상태로 기록한다
+      this.noteBleSendOk()
       this.lastSpec = spec
       this.pushedImageKeys.clear()
       this.pendingImages.clear()
@@ -4151,6 +4650,7 @@ export class ToiletGlassesPlugin {
         return true
       }
       if (changed.length > 0) this.scheduler.markFastSent(nowMs)
+      let sentTexts = 0
       for (const tx of changed) {
         const old = prev.texts.find((o) => o.id === tx.id)
         if (epoch !== this.renderEpoch) {
@@ -4177,7 +4677,10 @@ export class ToiletGlassesPlugin {
           return false
         }
         if (old) old.content = tx.content
+        sentTexts++
       }
+      // v1.0.0(#9) — BLE 전송 성공 시각 기록(마지막 fix 수신 시각과 분리)
+      if (sentTexts > 0) this.noteBleSendOk()
       if (epoch !== this.renderEpoch) {
         this.lastSpec = null
         this.pushedImageKeys.clear()
@@ -4241,11 +4744,19 @@ export class ToiletGlassesPlugin {
   /** 이번 페이지의 이미지 컨테이너별로 최신 렌더 1건을 대기열에 넣는다(이미 같으면 생략) */
   private queuePageImages(spec: PageSpec): void {
     const epoch = this.pageEpoch
+    // v1.0.0(#3) — 이번 페이지의 이미지 작업에 여정 ID 를 실는다(여정이 바뀌면 늦은 작업은 버림)
+    const journeyId = this.tripEpoch
+    // v1.0.0(#2) — 스케치 긴급 종류: 탭 전환('switch') 이 우선, 그 외에는 긴급 약도('urgent')
+    const urgentKind: 'switch' | 'urgent' | undefined = this.viewSwitchUrgent
+      ? 'switch'
+      : this.urgentSketchPending && this.flags.urgentSketch !== false
+        ? 'urgent'
+        : undefined
     for (const im of spec.images ?? []) {
       if (im.name === 'dial' && this.dialModel) {
         const model: DialModel = { ...this.dialModel }
         const key = this.dialImageKey(im.w, im.h) ?? `${im.w}x${im.h}|${dialModelKey(model)}|${this.flags.largeArrow ? 'B' : 'L'}`
-        this.queueImage({ id: im.id, name: im.name, key, raw: () => dialRawBytes(model, im.w, im.h), epoch, urgent: this.dialUrgentPending })
+        this.queueImage({ id: im.id, name: im.name, key, raw: () => dialRawBytes(model, im.w, im.h), epoch, urgent: this.dialUrgentPending, journeyId })
       } else if (im.name === 'sketch' && this.sketch) {
         const key = this.sketchImageKey(im)
         if (this.directionViewActive() && this.dialModel) {
@@ -4253,15 +4764,21 @@ export class ToiletGlassesPlugin {
           // v0.9.2 — 이탈 중이면 카드 상단 배너를 포함해 그린다(D-07)
           const dial: DialModel = { ...this.dialModel }
           const banner = this.offRouteBannerText()
-          this.queueImage({ id: im.id, name: im.name, key, raw: () => directionCardRawBytes(dial, im.w, im.h, banner), epoch, urgentSketch: this.viewSwitchUrgent })
+          this.queueImage({
+            id: im.id, name: im.name, key, raw: () => directionCardRawBytes(dial, im.w, im.h, banner), epoch,
+            urgentSketch: urgentKind != null, urgentSketchKind: urgentKind, journeyId,
+          })
         } else {
           const model = this.sketch
-          this.queueImage({ id: im.id, name: im.name, key, raw: () => sketchRawBytes(model, im.w, im.h), epoch, urgentSketch: this.viewSwitchUrgent })
+          this.queueImage({
+            id: im.id, name: im.name, key, raw: () => sketchRawBytes(model, im.w, im.h), epoch,
+            urgentSketch: urgentKind != null, urgentSketchKind: urgentKind, journeyId,
+          })
         }
       } else if (im.name === 'loadingArt') {
         // v0.5.3 — 로딩 1안 핀 아트(96×110 4-bit, 5,280B) — 한 번만 보내면 되므로 크기 키로 중복 전송을 건넌다
         const key = `loadingArt|${im.w}x${im.h}`
-        this.queueImage({ id: im.id, name: im.name, key, raw: () => loadingArtRawBytes(im.w, im.h), epoch })
+        this.queueImage({ id: im.id, name: im.name, key, raw: () => loadingArtRawBytes(im.w, im.h), epoch, journeyId })
       }
     }
   }

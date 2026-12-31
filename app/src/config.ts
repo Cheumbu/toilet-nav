@@ -222,7 +222,7 @@ export interface FeatureFlags {
   measuredTextLayout: boolean
   /** v0.8.1 — 내비급 방향·헤딩 엔진(core/heading). false → v0.8.0 원형 EMA(v0.3.0) 경로로 롤백 */
   headingEngineV2: boolean
-  /** v0.8.1 — 보수적 변위 벡터 heading 보조(기본 OFF · ≥12m 누적 변위 + acc/speed 게이트) */
+  /** v0.8.1 → v1.0.0 — 보수적 변위 벡터 heading 보조(기본 ON · ≥12m 누적 변위 + acc/speed 게이트) */
   headingDisplacement: boolean
   /**
    * v0.9.0 — 폰 나침반 융합(축소안 A: 정지·저속 + 손에 든 폰). 코드 게이트 활성(true).
@@ -233,16 +233,60 @@ export interface FeatureFlags {
   detailSketchV1: boolean
   /** v0.9.1 — 한국 roads/kr 위에 OFM z14 상세 병행(온라인 허용 시). false → 한국은 상세 없음 */
   ofmDetailKoreaV1: boolean
+
+  // ------------------------------------------------------------------ v1.0.0 통합 실시간 내비 패치 — 항목별 롤백 플래그
+  /** #1 약도 티어 3초·3m·최대 대기 6초. false → v0.9.6(5초·10m·15초) */
+  adaptiveSketch: boolean
+  /** #2 긴급 약도 예산(1,500ms · 41,472B/min · 20,736B 버스트). false → 긴급 약도 없음 */
+  urgentSketch: boolean
+  /** #3 공통 이미지 예산 상한(550KB/min) · latest-wins · 여정 ID 폐기. false → v0.9.6 그대로 */
+  unifiedScheduler: boolean
+  /** #4 폴링 공백 단축(2s 공백 → 1.5s 폴링). false → 3s·2s */
+  fastLocationFallback: boolean
+  /** #5 변위 벡터 헤딩 기본 ON 롤백 스위치. false → headingDisplacement 무시(기본 OFF 와 같음) */
+  autoHeadingFusion: boolean
+  /** #6 첫 이동 시작 시 나침반 opt-in 안내 카드 1회. false → 카드 없음(자동 켜기 없음) */
+  compassPrompt: boolean
+  /** #7 단일 통합 뷰(기본 약도 상시 · 방향 카드 탭 보조 · 왼쪽 열 다음 행동). false → v0.9.6 */
+  unifiedNavView: boolean
+  /** #8 단계형 회전 카운트다운 · 곧(30m) · 여기서(5m·acc≤25·2 fix). false → v0.9.6(10m·15m·acc≤15) */
+  adaptiveTurnDistance: boolean
+  /** #9 위치 신선도 표시(`GPS 지연 · N초 전` 등) · 마지막 fix vs BLE 전송 성공 시각 분리. false → v0.7.1 문구 */
+  freshnessUI: boolean
+  /** #10 자동 재탐색 기본 ON(미저장 시 true) · max(35m,2×acc) · HOLD 금지 · 40/50 예약. false → v0.9.6 기본 OFF·35m */
+  autoRerouteDefault: boolean
+  /** #11 이탈 배너 로컬 복귀 방향 화살표(API 0). false → `메뉴에서 재탐색` 문구 */
+  localRejoinHint: boolean
+  /** #12 도착 v2(30m 근처 · 15m 입구 확인 · 확인 후 도착 · 정확도 불량 확인 중). false → v0.7.1 도착 상태 머신 */
+  arrivalV2: boolean
+  /** #13 진동·TTS 탐지·호출부 — **기본 OFF**(실기기 검증 전) */
+  voiceHaptic: boolean
+  /** #14 더 가까운 화장실 빠른 전환(메뉴 → 확인 → 직선 안내, API 0). false → 메뉴 항목 없음 */
+  quickDestinationSwitch: boolean
 }
 export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   largeArrow: true,
   headingUp: true,
   measuredTextLayout: true,
   headingEngineV2: true,
-  headingDisplacement: false,
+  headingDisplacement: true,
   compassFusionV1: true,
   detailSketchV1: true,
   ofmDetailKoreaV1: true,
+  adaptiveSketch: true,
+  urgentSketch: true,
+  unifiedScheduler: true,
+  fastLocationFallback: true,
+  autoHeadingFusion: true,
+  compassPrompt: true,
+  unifiedNavView: true,
+  adaptiveTurnDistance: true,
+  freshnessUI: true,
+  autoRerouteDefault: true,
+  localRejoinHint: true,
+  arrivalV2: true,
+  voiceHaptic: false,
+  quickDestinationSwitch: true,
 }
 
 /** Arrival thresholds — never claims "at the entrance"; shows "Arrived · look around" */
@@ -254,7 +298,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '0.9.6'
+export const APP_VERSION = '1.0.0'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -460,12 +504,14 @@ export const APP_LABEL = '공공 화장실 내비'
 // ① 위치 입력 관리자 (LocationInputManager) — Push + 상태 머신 적응 폴링 · single-flight
 /** 마지막 푸시가 이 시간 안이면 PUSH_LIVE(폴링 0회) */
 export const LOC_PUSH_LIVE_MS = 2500
-/** 이만큼 푸시 공백이면 PUSH_DEGRADED(백업 폴링 시작) */
-export const LOC_PUSH_DEGRADED_GAP_MS = 3000
+/** 이만큼 푸시 공백이면 PUSH_DEGRADED(백업 폴링 시작) — v1.0.0(#4) 2,000ms (롤백 3,000ms) */
+export const LOC_PUSH_DEGRADED_GAP_MS = 2000
+export const LEGACY_LOC_PUSH_DEGRADED_GAP_MS = 3000
 /** 이만큼 푸시 공백(또는 폴링 타임아웃 3연속)이면 PUSH_DEAD(백오프 + 재구독) */
 export const LOC_PUSH_DEAD_MS = 10_000
-/** PUSH_DEGRADED 백업 폴링 간격(ms) */
-export const LOC_POLL_INTERVAL_MS = 2000
+/** PUSH_DEGRADED 백업 폴링 간격(ms) — v1.0.0(#4) 1,500ms (롤백 2,000ms). single-flight·워치독·재개 중복 방지 유지 */
+export const LOC_POLL_INTERVAL_MS = 1500
+export const LEGACY_LOC_POLL_INTERVAL_MS = 2000
 /** getAppLocation 타임아웃(ms) */
 export const LOC_POLL_TIMEOUT_MS = 2000
 /** 외부 가드 타이머 — timeoutMs + 200ms, 만료 시 pollEpoch++ 로 늦은 응답 폐기 */
@@ -538,16 +584,33 @@ export const NAV_DISPLAY_FAR_THRESHOLD_M = 100
 export const NAV_DISPLAY_HYSTERESIS_FRAC = 0.25
 /** 늘어나는 방향(후퇴)은 연속 확인 후 반영 */
 export const NAV_GROW_CONFIRM_FIXES = 2
-/** 다음 회전까지 거리 표시 단위(m) — 10m, 최소 10m */
+/** 다음 회전까지 거리 표시 단위(m) — 10m, 최소 10m (v0.7.1 고정 단계 · adaptiveTurnDistance 롤백용) */
 export const NAV_NEXT_TURN_STEP_M = 10
 export const NAV_NEXT_TURN_MIN_M = 10
 /**
+ * v1.0.0(#8 adaptiveTurnDistance) — 단계형 회전 카운트다운: ≥100m 10m · 30~100m 5m · 10~30m 2m · <10m 1m.
+ * 정확도 불량(poor·hold·unknown)은 보수적으로 10m/5m 반올림을 유지한다.
+ */
+export const NAV_NEXT_TURN_STEP_FAR_M = 10
+export const NAV_NEXT_TURN_STEP_MID_M = 5
+export const NAV_NEXT_TURN_STEP_NEAR_M = 2
+export const NAV_NEXT_TURN_STEP_CLOSE_M = 1
+export const NAV_NEXT_TURN_FAR_M = 100
+export const NAV_NEXT_TURN_MID_MIN_M = 30
+export const NAV_NEXT_TURN_NEAR_MIN_M = 10
+/**
  * v0.7.1 F-10 — 행동 시점(`여기서 ○○`)은 **표시용 반올림 숫자와 분리**: 원시 distanceToNextStepM ≤ 5m 이고
  * 신뢰도가 양호(good/fair ≤15m)·신선(지연 아님)일 때만 `here` 상태를 켠다. minM=5 로 낮추는 꼼수는 쓰지 않는다.
+ * v1.0.0(#8) — `곧 ○○` = 30m 이내(도보 약 20초) · `여기서 ○○` = 5m 이내 + 정확도 ≤25m + 연속 2 fix 일관성.
  */
 export const MANEUVER_HERE_M = 5
-export const MANEUVER_IMMINENT_M = 15
-export const MANEUVER_HERE_MAX_ACC_M = 15
+export const MANEUVER_IMMINENT_M = 30
+/** v0.7.1 롤백 값 — adaptiveTurnDistance=false 면 15m·15m 로 돌아간다 */
+export const LEGACY_MANEUVER_IMMINENT_M = 15
+export const LEGACY_MANEUVER_HERE_MAX_ACC_M = 15
+/** v1.0.0(#8) — `여기서` 판정 정확도 상한(15 → 25) + 연속 일관성 fix 수 */
+export const MANEUVER_HERE_MAX_ACC_M = 25
+export const MANEUVER_HERE_CONFIRM_FIXES = 2
 /** v0.7.1 F-12 — 경로 이탈 확정(30m · 10s) 전 최소 방어: 신뢰 fix 로 이탈 의심이 이만큼 지속되면 `경로 확인` */
 export const ROUTE_SUSPECT_HOLD_MS = 4000
 export const ROUTE_SUSPECT_ACC_MAX_M = 15
@@ -563,6 +626,10 @@ export const ROUTE_AUTO_OFFROUTE_M = 35
 export const ROUTE_AUTO_OFFROUTE_HOLD_MS = 10_000
 export const ROUTE_AUTO_COOLDOWN_MS = 30_000
 export const ROUTE_AUTO_MAX_PER_TRIP = 3
+/** v1.0.0(#10) — 정확도 보정 게이트: max(35m, 2×accuracy) · 일일 상한 50회 중 자동은 40회까지만(10회는 명시 요청 예약) */
+export const ROUTE_AUTO_ACC_FACTOR = 2
+export const ROUTE_AUTO_DAILY_CAP = 40
+export const ROUTE_AUTO_RESERVE = ROUTE_DAILY_CAP - ROUTE_AUTO_DAILY_CAP
 /** v0.8.0 A안 — 약도 상단 반전 띠 배너 높이(px, y=0..23) · 배너가 떠 있을 때 우상단 `N` 나침반 중심 y(px) */
 export const SKETCH_BANNER_H = 24
 export const COMPASS_CY_OFFROUTE = 38
@@ -572,8 +639,12 @@ export const COMPASS_CY_OFFROUTE = 38
 export const RENDER_FAST_MIN_MS = 600
 /** Medium 다이얼 최소 간격(ms) — 1,500 */
 export const RENDER_DIAL_MIN_MS = 1500
-/** Slow 약도 최소 간격(ms) — 5,000 */
-export const RENDER_SKETCH_MIN_MS = 5000
+/**
+ * Slow 약도 최소 간격(ms) — v1.0.0(#1 adaptiveSketch) 3,000(도보 1.3m/s 에서 3m ≈ 2.3초 · 3초 상한).
+ *  롤백(adaptiveSketch=false)은 LEGACY_* 값(5,000 · 10m · 15,000)을 쓴다.
+ */
+export const RENDER_SKETCH_MIN_MS = 3000
+export const LEGACY_RENDER_SKETCH_MIN_MS = 5000
 /**
  * v0.9.3 — 탭 보기 전환(지도↔방향) 스케치 긴급 전송 하한(ms). 전환 직후 다음 스케치 1회만 5초 티어를 건너뛰되
  * 이 하한으로 연타 핑퐁 전송을 막는다.
@@ -587,12 +658,33 @@ export const SKETCH_IMAGE_BYTES = 20_736
  */
 export const SKETCH_SWITCH_BUDGET_CAPACITY_BYTES = SKETCH_IMAGE_BYTES * 2
 export const SKETCH_SWITCH_BUDGET_PER_MIN_BYTES = SKETCH_IMAGE_BYTES * 12
-/** Slow 약도 이동 기준(m) — 10~15 */
-export const RENDER_SKETCH_MOVE_M = 10
+/** Slow 약도 이동 기준(m) — v1.0.0 3m (롤백 10m) */
+export const RENDER_SKETCH_MOVE_M = 3
+export const LEGACY_RENDER_SKETCH_MOVE_M = 10
 /** Slow 약도 회전 기준(도) — 15~20 */
 export const RENDER_SKETCH_ROTATE_DEG = 15
-/** 약도가 오래 밀리지 않게 하는 최대 대기(ms) — 기아 방지 */
-export const RENDER_SKETCH_MAX_WAIT_MS = 15_000
+/** 약도가 오래 밀리지 않게 하는 최대 대기(ms) — 기아 방지(v1.0.0 6,000 · 롤백 15,000) */
+export const RENDER_SKETCH_MAX_WAIT_MS = 6000
+export const LEGACY_RENDER_SKETCH_MAX_WAIT_MS = 15_000
+/**
+ * v1.0.0(#2 urgentSketch) — 긴급 약도 슬롯(큰 회전 ≥45° · 다음 회전 임박 · 이탈 · 재탐색 · 목적지 변경).
+ *  하한 1,500ms · 추가 예산 41,472B/min(2장) · 버스트 20,736B(1장). 탭 전환 전용 예산과 분리한다.
+ */
+export const URGENT_SKETCH_MIN_MS = 1500
+export const URGENT_SKETCH_BUDGET = 41_472
+export const URGENT_SKETCH_BURST = 20_736
+/** v1.0.0(#2) — 이보다 큰 heading 변화(도)는 긴급 약도 트리거 */
+export const URGENT_SKETCH_TURN_DEG = 45
+/** v1.0.0(#2) — BLE 적체로 판정하면 긴급 약도를 끄고 이 간격(5초)으로 폴백한다 */
+export const URGENT_SKETCH_CONGESTED_INTERVAL_MS = 5000
+/** v1.0.0(#2) — 이미지 1건 전송 소요가 이(ms)를 넘으면 BLE 적체로 본다(적체 유지 15초) */
+export const BLE_CONGESTION_SEND_MS = 1500
+export const BLE_CONGESTION_HOLD_MS = 15_000
+/**
+ * v1.0.0(#3 unifiedScheduler) — 모든 이미지(다이얼·약도·긴급·전환)를 합친 공통 상한(잠정 550KB/min).
+ *  넘으면 긴급 슬롯부터 멈추고 예약 티어만 보낸다(기능별 독립 증설 금지).
+ */
+export const SHARED_IMAGE_BUDGET_PER_MIN_BYTES = 550 * 1024
 /** 직선 약도 고정 축척 단계(m) + 경계 15% 히스테리시스 */
 export const SKETCH_SCALE_STEPS_M = [300, 500, 750, 1000] as const
 export const SKETCH_SCALE_HYSTERESIS = 0.15
@@ -621,3 +713,18 @@ export const ARRIVE_ACC_MAX_M = 25
 export const ARRIVE_UNKNOWN_CONFIRM_FIXES = 4
 /** v0.7.1 F-02 — near 의 정확도 감산(d − acc ≤ 20)은 정확도가 양호(≤15m)일 때만 허용한다(역설 제거) */
 export const ARRIVE_NEAR_SUBTRACT_MAX_ACC_M = 15
+/**
+ * v1.0.0(#12 arrivalV2) — 30m `화장실 근처` · 15m `입구를 확인하세요` · 연속 확인(2 fix) 또는 사용자 확인 → 도착.
+ *  정확도 불량(poor · acc > 25m 또는 미제공)이면 도착시키지 않고 `목적지 근처 · 위치 확인 중`(checking)으로만 둔다.
+ *  GPS 반경만으로 자동 종료하지 않는다(화장실 좌표가 건물 중심점일 수 있음).
+ */
+export const ARRIVE_ENTRANCE_M = 15
+export const ARRIVE_NEAR_V2_M = 30
+export const ARRIVE_CHECKING_ACC_M = 25
+export const ARRIVE_V2_CONFIRM_FIXES = 2
+
+/** v1.0.0(#6 compassPrompt) — 첫 이동 시작 시 1회만 보여 준 나침반 opt-in 안내 카드 저장 키(나머지 상태는 저장하지 않는다) */
+export const COMPASS_PROMPT_STORAGE_KEY = 'tn.heading.v1.compassPromptShown'
+/** v1.0.0(#13 voiceHaptic) — 회전 20~30m 전 안내 문구를 내는 거리 창(ms 아님 · m) */
+export const VOICE_TURN_SOON_MIN_M = 20
+export const VOICE_TURN_SOON_MAX_M = 30
