@@ -7,10 +7,13 @@
  *  - 거부·미지원·iOS 환경에서는 토글을 ON 으로 남겨 두지 않는다(실제 동작과 표시 불일치 금지) —
  *    `GPS 방향만으로 계속 동작해요` 를 조용히 보여 준다(오류 0 · 자동 재요청 0).
  *  - 8자 교정 안내(`폰을 8자 모양으로 움직여 보세요`)는 간섭이 감지될 때만 폰 화면에서만 보인다(안경 표시 금지).
+ *  - v1.1.1 — 정직한 상태 1줄(status) + 진단 카운터 1줄(diag: 수신 · 수락 · 거부 · 리스너)을 5개 국어로 보여 준다.
+ *    stale(일시 무응답)는 미지원이 아니다 — 설정은 유지되고 상태 줄만 사실대로 말한다.
  *  - 5개 국어 · 44px 터치 · aria-label · 고대비 다크(index.html 의 `--tn-*` 토큰만). 글자는 textContent 로만.
  */
+import { COMPASS_MAX_AUTO_RETRIES } from './config.ts'
 import type { CompassSettingsStore } from './core/heading/compass-settings.ts'
-import type { CompassSensorState } from './companion/compass-sensor.ts'
+import type { CompassSensorState, CompassSensorStats } from './companion/compass-sensor.ts'
 import { resolveLanguage, type Lang } from './i18n/index.ts'
 
 export interface PhoneHeadingText {
@@ -22,6 +25,22 @@ export interface PhoneHeadingText {
   calibration: string
   privacy: string
   tip: string
+  // v1.1.1 — 정직한 상태 1줄(5개 국어)
+  statusIdle: string
+  statusStarting: string
+  statusActive: string
+  statusStale: string
+  statusNoSignal: string
+  statusPaused: string
+  reasonUnsupported: string
+  reasonDenied: string
+  reasonInsecure: string
+  reasonIosDisabled: string
+  // v1.1.1 — 진단 카운터 라벨
+  diagReceived: string
+  diagAccepted: string
+  diagRejected: string
+  diagListening: string
 }
 
 const KO: PhoneHeadingText = {
@@ -33,6 +52,20 @@ const KO: PhoneHeadingText = {
   calibration: '폰을 8자 모양으로 움직여 보세요',
   privacy: '나침반 값은 이 폰 안에서만 처리하고 저장·전송하지 않아요.',
   tip: '폰을 앞으로 들고 걸으면 더 정확해요',
+  statusIdle: 'GPS 방향 사용 중',
+  statusStarting: '나침반 신호 확인 중 · 현재 GPS 방향 사용',
+  statusActive: '나침반 방향 사용 중',
+  statusStale: '나침반 신호 대기 중 · 현재 GPS 방향 사용',
+  statusNoSignal: '나침반 신호 없음 · GPS 방향 사용 중',
+  statusPaused: '나침반 일시정지',
+  reasonUnsupported: '나침반 사용 불가 · 이 기기에는 방향 센서가 없어요',
+  reasonDenied: '나침반 사용 불가 · 권한이 거부됐어요',
+  reasonInsecure: '나침반 사용 불가 · 보안 연결에서만 동작해요',
+  reasonIosDisabled: '나침반 사용 불가 · 이 기기에서는 아직 지원하지 않아요',
+  diagReceived: '수신',
+  diagAccepted: '수락',
+  diagRejected: '거부',
+  diagListening: '리스너',
 }
 
 const EN: PhoneHeadingText = {
@@ -44,6 +77,20 @@ const EN: PhoneHeadingText = {
   calibration: 'Move your phone in a figure eight',
   privacy: 'Compass values are processed on this phone only — not saved, not sent.',
   tip: 'Hold your phone in front of you while walking for better accuracy',
+  statusIdle: 'Using GPS heading',
+  statusStarting: 'Checking compass signal · Using GPS',
+  statusActive: 'Using compass heading',
+  statusStale: 'Waiting for compass signal · Using GPS',
+  statusNoSignal: 'No compass signal · Using GPS',
+  statusPaused: 'Compass paused',
+  reasonUnsupported: 'Compass unavailable · No direction sensor on this device',
+  reasonDenied: 'Compass unavailable · Permission was denied',
+  reasonInsecure: 'Compass unavailable · Works only on a secure connection',
+  reasonIosDisabled: 'Compass unavailable · Not supported on this device yet',
+  diagReceived: 'Received',
+  diagAccepted: 'Accepted',
+  diagRejected: 'Rejected',
+  diagListening: 'Listening',
 }
 
 const JA: PhoneHeadingText = {
@@ -55,6 +102,20 @@ const JA: PhoneHeadingText = {
   calibration: 'スマホを8の字に動かしてください',
   privacy: 'コンパスの値はこの端末内でのみ処理し、保存・送信しません。',
   tip: 'スマホを前に持って歩くとより正確になります',
+  statusIdle: 'GPSによる進行方向を使用中',
+  statusStarting: 'コンパス信号を確認中・GPSを使用中',
+  statusActive: 'コンパスによる方位を使用中',
+  statusStale: 'コンパス信号を待機中・GPSを使用中',
+  statusNoSignal: 'コンパス信号なし・GPSを使用中',
+  statusPaused: 'コンパスを一時停止中',
+  reasonUnsupported: 'コンパス利用不可・この端末には方向センサーがありません',
+  reasonDenied: 'コンパス利用不可・権限が拒否されました',
+  reasonInsecure: 'コンパス利用不可・安全な接続でのみ動作します',
+  reasonIosDisabled: 'コンパス利用不可・この端末ではまだ対応していません',
+  diagReceived: '受信',
+  diagAccepted: '採用',
+  diagRejected: '拒否',
+  diagListening: 'リスナー',
 }
 
 const ZH_HANS: PhoneHeadingText = {
@@ -66,6 +127,20 @@ const ZH_HANS: PhoneHeadingText = {
   calibration: '请将手机按8字形移动',
   privacy: '指南针数值仅在本机处理，不保存、不上传。',
   tip: '走路时把手机拿在前面会更准确',
+  statusIdle: '正在使用GPS方向',
+  statusStarting: '正在检查指南针信号 · 使用GPS',
+  statusActive: '正在使用指南针方向',
+  statusStale: '正在等待指南针信号 · 使用GPS',
+  statusNoSignal: '无指南针信号 · 正在使用GPS',
+  statusPaused: '指南针已暂停',
+  reasonUnsupported: '指南针不可用 · 此设备没有方向传感器',
+  reasonDenied: '指南针不可用 · 权限被拒绝',
+  reasonInsecure: '指南针不可用 · 仅在安全连接下可用',
+  reasonIosDisabled: '指南针不可用 · 此设备暂不支持',
+  diagReceived: '接收',
+  diagAccepted: '接受',
+  diagRejected: '拒绝',
+  diagListening: '监听',
 }
 
 const ZH_HANT: PhoneHeadingText = {
@@ -77,6 +152,20 @@ const ZH_HANT: PhoneHeadingText = {
   calibration: '請將手機按8字形移動',
   privacy: '指南針數值僅在本機處理，不儲存、不上傳。',
   tip: '走路時把手機拿在前面會更準確',
+  statusIdle: '正在使用GPS方向',
+  statusStarting: '正在檢查指南針訊號 · 使用GPS',
+  statusActive: '正在使用指南針方向',
+  statusStale: '正在等待指南針訊號 · 使用GPS',
+  statusNoSignal: '無指南針訊號 · 正在使用GPS',
+  statusPaused: '指南針已暫停',
+  reasonUnsupported: '指南針無法使用 · 此裝置沒有方向感測器',
+  reasonDenied: '指南針無法使用 · 權限被拒絕',
+  reasonInsecure: '指南針無法使用 · 僅在安全連線下可用',
+  reasonIosDisabled: '指南針無法使用 · 此裝置暫不支援',
+  diagReceived: '接收',
+  diagAccepted: '接受',
+  diagRejected: '拒絕',
+  diagListening: '監聽',
 }
 
 export const PHONE_HEADING_TEXT: Record<Lang, PhoneHeadingText> = {
@@ -94,6 +183,11 @@ export function phoneHeadingText(lang?: string | null): PhoneHeadingText {
 export interface PhoneHeadingStatus {
   sensorState?: CompassSensorState | null
   calibrationHint?: boolean
+  /** v1.1.1 — 이번 장애에서 시작한 자동 재시도 횟수 · 상한 */
+  retryCount?: number
+  maxRetries?: number
+  /** v1.1.1 — 진단 카운터(수신 · 수락 · 거부 · 리스너) */
+  stats?: Pick<CompassSensorStats, 'eventsReceived' | 'eventsAccepted' | 'eventsRejected' | 'listenerCount'> | null
 }
 
 export interface PhoneHeadingDeps {
@@ -115,6 +209,42 @@ export interface PhoneHeadingView {
 }
 
 const UNAVAILABLE_STATES: ReadonlyArray<CompassSensorState> = ['unsupported', 'denied', 'insecure', 'ios-disabled']
+
+/** v1.1.1 — 상태 1줄 문구(5개 국어 표에서 고른다) */
+export function headingStatusLine(T: PhoneHeadingText, state: CompassSensorState | null, retryCount = 0, maxRetries: number = COMPASS_MAX_AUTO_RETRIES): string {
+  switch (state) {
+    case 'idle':
+      return T.statusIdle
+    case 'starting':
+      // 첫 시도는 '확인 중' · 자동 재시도 창에서는 '대기 중'을 유지한다(문구 깜박임 방지)
+      return retryCount > 0 ? T.statusStale : T.statusStarting
+    case 'active':
+      return T.statusActive
+    case 'stale':
+      // 예산을 다 쓴 뒤에는 '확인 중'이라고 쓰지 않는다 — 신호 없음
+      return retryCount >= maxRetries ? T.statusNoSignal : T.statusStale
+    case 'paused':
+      return T.statusPaused
+    case 'unsupported':
+      return T.reasonUnsupported
+    case 'denied':
+      return T.reasonDenied
+    case 'insecure':
+      return T.reasonInsecure
+    case 'ios-disabled':
+      return T.reasonIosDisabled
+    default:
+      return ''
+  }
+}
+
+/** v1.1.1 — 진단 카운터 1줄: 수신 / 수락 / 거부 / 리스너 */
+export function headingDiagLine(
+  T: PhoneHeadingText,
+  stats: Pick<CompassSensorStats, 'eventsReceived' | 'eventsAccepted' | 'eventsRejected' | 'listenerCount'>,
+): string {
+  return `${T.diagReceived} ${stats.eventsReceived} · ${T.diagAccepted} ${stats.eventsAccepted} · ${T.diagRejected} ${stats.eventsRejected} · ${T.diagListening} ${stats.listenerCount}`
+}
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag)
@@ -144,6 +274,9 @@ export function mountPhoneHeadingSettings(container: HTMLElement, deps: PhoneHea
   status.setAttribute('role', 'status')
   status.setAttribute('aria-live', 'polite')
   status.hidden = true
+  // v1.1.1 — 진단 카운터 1줄(수신 · 수락 · 거부 · 리스너)
+  const diagLine = el('p', 'tn-heading-diag', '')
+  diagLine.hidden = true
   const fallback = el('p', 'tn-heading-fallback', T.fallback)
   fallback.hidden = true
   const calibration = el('p', 'tn-heading-calibration', T.calibration)
@@ -152,7 +285,7 @@ export function mountPhoneHeadingSettings(container: HTMLElement, deps: PhoneHea
   calibration.hidden = true
   const privacy = el('p', 'tn-heading-note tn-heading-privacy', T.privacy)
 
-  row.append(label, desc, battery, tip, status, fallback, calibration, privacy)
+  row.append(label, desc, battery, tip, status, diagLine, fallback, calibration, privacy)
   root.append(title, row)
   container.appendChild(root)
 
@@ -166,6 +299,17 @@ export function mountPhoneHeadingSettings(container: HTMLElement, deps: PhoneHea
     const unavailable = sensorState != null && UNAVAILABLE_STATES.includes(sensorState)
     fallback.hidden = !(unavailable && !enabled)
     calibration.hidden = !(enabled && st.calibrationHint === true)
+    // v1.1.1 — 정직한 상태 1줄: 켜져 있으면 항상, 꺼져 있어도 미지원(terminal)이면 이유를 보여 준다
+    const showStatus = sensorState != null && (enabled || unavailable)
+    const line = showStatus ? headingStatusLine(T, sensorState, st.retryCount ?? 0, st.maxRetries ?? COMPASS_MAX_AUTO_RETRIES) : ''
+    status.textContent = line
+    status.hidden = !showStatus || line.length === 0
+    if (sensorState != null) status.setAttribute('data-state', sensorState)
+    // v1.1.1 — 진단 카운터 1줄(켜져 있을 때만)
+    const stats = st.stats ?? null
+    const showDiag = enabled && stats != null
+    diagLine.textContent = showDiag ? headingDiagLine(T, stats!) : ''
+    diagLine.hidden = !showDiag
   }
 
   box.addEventListener('change', () => {

@@ -292,6 +292,10 @@
       .tn-heading-desc { font-size: 12.5px; color: var(--tn-fg); margin: 8px 0 4px; }
       .tn-heading-note { font-size: 12px; color: var(--tn-muted); margin: 4px 0; }
       .tn-heading-status { font-size: 13px; min-height: 1.3em; margin: 4px 0; color: var(--tn-fg); }
+      .tn-heading-status[hidden] { display: none; }
+      /* v1.1.1 — 진단 카운터 1줄(수신 · 수락 · 거부 · 리스너) */
+      .tn-heading-diag { font-size: 11.5px; margin: 2px 0 4px; color: var(--tn-muted); font-variant-numeric: tabular-nums; }
+      .tn-heading-diag[hidden] { display: none; }
       .tn-heading-fallback { font-size: 12.5px; font-weight: 600; color: var(--tn-warn); margin: 6px 0 0; }
       .tn-heading-fallback[hidden] { display: none; }
       .tn-heading-calibration { font-size: 12.5px; font-weight: 700; padding: 8px 10px; margin: 6px 0 0; border: 1px solid var(--tn-warn-border); border-radius: 8px; background-color: var(--tn-warn-bg); color: var(--tn-warn); }

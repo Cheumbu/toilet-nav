@@ -766,8 +766,9 @@ describe('v1.1.0 ⑦b compass-sensor — 활성 안내 중 hidden 유예(1.5초)
 
   it('활성 안내(holdOnHidden=true): hidden 직후 리스너 유지 → 유예 안에 복귀하면 그대로 active', () => {
     const h = mkSensor(() => true)
-    expect(h.sensor.start()).toBe('active')
+    expect(h.sensor.start()).toBe('starting')
     h.emitSample()
+    expect(h.sensor.state).toBe('active')
     expect(h.listenerCount()).toBe(1)
     h.setHidden(true)
     expect(h.listenerCount()).toBe(1) // 즉시 해제하지 않는다
@@ -778,7 +779,7 @@ describe('v1.1.0 ⑦b compass-sensor — 활성 안내 중 hidden 유예(1.5초)
     expect(h.sensor.state).toBe('active')
   })
 
-  it('활성 안내: 유예가 지나도 hidden 이면 일시정지(paused · 리스너 해제) · 복귀하면 재등록', () => {
+  it('활성 안내: 유예가 지나도 hidden 이면 일시정지(paused · 리스너 해제) · 복귀하면 재등록 + 샘플 검증(v1.1.1)', () => {
     const h = mkSensor(() => true)
     h.sensor.start()
     h.emitSample()
@@ -787,8 +788,10 @@ describe('v1.1.0 ⑦b compass-sensor — 활성 안내 중 hidden 유예(1.5초)
     expect(h.sensor.state).toBe('paused')
     expect(h.listenerCount()).toBe(0)
     h.setHidden(false)
-    expect(h.sensor.state).toBe('active')
+    expect(h.sensor.state).toBe('starting')
     expect(h.listenerCount()).toBe(1)
+    h.emitSample()
+    expect(h.sensor.state).toBe('active')
   })
 
   it('비활성(holdOnHidden=false): v1.0.0 처럼 즉시 리스너 해제', () => {

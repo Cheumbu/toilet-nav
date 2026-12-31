@@ -9,9 +9,9 @@
  *  - 브리지가 없거나 부팅 중 예외가 나도 폰 화면에 그대로 보인다(빈 화면 없음).
  */
 import { waitForEvenAppBridge } from '@evenrealities/even_hub_sdk'
-import { APP_VERSION, DEFAULT_FEATURE_FLAGS, POCKET_HIDDEN_GRACE_MS } from './config.ts'
+import { APP_VERSION, COMPASS_MAX_AUTO_RETRIES, DEFAULT_FEATURE_FLAGS, POCKET_HIDDEN_GRACE_MS } from './config.ts'
 import { CompassSettingsStore } from './core/heading/compass-settings.ts'
-import { createCompassSensor, isCompassTerminalState, type CompassSensor } from './companion/compass-sensor.ts'
+import { createCompassSensor, shouldAutoDisableCompass, type CompassSensor, type CompassSensorState } from './companion/compass-sensor.ts'
 import { PocketSession, createDomPocketOverlay, type PocketOverlayPort } from './companion/pocket-mode.ts'
 import { ScreenWakeLockManager } from './companion/wake-lock.ts'
 import { prefersImperial } from './core/geo.ts'
@@ -133,6 +133,9 @@ export async function bootG2(): Promise<void> {
         pluginRef.current?.compassUiStatus() ?? {
           sensorState: compassSensorRef.current?.state ?? 'idle',
           calibrationHint: false,
+          retryCount: compassSensorRef.current?.stats.retryCount ?? 0,
+          maxRetries: compassSensorRef.current?.stats.maxRetries ?? COMPASS_MAX_AUTO_RETRIES,
+          stats: compassSensorRef.current?.stats ?? null,
         },
     },
     routing: {
@@ -172,6 +175,19 @@ export async function bootG2(): Promise<void> {
     },
   })
 
+  /**
+   * v1.1.1 — 확정 기능 부재(terminal)일 때만 사용자 opt-in 을 자동 OFF 한다(자동 재요청 0회).
+   *  일시적 무응답(stale·starting) · 일시정지(paused)는 설정을 건드리지 않는다 — 저장된 '1' 유지.
+   *  중복 호출은 compassSettings.enabled 가 이미 false 라 무해하다.
+   */
+  const applyCompassTerminal = (state: CompassSensorState): void => {
+    if (!shouldAutoDisableCompass(state)) return
+    if (!compassSettings.enabled) return
+    void compassSettings.setEnabled(false)
+    pluginRef.current?.setCompassEnabled(false)
+    diagRef.current?.refreshHeading()
+  }
+
   /** v0.9.0 — 나침반 센서 어댑터(지연 생성 — 생성만으로는 리스너 0 · 권한 요청 0) */
   const ensureCompassSensor = (): CompassSensor => {
     if (compassSensorRef.current) return compassSensorRef.current
@@ -186,11 +202,8 @@ export async function bootG2(): Promise<void> {
       onState: (state) => {
         pluginRef.current?.onCompassSensorState(state)
         pluginRef.current?.setCompassSensorStats(sensor.stats)
-        // 거부·미지원·iOS·비보안 컨텍스트 → 토글을 ON으로 남기지 않는다(자동 재요청 0회)
-        if (isCompassTerminalState(state) && compassSettings.enabled) {
-          void compassSettings.setEnabled(false)
-          pluginRef.current?.setCompassEnabled(false)
-        }
+        // v1.1.1 — 확정 기능 부재일 때만 자동 OFF. 일시적 무응답(stale)은 설정을 유지한다
+        applyCompassTerminal(state)
         diagRef.current?.refreshHeading()
       },
     })
@@ -205,13 +218,12 @@ export async function bootG2(): Promise<void> {
     pluginRef.current?.setCompassEnabled(on)
     const sensor = ensureCompassSensor()
     if (on) {
+      // v1.1.1 — 명시적 사용자 ON: terminal 래치와 재시도 예산을 정리하고 환경을 다시 검사한다(자동 권한 요청 0)
+      sensor.stop()
       const st = sensor.start()
       pluginRef.current?.onCompassSensorState(st)
       pluginRef.current?.setCompassSensorStats(sensor.stats)
-      if (isCompassTerminalState(st)) {
-        void compassSettings.setEnabled(false)
-        pluginRef.current?.setCompassEnabled(false)
-      }
+      applyCompassTerminal(st)
     } else {
       sensor.stop()
       pluginRef.current?.onCompassSensorState(sensor.state)
@@ -448,10 +460,7 @@ export async function bootG2(): Promise<void> {
       const st = sensor.start()
       pluginRef.current?.onCompassSensorState(st)
       pluginRef.current?.setCompassSensorStats(sensor.stats)
-      if (isCompassTerminalState(st)) {
-        void compassSettings.setEnabled(false)
-        pluginRef.current?.setCompassEnabled(false)
-      }
+      applyCompassTerminal(st)
       diagRef.current?.refreshHeading()
     }
   } catch (e) {

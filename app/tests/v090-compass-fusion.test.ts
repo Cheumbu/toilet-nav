@@ -312,9 +312,11 @@ describe('v0.9.0 ① compass-sensor — abs 단독 수용 · plain 전량 차단
     expect(h.samples[2].headingDeg).toBeCloseTo(54 + 0.6 * 36, 3)
   })
 
-  it('화면이 꺼지면(document.hidden) 즉시 리스너 해제 · 다시 보이면 재등록(요청 0회)', () => {
+  it('화면이 꺼지면(document.hidden) 즉시 리스너 해제 · 다시 보이면 재등록 + 샘플 검증 재무장(v1.1.1 H8)', () => {
     const h = makeSensorHarness({ smoothAlpha: 1 })
-    h.sensor.start()
+    expect(h.sensor.start()).toBe('starting')
+    h.emit('deviceorientationabsolute', absEvent(20))
+    expect(h.sensor.state).toBe('active')
     expect(h.listenerCount).toBe(1)
     h.fireVisibility('hidden')
     expect(h.listenerCount).toBe(0)
@@ -322,31 +324,36 @@ describe('v0.9.0 ① compass-sensor — abs 단독 수용 · plain 전량 차단
     expect(h.sensor.stats.listenerCount).toBe(0)
     // 감춰진 동안 이벤트를 보내도 샘플 0
     h.emit('deviceorientationabsolute', absEvent(10))
-    expect(h.samples).toHaveLength(0)
+    expect(h.samples).toHaveLength(1)
     h.advance(500)
     h.fireVisibility('visible')
     expect(h.listenerCount).toBe(1)
-    expect(h.sensor.state).toBe('active')
+    // v1.1.1 — 복귀는 곧바로 active 가 아니라 첫 유효 샘플을 확인하는 starting(타임아웃 무장)
+    expect(h.sensor.state).toBe('starting')
+    expect(h.pendingTimerCount()).toBe(1)
     h.emit('deviceorientationabsolute', absEvent(10))
-    expect(h.samples).toHaveLength(1)
+    expect(h.sensor.state).toBe('active')
+    expect(h.samples).toHaveLength(2)
     // 리스너 등록은 hidden→visible 한 번에 1개만 늘었다(중복 0)
     expect(h.addTypes.filter((x) => x === 'deviceorientationabsolute')).toHaveLength(2)
   })
 
-  it('시작 후 2초 안에 유효 샘플 0건 → unsupported 확정 · 리스너 해제 · 재요청 0(terminal)', () => {
+  it('시작 후 2초 안에 유효 샘플 0건 → stale(일시) · terminal 아님 · 리스너 해제 · 제한 재시도 예약(v1.1.1)', () => {
     const h = makeSensorHarness()
     const st = h.sensor.start()
-    expect(st).toBe('active')
+    expect(st).toBe('starting')
     expect(h.pendingTimerCount()).toBe(1)
     h.advance(COMPASS_START_TIMEOUT_MS)
     h.runTimers()
-    expect(h.sensor.state).toBe('unsupported')
-    expect(isCompassTerminalState(h.sensor.state)).toBe(true)
+    // 일시적 무응답은 미지원이 아니다 — 재시도 가능한 stale
+    expect(h.sensor.state).toBe('stale')
+    expect(isCompassTerminalState(h.sensor.state)).toBe(false)
     expect(h.listenerCount).toBe(0)
-    // 다시 start() 해도 재등록·재요청 0
-    const st2 = h.sensor.start()
-    expect(st2).toBe('unsupported')
-    expect(h.listenerCount).toBe(0)
+    // 백오프(첫 재시도 2초) 타이머가 예약됐다
+    expect(h.pendingTimerCount()).toBe(1)
+    // 같은 장애 중 start() 를 다시 불러도 예산·상태를 초기화하지 않는다
+    expect(h.sensor.start()).toBe('stale')
+    expect(h.sensor.stats.retryCount).toBe(0)
     expect(h.addTypes.filter((x) => x === 'deviceorientationabsolute')).toHaveLength(1)
   })
 
@@ -382,14 +389,17 @@ describe('v0.9.0 ① compass-sensor — abs 단독 수용 · plain 전량 차단
 
   it('stop() 은 리스너·가시성 리스너를 모두 해제하고 idle 로 돌아간다', () => {
     const h = makeSensorHarness()
-    h.sensor.start()
+    expect(h.sensor.start()).toBe('starting')
+    h.emit('deviceorientationabsolute', absEvent(20))
+    expect(h.sensor.state).toBe('active')
     h.sensor.stop()
     expect(h.sensor.state).toBe('idle')
     expect(h.listenerCount).toBe(0)
     // 다시 켜면 새로 등록
-    h.sensor.start()
-    expect(h.sensor.state).toBe('active')
+    expect(h.sensor.start()).toBe('starting')
     expect(h.listenerCount).toBe(1)
+    h.emit('deviceorientationabsolute', absEvent(20))
+    expect(h.sensor.state).toBe('active')
     h.sensor.stop()
   })
 

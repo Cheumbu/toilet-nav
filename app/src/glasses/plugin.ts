@@ -40,6 +40,7 @@ import {
 } from '@evenrealities/even_hub_sdk'
 import {
   COMPASS_ENGINE_MIN_INTERVAL_MS,
+  COMPASS_MAX_AUTO_RETRIES,
   COMPASS_PROMPT_STORAGE_KEY,
   DATA_TAG,
   DEFAULT_FEATURE_FLAGS,
@@ -1095,6 +1096,9 @@ export class ToiletGlassesPlugin {
       // v0.9.0 — 폰 나침반 융합(축소안 A · opt-in 기본 OFF)
       compassEnabled: this.compassEnabled,
       compassSensorState: this.compassSensorStats?.state ?? this.compassSensorState,
+      compassRetryCount: this.compassSensorStats?.retryCount ?? 0,
+      compassMaxRetries: this.compassSensorStats?.maxRetries ?? COMPASS_MAX_AUTO_RETRIES,
+      compassTerminalReason: this.compassSensorStats?.terminalReason ?? null,
       compassSituation: this.lastCompassResult?.situation ?? 'off',
       compassPoseState: this.compassFusion.poseState,
       compassHeadingRevision: this.heading.compassHeadingRevision,
@@ -1220,11 +1224,21 @@ export class ToiletGlassesPlugin {
     this.compassSensorStats = stats
   }
 
-  /** v0.9.0 — 폰 `방향` 섹션 상태 조회(센서 상태·8자 교정 안내) */
-  compassUiStatus(): { sensorState: CompassSensorState; calibrationHint: boolean } {
+  /** v0.9.0 — 폰 `방향` 섹션 상태 조회(센서 상태·8자 교정 안내 · v1.1.1 재시도·카운터) */
+  compassUiStatus(): {
+    sensorState: CompassSensorState
+    calibrationHint: boolean
+    retryCount: number
+    maxRetries: number
+    stats: CompassSensorStats | null
+  } {
+    const stats = this.compassSensorStats
     return {
-      sensorState: this.compassSensorStats?.state ?? this.compassSensorState,
+      sensorState: stats?.state ?? this.compassSensorState,
       calibrationHint: this.compassEnabled && this.compassFusion.calibrationHintAt(this.now().getTime()),
+      retryCount: stats?.retryCount ?? 0,
+      maxRetries: stats?.maxRetries ?? COMPASS_MAX_AUTO_RETRIES,
+      stats,
     }
   }
 
@@ -1358,6 +1372,9 @@ export class ToiletGlassesPlugin {
     this.diag.compassEventsRejected = cs?.eventsRejected ?? 0
     this.diag.compassEventsDownsampled = cs?.eventsDownsampled ?? 0
     this.diag.compassListenerCount = cs?.listenerCount ?? 0
+    this.diag.compassRetryCount = cs?.retryCount ?? 0
+    this.diag.compassMaxRetries = cs?.maxRetries ?? COMPASS_MAX_AUTO_RETRIES
+    this.diag.compassTerminalReason = cs?.terminalReason ?? null
     this.diag.compassCooldownCount = this.compassFusion.counters.cooldownEntries
     this.diag.compassInterferenceUntilMs = this.compassFusion.cooldownUntilMs
     this.diag.compassPoseFallbackCount = this.compassFusion.counters.poseFallbacks

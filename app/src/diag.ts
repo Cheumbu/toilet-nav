@@ -56,6 +56,10 @@ export interface PluginDiag {
   /** 다운샘플로 버린 수 */
   compassEventsDownsampled: number
   compassListenerCount: number
+  /** v1.1.1 — 이번 장애에서 시작한 자동 재시도 횟수(0..compassMaxRetries) · 상한 · 확정 기능 부재 사유 */
+  compassRetryCount?: number
+  compassMaxRetries?: number
+  compassTerminalReason?: string | null
   /** 간섭 쿨다운 진입 누적 횟수 */
   compassCooldownCount: number
   compassInterferenceUntilMs: number | null
@@ -107,6 +111,9 @@ export function createPluginDiag(): PluginDiag {
     compassEventsRejected: 0,
     compassEventsDownsampled: 0,
     compassListenerCount: 0,
+    compassRetryCount: 0,
+    compassMaxRetries: 2,
+    compassTerminalReason: null,
     compassCooldownCount: 0,
     compassInterferenceUntilMs: null,
     compassPoseFallbackCount: 0,

@@ -349,9 +349,11 @@ export function mountPhoneDiag(root: HTMLElement, opts: PhoneDiagOptions): Phone
 
   function update(snapshot: DiagSnapshot): void {
     lastSnapshot = snapshot
-    // v0.9.0 — 방향 섹션 상태(교정 안내·센서 상태)가 바뀌면 다시 그린다
+    // v0.9.0 — 방향 섹션 상태(교정 안내·센서 상태)가 바뀌면 다시 그린다 · v1.1.1 재시도·카운터 포함
     const p = snapshot.plugin
-    const headingSig = p ? `${p.compassEnabled ? 1 : 0}|${p.compassSensorState ?? ''}|${p.compassCalibrationHint ? 1 : 0}` : ''
+    const headingSig = p
+      ? `${p.compassEnabled ? 1 : 0}|${p.compassSensorState ?? ''}|${p.compassCalibrationHint ? 1 : 0}|${p.compassEventsReceived ?? 0}|${p.compassEventsAccepted ?? 0}|${p.compassEventsRejected ?? 0}|${p.compassListenerCount ?? 0}|${p.compassRetryCount ?? 0}`
+      : ''
     if (headingView && headingSig !== lastHeadingSig) {
       lastHeadingSig = headingSig
       headingView.refresh()

@@ -343,7 +343,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '1.1.0'
+export const APP_VERSION = '1.1.1'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -457,8 +457,12 @@ export const DIAL_IMAGE_BYTES = 9_504
  */
 export const COMPASS_SAMPLE_MIN_INTERVAL_MS = 80
 export const COMPASS_SAMPLE_EMA_ALPHA = 0.6
-/** 시작 뒤 이 시간(ms) 안에 유효한 절대 방향 이벤트가 없으면 미지원으로 확정(자동 재요청 0회) */
+/** 시작 뒤 이 시간(ms) 안에 유효한 절대 방향 이벤트가 없으면 일시 상태(stale)로 두고 재시도한다(v1.1.1 — 미지원 확정 아님) */
 export const COMPASS_START_TIMEOUT_MS = 2000
+/** v1.1.1 — 일시적 첫 샘플 무응답 뒤 자동 재시도 백오프(ms): 첫 재시도 2초 · 두 번째 5초 */
+export const COMPASS_RETRY_BACKOFF_MS: readonly number[] = [2000, 5000]
+/** v1.1.1 — 자동 재시도 상한(최초 시도 포함 총 3회 ≈ 13초). 소진 뒤에는 stale 유지 · 자동 재시도 중단 */
+export const COMPASS_MAX_AUTO_RETRIES = 2
 /** 신선도: 마지막 유효 관측 후 이 시간(ms)까지는 가중치 100% */
 export const COMPASS_FRESH_FULL_MS = 500
 /** 신선도: 이 시간(ms) 이상 지나면 가중치 0 (그 사이 선형 감쇠) */
