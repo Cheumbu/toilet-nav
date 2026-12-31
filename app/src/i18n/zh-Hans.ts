@@ -104,6 +104,7 @@ export const zhHans: Record<MessageKey, string> = {
   searchNearby: '周边',
   locateMe: '我的位置',
   openMap: '打开地图',
+  fitRoute: '查看全程',
   back: '返回',
   refresh: '刷新',
   moveTitle: '前往厕所',

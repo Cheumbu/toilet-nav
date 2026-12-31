@@ -104,6 +104,7 @@ export const ja: Record<MessageKey, string> = {
   searchNearby: '周辺',
   locateMe: '現在地',
   openMap: '地図を開く',
+  fitRoute: '全体表示',
   back: '戻る',
   refresh: '更新',
   moveTitle: 'トイレへ移動',

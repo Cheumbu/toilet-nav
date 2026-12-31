@@ -102,6 +102,7 @@ export const en = {
   searchNearby: 'Nearby',
   locateMe: 'My location',
   openMap: 'Open map',
+  fitRoute: 'Fit route',
   back: 'Back',
   refresh: 'Refresh',
   moveTitle: 'To the toilet',

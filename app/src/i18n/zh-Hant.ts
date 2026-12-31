@@ -104,6 +104,7 @@ export const zhHant: Record<MessageKey, string> = {
   searchNearby: '周邊',
   locateMe: '我的位置',
   openMap: '開啟地圖',
+  fitRoute: '檢視全程',
   back: '返回',
   refresh: '重新整理',
   moveTitle: '前往廁所',

@@ -104,6 +104,7 @@ export const ko: Record<MessageKey, string> = {
   searchNearby: '주변',
   locateMe: '내 위치',
   openMap: '지도 열기',
+  fitRoute: '전체 보기',
   back: '뒤로',
   refresh: '새로고침',
   moveTitle: '화장실로 이동',

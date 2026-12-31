@@ -187,6 +187,9 @@ export class CompanionApp {
     this.view = 'map'
     this.mapMode = null
     this.mapController?.destroy()
+    // v1.1.2 — 최초 진입은 내 위치(self) 중심이다(목적지 화장실이 아니다). 카메라(center)와 내 위치(self)를 분리해 넘긴다.
+    const self = { lat: fix.latitude, lon: fix.longitude }
+    const target = sel ? { lat: sel.facility.lat, lon: sel.facility.lon } : null
     const wrap = h('div', {})
     wrap.appendChild(h('button', { onclick: () => { this.view = 'detail'; this.render() } }, this.tr('back')))
     // 지도 컨테이너를 먼저 만들어 DOM 에 붙인 뒤 MapLibre 를 시작한다(컨테이너 null 버그 수정)
@@ -196,6 +199,10 @@ export class CompanionApp {
     mapDiv.style.width = '100%'
     mapDiv.style.height = '320px'
     wrap.appendChild(mapDiv)
+    // v1.1.2 — 사용자 버튼 `전체 보기` — 탭할 때만 fitBounds(self, target). 최초 진입에 자동 fitBounds 는 하지 않는다.
+    let controller: PhoneMapController | null = null
+    const fitBtn = h('button', { class: 'tn-fit-route', onclick: () => { controller?.fitRoute() } }, this.tr('fitRoute'))
+    wrap.appendChild(fitBtn)
     const canvasWrap = document.createElement('div')
     const canvas = document.createElement('canvas')
     canvas.id = 'tn-sketch'
@@ -212,17 +219,18 @@ export class CompanionApp {
     this.root.innerHTML = ''
     this.root.appendChild(wrap)
 
-    const center = sel ? { lat: sel.facility.lat, lon: sel.facility.lon } : { lat: fix.latitude, lon: fix.longitude }
-    const controller = new PhoneMapController({
+    const ctrl = new PhoneMapController({
       loadRoadLines: (lat, lon) => this.loader.loadRoadLinesAround(lat, lon),
       renderSketch: (_mode, model) => drawSketchToCanvas(canvas, model),
     })
+    controller = ctrl
     this.mapController = controller
     try {
       this.mapMode = await controller.start({
         container: mapDiv,
-        center,
-        target: sel ? { lat: sel.facility.lat, lon: sel.facility.lon } : null,
+        center: self,
+        self,
+        target,
         facilities: this.entries.map((e) => e.facility),
         onSelect: (f) => {
           const e = this.entries.find((x) => x.facility.id === f.id)
@@ -235,10 +243,12 @@ export class CompanionApp {
     // 지도가 MapLibre 로 떴으면 DOM 을 유지한다(전체 재렌더 금지)
     mapDiv.style.display = this.mapMode === 'maplibre' ? '' : 'none'
     canvasWrap.style.display = this.mapMode === 'maplibre' ? 'none' : ''
+    // 전체 보기 버튼은 MapLibre 지도 + 목적지가 있을 때만 의미가 있다(fallback 약도는 이미 self 중심)
+    fitBtn.style.display = this.mapMode === 'maplibre' && target ? '' : 'none'
     if (this.mapMode === 'maplibre') {
       hint.textContent = ''
     } else {
-      const dotModel = buildSketchModel({ center, self: { lat: fix.latitude, lon: fix.longitude }, target: sel ? { lat: sel.facility.lat, lon: sel.facility.lon } : null, lines: null })
+      const dotModel = buildSketchModel({ center: self, self, target, lines: null })
       drawSketchToCanvas(canvas, controller.lastSketch ?? dotModel)
       hint.textContent = `${this.mapMode === 'roads-sketch' ? this.tr('mapFallbackRoads') : this.tr('mapFallbackDots')} · ${this.tr('sketchDisclaimer')}`
     }

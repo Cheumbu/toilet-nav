@@ -1,6 +1,6 @@
 # Privacy Policy — Toilet Nav (Even Realities G2 companion app)
 
-- Effective date: 2026-12-28 · This version: 2026-12-31 (v1.1.1 hotfix, data `2026.12.27.4` — no change to what is sent or stored since v1.0.0: the compass retry state machine and the phone `방향` status/counter lines run entirely on the device in session memory (no new storage, no new host, no new permission); v1.1.0 added Pocket Mode, Screen Wake Lock, speed profile, TTC staging and BLE priority in session memory only; physical screen-off continuous guidance is not guaranteed in WebView)
+- Effective date: 2026-12-28 · This version: 2026-12-31 (v1.1.2 Beta, data `2026.12.27.4` — no change to what is sent or stored since v1.0.0: the route-sketch camera anchor state machine and the phone map self marker / fitBounds button run entirely on the device (no new storage, no new host, no new permission); v1.1.1 hotfix: the compass retry state machine and the phone `방향` status/counter lines run entirely on the device in session memory; v1.1.0 added Pocket Mode, Screen Wake Lock, speed profile, TTC staging and BLE priority in session memory only; physical screen-off continuous guidance is not guaranteed in WebView)
 - App: Toilet Nav (공공 화장실 내비) — an unofficial, non-commercial open-source
   companion app for Even Realities G2 smart glasses. Not affiliated with or
   endorsed by Even Realities, any government body, HeiGIT / openrouteservice or SK open API.

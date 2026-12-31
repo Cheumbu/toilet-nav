@@ -88,6 +88,7 @@ import {
   RENDER_FAST_MIN_MS,
   RENDER_RETRY_DELAY_MS,
   RENDER_SKETCH_MIN_MS,
+  ROUTE_CAMERA_ANCHOR_CENTER_RATIO,
   ROUTE_NOTICE_MS,
   BLE_CONGESTION_HOLD_MS,
   BLE_CONGESTION_SEND_MS,
@@ -109,7 +110,7 @@ import { diagText } from '../diag-i18n.ts'
 import type { DisplayFacility } from '../core/dedupe.ts'
 import { arrivalState, bearingDeg, formatDistance, haversineM, headingIsFresh, smoothHeading } from '../core/geo.ts'
 import { sortByDistance, type NearbyFacility } from '../core/pack.ts'
-import { buildRouteSketchModel, buildSketchModel, routeSketchSpanForDistance, sketchSpanForDistance, type RoadLine, type SketchDetailSource, type SketchModel } from '../core/roads.ts'
+import { buildRouteSketchModel, buildSketchModel, routeSketchAnchorSpan, routeSketchSpanForDistance, sketchSpanForDistance, type RoadLine, type SketchDetailSource, type SketchModel } from '../core/roads.ts'
 import { RoutingManager } from '../core/routing/manager.ts'
 import { AutoRerouteGuard } from '../core/routing/auto-reroute.ts'
 import { computeRejoinHint } from '../core/routing/rejoin.ts'
@@ -118,6 +119,7 @@ import { isAbsoluteCompassSupported, shouldShowCompassPrompt } from './compass-p
 import { freshnessStatusText, freshnessLevel, freshnessThresholds } from './freshness.ts'
 import { speedProfileOf, suppressSketchForTurn, SpeedProfileTracker, SpeedSampler } from '../core/navigation/speed-profile.ts'
 import type { SpeedProfileId, TtcStage } from '../core/navigation/speed-profile.ts'
+import { RouteCameraAnchor, routeCameraAnchorRatioForStage } from '../core/navigation/route-camera-anchor.ts'
 import { VoiceHapticController, type VoiceHapticEvent } from './voice-haptic.ts'
 import { redactSecrets } from '../core/routing/redact.ts'
 import { RoutingSettingsStore } from '../core/routing/settings.ts'
@@ -601,6 +603,8 @@ interface ImageTask {
   urgentSketchKind?: 'switch' | 'urgent'
   /** v1.0.0(#3) — 이 이미지 작업이 속한 이동 세션(tripEpoch). 현재와 다르면 버린다(이전 여정 화면 재등장 금지) */
   journeyId?: number
+  /** v1.1.2 (E-70) — 실제 경로 약도 모델 프레임인가(방향 보기 카드·직선 약도는 false). 전송 성공 뒤 카메라 앵커 단계를 한 단계 진행한다 */
+  sketchFrame?: boolean
 }
 
 export class ToiletGlassesPlugin {
@@ -700,6 +704,8 @@ export class ToiletGlassesPlugin {
   private speedSampler = new SpeedSampler()
   private speedMps: number | null = null
   private speedReliable = false
+  /** v1.1.2 (E-70) — 경로 약도 카메라 앵커 상태 머신(0.5 첫 프레임 → 신뢰 이동 → 0.6 → 0.7 전방 앵커) */
+  private routeCameraAnchor = new RouteCameraAnchor()
   /** v1.1.0(pocketHiddenPolicyV1) — 안내 활성 알림 상태 · hidden 위험 · 복귀 재동기화 */
   private navActivity = false
   private hiddenRisk = false
@@ -1131,6 +1137,10 @@ export class ToiletGlassesPlugin {
       resyncing: this.resyncing,
       criticalStatus: this.criticalStatus,
       sketchSuppressed: this.flags.blePriorityV1 === false ? false : this.scheduler.sketchSuppressed(this.now().getTime()),
+      // v1.1.2 (E-70) — 경로 약도 카메라 앵커(0.5 → 0.6 → 0.7) 관찰용
+      cameraAnchorStage: this.flags.routeCameraAnchorV1 === false ? null : this.routeCameraAnchor.stage,
+      cameraAnchorRatio: this.flags.routeCameraAnchorV1 === false ? null : this.routeCameraAnchor.ratio,
+      cameraAnchorTargetRatio: this.flags.routeCameraAnchorV1 === false ? null : this.routeCameraAnchor.targetRatio,
     }
   }
 
@@ -2506,6 +2516,8 @@ export class ToiletGlassesPlugin {
         speedProfile: this.speedTracker.profile,
       })
       this.navSnapshot = snap
+      // v1.1.2 (E-70) — 카메라 앵커 상태 머신: 신뢰 이동·정지 타이머만 갱신한다(화면 단계는 실제 전송 뒤에만 오른다)
+      this.updateRouteCameraAnchor(snap, nowMs)
       this.updateSketchForSnapshot(snap, opts)
       // v0.8.1 — 중요 회전 이벤트(다음 회전 변경 · `곧→여기서` · 이탈/재탐색 상태 변경)는 긴급 다이얼 갱신
       if (prevSnap && prevSnap.nextStepIndex !== snap.nextStepIndex) this.dialUrgentPending = true
@@ -2739,6 +2751,8 @@ export class ToiletGlassesPlugin {
     this.roadCoverage = null
     this.roadLines = null
     this.navSnapshot = null
+    // v1.1.2 (E-70) — 목적지 전환은 새 안내 세션 — 카메라 앵커도 첫 프레임 가운데로
+    this.routeCameraAnchor.reset()
     this.engine.resetTrip('straight')
     const loc = this.location
     if (loc) this.moveStartDistanceM = haversineM(loc.latitude, loc.longitude, target.lat, target.lon)
@@ -3027,8 +3041,16 @@ export class ToiletGlassesPlugin {
     const isRoute = this.moveMode === 'route' && this.routeTracker != null
     const baseDistance = isRoute && this.routeState ? this.routeState.distanceToNextStepM : snap.displayedDistanceM
     const prevSpan = opts.forceAnchor ? null : this.sketchAnchor?.spanM ?? null
+    // v1.1.2 (E-70) — 카메라 앵커 단계(0=0.5 가운데 · 1=0.6 · 2=0.7). 롤백이면 0.5 · 기존 축척식(2.2d)
+    const cameraAnchorOn = this.flags.routeCameraAnchorV1 !== false
+    const cameraStage = isRoute && cameraAnchorOn ? this.routeCameraAnchor.stage : 0
+    const anchorYRatio = cameraAnchorOn ? routeCameraAnchorRatioForStage(cameraStage) : ROUTE_CAMERA_ANCHOR_CENTER_RATIO
+    const bannerText = isRoute ? this.offRouteBannerText() ?? undefined : undefined
     const span = isRoute
-      ? this.scheduler.spanWithHysteresis(routeSketchSpanForDistance(baseDistance), prevSpan)
+      ? this.scheduler.spanWithHysteresis(
+          cameraAnchorOn ? routeSketchAnchorSpan(baseDistance, anchorYRatio, bannerText != null) : routeSketchSpanForDistance(baseDistance),
+          prevSpan,
+        )
       : this.scheduler.stableSpanForDistance(baseDistance, prevSpan)
     const covered = this.scheduler.roadCovers(this.roadCoverage, loc.latitude, loc.longitude, span, DATA_TAG)
     const lines: RoadLine[] | null = covered ? this.roadLines ?? null : null
@@ -3049,7 +3071,9 @@ export class ToiletGlassesPlugin {
       arrived: snap.arrival === 'arrived',
       roadTag,
       // v0.8.0 — 상단 반전 띠 배너 문구(이탈 중일 때만). 거리 양자화로 문구가 매 fix 바뀌지 않는다
-      bannerText: isRoute ? this.offRouteBannerText() ?? undefined : undefined,
+      bannerText: isRoute ? bannerText : undefined,
+      // v1.1.2 (E-70) — 앵커 단계도 기준값이다: 단계가 바뀌면 약도를 다시 기준한다(needsReanchor·키)
+      cameraStage: isRoute ? cameraStage : undefined,
     }
     const anchorChanged = opts.forceAnchor || this.scheduler.needsReanchor(this.sketchAnchor, candidate)
     if (anchorChanged) {
@@ -3114,6 +3138,8 @@ export class ToiletGlassesPlugin {
     const center = { lat: anchor.lat, lon: anchor.lon }
     const detail = this.detailEnabledAt(anchor.lat, anchor.lon) ? this.detailFor(anchor.lat, anchor.lon, anchor.spanM) : null
     if (anchor.modal === 'route' && this.routeTracker && this.routeState) {
+      // v1.1.2 (E-70) — self-앵커 투영(단계 비율 0.5/0.6/0.7). 롤백이면 v1.1.1 중간 중심 그대로
+      const cameraAnchorOn = this.flags.routeCameraAnchorV1 !== false
       this.sketch = buildRouteSketchModel({
         center,
         target: { lat: f.lat, lon: f.lon },
@@ -3126,6 +3152,9 @@ export class ToiletGlassesPlugin {
         state: this.routeState,
         banner: anchor.bannerText ?? null,
         detail,
+        ...(cameraAnchorOn
+          ? { anchorYRatio: routeCameraAnchorRatioForStage(anchor.cameraStage ?? 0) }
+          : { legacyMidpointCenter: true }),
       })
     } else {
       this.sketch = buildSketchModel({
@@ -3145,6 +3174,39 @@ export class ToiletGlassesPlugin {
     this.sketchSpan = anchor.spanM
     this.sketchHeading = anchor.headingDeg
     this.sketchKey = this.scheduler.buildSketchKey(anchor)
+  }
+
+  /**
+   * v1.1.2 (E-70) — 경로 약도 카메라 앵커 상태 머신에 fix 1건을 반영한다(기존 속도·신뢰도 신호 재사용 · 새 GPS 필터 없음).
+   *  · reliable = 기존 SpeedSampler 신뢰 표본 + 추정기 품질 good/fair + locating 아님
+   *  · 나침반 heading 단독으로는 전환하지 않는다(이 입력에 heading 이 없다).
+   */
+  private updateRouteCameraAnchor(snap: NavigationSnapshot, nowMs: number): void {
+    if (this.flags.routeCameraAnchorV1 === false) return
+    const loc = this.location
+    if (!loc) return
+    const q = this.lastEstimate?.quality ?? snap.quality
+    const qualityOk = q === 'good' || q === 'fair'
+    const reliable = this.speedReliable === true && qualityOk && !snap.locating && snap.locationHealth !== 'locating'
+    this.routeCameraAnchor.update({
+      nowMs,
+      lat: loc.latitude,
+      lon: loc.longitude,
+      speedMps: this.speedMps,
+      reliable,
+      arrived: snap.arrival === 'arrived' || this.routeState?.arrived === true,
+    })
+  }
+
+  /**
+   * v1.1.2 (E-70) — 약도 프레임 1장이 실제로 전송된 뒤 앵커 단계가 바뀌었다:
+   * 같은 fix 상태로 기준점만 다시 만들고(추적기 update 없음 — fix 당 1회 계약 유지) 다음 예약 전송 기회에 새 단계 프레임을 보낸다.
+   */
+  private onCameraAnchorStepped(): void {
+    if (this.view !== 'move' || this.moveMode !== 'route' || !this.routeTracker || !this.routeState) return
+    if (!this.navSnapshot || !this.selectedFacility || !this.location) return
+    this.updateSketchForSnapshot(this.navSnapshot)
+    void this.renderPage()
   }
 
   /**
@@ -3402,6 +3464,8 @@ export class ToiletGlassesPlugin {
     this.voice.reset()
     this.speedTracker.reset('WALK')
     this.speedSampler.reset()
+    // v1.1.2 (E-70) — 세션 종료 — 카메라 앵커 초기화
+    this.routeCameraAnchor.reset()
     this.speedMps = null
     this.speedReliable = false
     this.resyncing = false
@@ -3460,6 +3524,8 @@ export class ToiletGlassesPlugin {
     this.lastCheckingSec = -1
     this.interactionEpoch++
     this.navSnapshot = null
+    // v1.1.2 (E-70) — 안내 세션의 첫 프레임은 항상 가운데(이미 걷는 중에 열었어도)
+    this.routeCameraAnchor.reset()
     this.engine.resetTrip(resumingRoute ? 'route' : 'straight')
     this.scheduler.reset()
     this.view = 'move'
@@ -3673,6 +3739,8 @@ export class ToiletGlassesPlugin {
       this.routeFallbackAt = 0
       this.routeState = null
       this.routeRevision++
+      // v1.1.2 (E-70) — 첫 경로 탐색은 새 안내 세션(첫 프레임 가운데) · 재탐색(reroute/auto)은 앵커 유지
+      if (reason === 'initial') this.routeCameraAnchor.reset()
       this.engine.resetTrip('route')
       // v1.0.0(#2) — 재탐색 완료 → 긴급 약도 1장 · v1.0.0(#13) — 재탐색 완료 안내
       if (reason !== 'initial') {
@@ -4812,6 +4880,11 @@ export class ToiletGlassesPlugin {
         this.scheduler.markSketchSent(nowMs, task.urgentSketchKind != null || task.urgentSketch === true, kind)
         if (task.urgentSketchKind === 'switch' || (task.urgentSketchKind == null && task.urgentSketch === true)) this.viewSwitchUrgent = false
         if (task.urgentSketchKind === 'urgent') this.urgentSketchPending = false
+        // v1.1.2 (E-70) — 실제로 전송된 약도 프레임에서만 카메라 앵커를 한 단계 진행한다
+        //  (억제·보류·지연된 프레임은 여기까지 오지 않으므로 단계를 넘기지 않는다 — 새 타이머·새 BLE 전송 없음)
+        if (task.sketchFrame === true && this.flags.routeCameraAnchorV1 !== false) {
+          if (this.routeCameraAnchor.onSketchTransmitted()) this.onCameraAnchorStepped()
+        }
       }
     } catch (e) {
       /* 이미지 전송 실패 — 텍스트로 계속 동작, 최대 3회 제한 재시도 */
@@ -5024,6 +5097,8 @@ export class ToiletGlassesPlugin {
           this.queueImage({
             id: im.id, name: im.name, key, raw: () => sketchRawBytes(model, im.w, im.h), epoch,
             urgentSketch: urgentKind != null, urgentSketchKind: urgentKind, journeyId,
+            // v1.1.2 (E-70) — 실제 경로 약도 프레임만 전송 성공 뒤 카메라 앵커 단계를 진행한다
+            sketchFrame: true,
           })
         }
       } else if (im.name === 'loadingArt') {

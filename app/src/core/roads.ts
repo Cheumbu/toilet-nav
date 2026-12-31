@@ -8,7 +8,19 @@
  *  - class: 1 motorway · 2 trunk · 3 primary · 4 secondary · 5 tertiary · 11~15 각 _link
  */
 import { haversineM, normalizeDeg } from './geo.ts'
-import { MAP_POLICY, SKETCH_SPAN_MAX_M, SKETCH_SPAN_MIN_M, SKETCH_PASSED_TAIL_M, ROUTE_SKETCH_SPAN_MAX_M, ROUTE_SKETCH_SPAN_MIN_M } from '../config.ts'
+import {
+  MAP_POLICY,
+  ROUTE_SKETCH_ANCHOR_BANNER_TOP_PX,
+  ROUTE_SKETCH_ANCHOR_SPAN_STEP_M,
+  ROUTE_SKETCH_ANCHOR_TOP_PX,
+  ROUTE_SKETCH_SPAN_MAX_M,
+  ROUTE_SKETCH_SPAN_MIN_M,
+  SKETCH_HEIGHT,
+  SKETCH_PASSED_TAIL_M,
+  SKETCH_SPAN_MAX_M,
+  SKETCH_SPAN_MIN_M,
+  SKETCH_WIDTH,
+} from '../config.ts'
 import type { RouteTracker, TrackerState } from './routing/tracker.ts'
 
 export const ROAD_TILE_DEG = 0.05
@@ -474,11 +486,37 @@ export function distanceFromCenterM(lat: number, lon: number, center: { lat: num
 
 // --------------------------------------------------------------------------- v0.4.0 도보 경로 약도
 
-/** 도보 경로 모드 약도 표시 폭(m) — 현재~다음 회전 중심, 150~600m(50m 단위) */
+/** 도보 경로 모드 약도 표시 폭(m) — v1.1.1 롤백(routeCameraAnchorV1=false): 현재~다음 회전 중간 중심, 150~600m(50m 단위) */
 export function routeSketchSpanForDistance(distanceM: number): number {
   const d = Number.isFinite(distanceM) && distanceM > 0 ? distanceM : 0
   const raw = Math.max(ROUTE_SKETCH_SPAN_MIN_M, Math.min(ROUTE_SKETCH_SPAN_MAX_M, Math.max(120, d * 2.2)))
   return Math.round(raw / 50) * 50
+}
+
+/** 경로 약도 기본 self-앵커 비율(가운데) — `anchorYRatio` 를 생략했을 때 */
+export const ROUTE_SKETCH_ANCHOR_DEFAULT_RATIO = 0.5
+
+/**
+ * v1.1.2 (E-70) — self-앵커 경로 약도의 최소 표시 폭(m).
+ *  self 를 화면 세로 ay = height·r 에 고정했을 때 정면 d m 의 다음 회전은 y = ay − d·(width/span) 에 온다.
+ *  그 점이 상단 안전 여백(top) 아래로 남으려면 span ≥ width·d / (height·r − top).
+ *  · 50m 올림 · 150..600m 로 자른다(600m 상한 유지).
+ *  · r=0.7: ≈3.24·d — 600m 에서 185m. 상단 이탈 배너가 있으면 top=33 → ≈4.25·d — 600m 에서 141m.
+ *  · 그보다 먼 d 에서는 600m 를 유지한다 — 회전을 화면 경계로 강제로 붙이지 않고 기존 방향·거리 글자에 맡긴다.
+ */
+export function routeSketchAnchorSpan(
+  distanceM: number,
+  anchorYRatio: number = ROUTE_SKETCH_ANCHOR_DEFAULT_RATIO,
+  hasBanner = false,
+): number {
+  const d = Number.isFinite(distanceM) && distanceM > 0 ? distanceM : 0
+  const r = Number.isFinite(anchorYRatio) ? anchorYRatio : ROUTE_SKETCH_ANCHOR_DEFAULT_RATIO
+  const top = hasBanner ? ROUTE_SKETCH_ANCHOR_BANNER_TOP_PX : ROUTE_SKETCH_ANCHOR_TOP_PX
+  const available = Math.max(1, SKETCH_HEIGHT * r - top)
+  const raw = (SKETCH_WIDTH * d) / available
+  const step = ROUTE_SKETCH_ANCHOR_SPAN_STEP_M
+  const stepped = Math.ceil(raw / step) * step
+  return Math.max(ROUTE_SKETCH_SPAN_MIN_M, Math.min(ROUTE_SKETCH_SPAN_MAX_M, stepped))
 }
 
 /**
@@ -534,35 +572,56 @@ export interface RouteSketchOpts {
   banner?: string | null
   /** v0.9.1 — z14 상세 레이어(건물·골목·공원·라벨). 없으면 기존 간선 약도만 */
   detail?: SketchDetailSource | null
+  /**
+   * v1.1.2 (E-70) — self(내 위치)를 화면 세로 어디에 고정할지 비율. 0.5=가운데(144, 72) · 0.7=아래 70%(144, 100.8).
+   * 생략하면 0.5(기존 호출·중앙 고정 유지). 투영·회전축은 항상 self = (width/2, height·anchorYRatio) 다.
+   */
+  anchorYRatio?: number
+  /** v1.1.2 — 롤백(routeCameraAnchorV1=false)용: v1.1.1 의 '현재 위치~다음 회전 중간 중심' + (144, 72) 회전축 동작 */
+  legacyMidpointCenter?: boolean
 }
 
-/** 도보 경로 약도 모델 — 간선도로(희미하게) + 지나온/남은 경로 + 다음 회전 지점 + ◎/◆ */
+/**
+ * 도보 경로 약도 모델 — 간선도로(희미하게) + 지나온/남은 경로 + 다음 회전 지점 + ◎/◆
+ * v1.1.2 (E-70) — **self(opts.center) 가 회전축이자 앵커**다: heading-up 으로 돌아도 self 는 늘 (width/2, height·anchorYRatio) 에
+ * 고정되고(호 위를 돌지 않는다), 경로·도로는 self 기준으로 투영한 뒤 heading 반대(−θ)로 돌린다.
+ * 직선 약도(buildSketchModel)의 중앙 고정은 건드리지 않는다.
+ */
 export function buildRouteSketchModel(opts: RouteSketchOpts): SketchModel {
   const width = opts.width ?? 288
   const height = opts.height ?? 144
   const spanM = opts.spanM ?? routeSketchSpanForDistance(opts.state.distanceToNextStepM)
   const mPerPx = spanM / width
-  // '현재 위치~다음 회전'이 한 화면에 들어오도록 두 지점의 중간을 화면 중심으로 잡는다.
+  const legacy = opts.legacyMidpointCenter === true
+  // v1.1.2 (E-70) — 롤백일 때만 v1.1.1 의 '현재 위치~다음 회전' 중간 중심을 쓴다. 기본은 self(opts.center) 기준.
   const nextLoc = opts.state.nextStep?.location
-  const viewCenter = nextLoc
+  const viewCenter = legacy && nextLoc
     ? { lat: (opts.center.lat + nextLoc[1]) / 2, lon: (opts.center.lon + nextLoc[0]) / 2 }
     : { lat: opts.center.lat, lon: opts.center.lon }
   const ky = 110540
   const kx = Math.cos((viewCenter.lat * Math.PI) / 180) * 111320
   const hasHeading = opts.headingDeg != null && Number.isFinite(opts.headingDeg)
   const theta = hasHeading ? ((opts.headingDeg as number) * Math.PI) / 180 : null
-  const cx = width / 2
-  const cy = height / 2
+  // 회전축 = 앵커 — 새 동작에서는 self 가 정확히 (ax, ay) 에 고정된다. 롤백은 (width/2, height/2).
+  const anchorRatioRaw = opts.anchorYRatio != null && Number.isFinite(opts.anchorYRatio)
+    ? (opts.anchorYRatio as number)
+    : ROUTE_SKETCH_ANCHOR_DEFAULT_RATIO
+  const anchorRatio = Math.max(0.5, anchorRatioRaw)
+  const ax = width / 2
+  const ay = legacy ? height / 2 : height * anchorRatio
   const proj = (lat: number, lon: number): [number, number] => {
-    let x = cx + ((lon - viewCenter.lon) * kx) / mPerPx
-    let y = cy - ((lat - viewCenter.lat) * ky) / mPerPx
+    // self 기준 동쪽·북쪽 오프셋(m) → 앵커 (ax, ay) 에 배치 → heading 반대(−θ)로 회전
+    const eastM = (lon - viewCenter.lon) * kx
+    const northM = (lat - viewCenter.lat) * ky
+    let x = ax + eastM / mPerPx
+    let y = ay - northM / mPerPx
     if (theta != null) {
-      const dx = x - cx
-      const dy = y - cy
+      const dx = x - ax
+      const dy = y - ay
       const r = Math.hypot(dx, dy)
       const b = Math.atan2(dx, -dy) - theta
-      x = cx + r * Math.sin(b)
-      y = cy - r * Math.cos(b)
+      x = ax + r * Math.sin(b)
+      y = ay - r * Math.cos(b)
     }
     return [Math.round(x * 10) / 10, Math.round(y * 10) / 10]
   }

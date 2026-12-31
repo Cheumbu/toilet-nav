@@ -194,6 +194,11 @@ export interface SketchAnchor {
   roadTag: string
   /** v0.8.0 — 상단 반전 띠 배너 문구(없으면 미표시). 바뀌면 약도를 다시 기준한다 */
   bannerText?: string
+  /**
+   * v1.1.2 (E-70) — 카메라 앵커 단계(0 = 가운데 0.5 · 1 = 0.6 · 2 = 0.7). 없으면 0 과 같다(기존 키·기준 유지).
+   * 단계가 바뀌면 약도를 다시 기준하고(needsReanchor), 약도 키에 단계를 붙여 다음 전송 기회에 새 프레임이 나가게 한다.
+   */
+  cameraStage?: number
 }
 
 // --------------------------------------------------------------------------- v1.1.0 P0-7 blePriorityV1 — BLE 우선순위(latest-wins) 큐
@@ -596,6 +601,7 @@ export class RenderScheduler {
     if (prev.roadTag !== cur.roadTag) return true
     if (prev.arrived !== cur.arrived || prev.offRoute !== cur.offRoute) return true
     if ((prev.bannerText ?? '') !== (cur.bannerText ?? '')) return true
+    if ((prev.cameraStage ?? 0) !== (cur.cameraStage ?? 0)) return true
     if (cur.modal === 'route' && prev.nextStepIndex !== cur.nextStepIndex) return true
     if (headingBasisChanged(prev.headingDeg, cur.headingDeg)) return true
     if (angleDelta(prev.headingDeg, cur.headingDeg) >= this.intervals.sketchRotateDeg) return true
@@ -652,6 +658,8 @@ export class RenderScheduler {
       anchor.roadTag,
       // v0.8.0 — 배너 문구가 있을 때만 덱붙인다(기존 10토큰 키 유지)
       ...(anchor.bannerText ? [anchor.bannerText] : []),
+      // v1.1.2 (E-70) — 카메라 앵커 단계가 0(가운데)일 때는 붙이지 않는다(기존 키 형태 유지). 0.6/0.7 일 때만 `c1`/`c2`
+      ...((anchor.cameraStage ?? 0) > 0 ? [`c${anchor.cameraStage}`] : []),
     ].join('|')
   }
 
@@ -671,7 +679,9 @@ export class RenderScheduler {
   /** 기존 도로 데이터가 새 화면 영역을 덮는가 — 커버리지 기준 재사용 판정(셀 경계 흔들림 없이 중심 거리로 판정) */
   roadCovers(loaded: RoadCoverage | null, lat: number, lon: number, viewSpanM: number, dataTag: string): boolean {
     if (!loaded) return false
-    if (loaded.spanM !== viewSpanM) return false
+    // v1.1.2 (E-70) — 넓은 폭(spanM)으로 이미 받아 둔 도로선은 더 좁아진 화면에도 그대로 재사용한다(앵커 단계 축척 변화 등).
+    //  좁은 폭을 더 넓은 화면에 쓰는 것은 종전대로 불가(false).
+    if (loaded.spanM < viewSpanM) return false
     if (!loaded.key.startsWith(`${dataTag}:`)) return false
     const reuseRadius = Math.max(0, (loaded.fetchSpanM - viewSpanM) / 2)
     return haversineM(loaded.lat, loaded.lon, lat, lon) <= reuseRadius

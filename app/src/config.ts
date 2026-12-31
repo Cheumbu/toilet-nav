@@ -293,6 +293,10 @@ export interface FeatureFlags {
   sketchLookAheadV1: boolean
   /** P1-5 회전 12~15초 전 다음 회전 약도 선제 렌더. **기본 OFF** */
   sketchPreRenderV1: boolean
+
+  // ------------------------------------------------------------------ v1.1.2 E-70 Camera Anchor Hybrid
+  /** v1.1.2 — 경로 약도 카메라 앵커(첫 프레임 가운데 → 신뢰 이동 뒤 단계적으로 0.7 전방 앵커 · 회전축 self). false → v1.1.1 중간 중심 동작. `sketchLookAheadV1` 과 조합하지 않는다 */
+  routeCameraAnchorV1: boolean
 }
 export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   largeArrow: true,
@@ -332,6 +336,8 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   speedHeadingFusionV1: false,
   sketchLookAheadV1: false,
   sketchPreRenderV1: false,
+  // v1.1.2 E-70 — 기본 ON(롤백 플래그)
+  routeCameraAnchorV1: true,
 }
 
 /** Arrival thresholds — never claims "at the entrance"; shows "Arrived · look around" */
@@ -343,7 +349,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '1.1.1'
+export const APP_VERSION = '1.1.2'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -870,3 +876,31 @@ export const SKETCH_PRERENDER_SOON_SEC = 15
 export const SKETCH_PRERENDER_LATE_SEC = 12
 /** 회전 2~3초 전 전체 약도 억제(P1) */
 export const SKETCH_PRERENDER_BLOCK_SEC = 3
+
+// =========================================================================== v1.1.2 E-70 Camera Anchor Hybrid
+/** 첫 프레임·정지·도착의 가운데 앵커 비율 — self = (144, 72) */
+export const ROUTE_CAMERA_ANCHOR_CENTER_RATIO = 0.5
+/** 이동 중 전방 앵커 비율 — self = (144, 100.8). 아래 43.2px, 전방 여유 +48% */
+export const ROUTE_CAMERA_ANCHOR_FORWARD_RATIO = 0.7
+/** 단계 간격(비율) — 144px × 0.1 = 프레임당 최대 14.4px */
+export const ROUTE_CAMERA_ANCHOR_STEP_RATIO = 0.1
+/** 단계 수 — 0.5 → 0.6 → 0.7 (두 단계) */
+export const ROUTE_CAMERA_ANCHOR_STAGE_MAX = 2
+/** 전방 전환에 필요한 신뢰 이동 시간(ms) */
+export const ROUTE_CAMERA_ANCHOR_MOVE_MIN_MS = 2000
+/** 전방 전환에 필요한 변위(m) */
+export const ROUTE_CAMERA_ANCHOR_MOVE_MIN_M = 3
+/** 전방 전환에 필요한 최소 속도(m/s) */
+export const ROUTE_CAMERA_ANCHOR_MOVE_MIN_MPS = 0.6
+/** 정지 판정 속도(m/s) — 이하가 짧게(≈2초) 유지돼도 앵커 유지 */
+export const ROUTE_CAMERA_ANCHOR_STOP_MPS = 0.3
+/** 짧은 정지 창(ms) — 신호등 정도의 정지(2~15초)는 앵커를 유지한다 */
+export const ROUTE_CAMERA_ANCHOR_SHORT_STOP_MS = 2000
+/** 장시간 정지(ms) — 이 이상 ≤0.3 m/s 면 가운데 앵커로 복귀 */
+export const ROUTE_CAMERA_ANCHOR_LONG_STOP_MS = 15000
+/** self-앵커 최소 축척 계산의 상단 안전 여백(px) — 다음 회전 링·표식이 들어갈 자리 */
+export const ROUTE_SKETCH_ANCHOR_TOP_PX = 12
+/** 상단 이탈 배너가 있을 때의 상단 안전 여백(px) — 배너 24px + 여유 9px */
+export const ROUTE_SKETCH_ANCHOR_BANNER_TOP_PX = 33
+/** self-앵커 최소 축척의 올림 단위(m) */
+export const ROUTE_SKETCH_ANCHOR_SPAN_STEP_M = 50
