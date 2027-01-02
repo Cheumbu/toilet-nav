@@ -244,6 +244,15 @@ export const ko: Record<MessageKey, string> = {
   pocketScreenOffDelay: '화면이 꺼져 안내 지연',
   mapDelayedLine: '지도 일시 지연 · {n}초',
   // v1.4.0 FlowDepth Adaptive 2.0 — 첫 화면 준비 상태 · 짧은 모드 배지(실제 렌더러 기준)
+  // v1.4.1 통합 안정성 패치 — 지도 준비 5초 초과 · 명시 종료 메뉴 · 루트 더블탭 정책 v3 힌트
+  mapNoRoad: '도로 지도 없음',
+  menuExit: '앱 종료',
+  hintListV3: '탭: 열기 · 길게: 메뉴',
+  hintLoadingV3: '길게: 메뉴',
+  noNearbySubV3: '탭: 5km까지 검색 · 길게: 메뉴',
+  noNearbyAllSubV3: '탭: 다시 시도 · 길게: 메뉴',
+  locationUnavailableSubV3: '탭: 다시 시도 · 길게: 메뉴',
+  loadErrorSubV3: '탭: 다시 시도 · 길게: 메뉴',
   mapPreparing: '지도 준비 중…',
   modeBadge3d: '2.5D',
   modeBadgeFlat: '평면',

@@ -243,6 +243,15 @@ export const zhHans: Record<MessageKey, string> = {
   pocketScreenOffDelay: '息屏中，指引延迟',
   mapDelayedLine: '地图暂时延迟 · {n}秒',
   // v1.4.0 FlowDepth Adaptive 2.0 — 首屏准备状态 · 简短模式徽标
+  // v1.4.1 통합 안정성 패치 — 지도 준비 5초 초과 · 명시 종료 메뉴 · 루트 더블탭 정책 v3 힌트
+  mapNoRoad: '无道路地图',
+  menuExit: '退出应用',
+  hintListV3: '点按: 打开 · 长按: 菜单',
+  hintLoadingV3: '长按: 菜单',
+  noNearbySubV3: '点按: 搜索5公里 · 长按: 菜单',
+  noNearbyAllSubV3: '点按: 重试 · 长按: 菜单',
+  locationUnavailableSubV3: '点按: 重试 · 长按: 菜单',
+  loadErrorSubV3: '点按: 重试 · 长按: 菜单',
   mapPreparing: '地图准备中…',
   modeBadge3d: '2.5D',
   modeBadgeFlat: '平面',

@@ -82,6 +82,7 @@ describe('v0.5.2 로딩 화면 안내 2줄 — ko/en/ja/zh-Hans/zh-Hant 확정 �
         bridge: fakeBridge(),
         lang,
         loadFacilities: async () => ({ facilities: [], region: null }),
+        flags: { inputReliabilityV3: false },
       })
       const spec = plugin.buildSpec()
       expect(spec.kind).toBe('loading')

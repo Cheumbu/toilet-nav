@@ -168,6 +168,8 @@ async function setup(opts: SetupOpts = {}) {
     imageMinIntervalMs: 0,
     routingSettings: store,
     routingManager: manager,
+    // v1.4.1 — 이 파일은 제스처 계약 v1(루트 더블탭=종료 확인·옛 힌트)을 고정한다 → v1.4.1 정책 롤백
+    flags: { inputReliabilityV3: false },
   })
   await plugin.start()
   await sleep(5)

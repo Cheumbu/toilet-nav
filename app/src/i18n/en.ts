@@ -241,6 +241,15 @@ export const en = {
   pocketScreenOffDelay: 'Screen off · guidance delayed',
   mapDelayedLine: 'Map delayed · {n}s',
   // v1.4.0 FlowDepth Adaptive 2.0 — 첫 화면 준비 상태 · 짧은 모드 배지(실제 렌더러 기준)
+  // v1.4.1 통합 안정성 패치 — 지도 준비 5초 초과 · 명시 종료 메뉴 · 루트 더블탭 정책 v3 힌트
+  mapNoRoad: 'No road map',
+  menuExit: 'Exit app',
+  hintListV3: 'Tap: open · Hold: menu',
+  hintLoadingV3: 'Hold: menu',
+  noNearbySubV3: 'Tap: search within 5 km · Hold: menu',
+  noNearbyAllSubV3: 'Tap: try again · Hold: menu',
+  locationUnavailableSubV3: 'Tap: try again · Hold: menu',
+  loadErrorSubV3: 'Tap: try again · Hold: menu',
   mapPreparing: 'Preparing map…',
   modeBadge3d: '2.5D',
   modeBadgeFlat: 'Flat',

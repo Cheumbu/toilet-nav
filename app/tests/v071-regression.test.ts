@@ -136,6 +136,8 @@ async function setup(opts: SetupOpts = {}) {
     loadRoadLines: async () => (opts.roads === undefined ? ROADS : opts.roads),
     lang: opts.lang ?? 'ko', now, unlockDelayMs: 1, imageMinIntervalMs: 0,
     routingSettings: store, routingManager: manager,
+    // v1.4.1 — v1.4.0 잠금·탭 가드 계약 고정
+    flags: { inputReliabilityV3: false },
     ...(opts.moveLocationPollMs != null ? { moveLocationPollMs: opts.moveLocationPollMs } : {}),
     ...(opts.showLoadingNotice ? { showLoadingNotice: opts.showLoadingNotice } : {}),
   })
@@ -212,6 +214,7 @@ describe('v0.7.1 F-02 — accuracy 결측(unknown) 안전 정책 · near 역설 
       loadRoadLines: async () => null,
       lang: 'ko', now: () => new Date(nowMs), unlockDelayMs: 1, imageMinIntervalMs: 0,
       routingSettings: store,
+      flags: { inputReliabilityV3: false },
     })
     await plugin.start()
     await sleep(5)
@@ -610,6 +613,7 @@ describe('v0.7.1 F-01 — 요청 취소 ↔ 이동 세션 수명 분리', () => 
       loadRoadLines: async () => ROADS,
       lang: 'ko', now: () => new Date(nowMs), unlockDelayMs: 1, imageMinIntervalMs: 0,
       routingSettings: store, routingManager: manager,
+      flags: { inputReliabilityV3: false },
     })
     await plugin.start()
     await sleep(5)

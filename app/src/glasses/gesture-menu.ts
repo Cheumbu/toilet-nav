@@ -27,11 +27,12 @@ export type ToiletMenuAction =
   | 'keyHelp' // 키 설정 안내 (이동 직선·키 없음)
   | 'switchCloser' // v1.0.0(#14) — 더 가까운 화장실로 전환(확인 후 · API 0)
   | 'confirmArrival' // v1.0.0(#12) — 도착 확인(사용자 확인으로 도착 확정)
+  | 'exit' // v1.4.1(K4 gesturePolicyV3) — 앱 종료(루트 화면 명시 메뉴 → OS 종료 확인)
 
 export type ToiletMenuState =
-  | { kind: 'loading' }
-  | { kind: 'message'; expanded: boolean }
-  | { kind: 'list'; expanded: boolean }
+  | { kind: 'loading'; exitItem?: boolean }
+  | { kind: 'message'; expanded: boolean; exitItem?: boolean }
+  | { kind: 'list'; expanded: boolean; exitItem?: boolean }
   | { kind: 'detail' }
   | { kind: 'move-straight'; hasKey: boolean; closer?: boolean; near?: boolean }
   | { kind: 'move-fallback' }
@@ -53,14 +54,18 @@ export function contextMenuFor(state: ToiletMenuState): ToiletMenuItem[] {
   switch (state.kind) {
     case 'loading':
       items = [{ action: 'refresh', labelKey: 'menuRefresh' }]
+      // v1.4.1(K4) — gesturePolicyV3: 루트 더블탭 종료 확인 대신 명시 메뉴 `앱 종료`
+      if (state.exitItem) items.push({ action: 'exit', labelKey: 'menuExit' })
       break
     case 'message':
       items = [{ action: 'retry', labelKey: 'menuRetry' }]
       if (!state.expanded) items.push({ action: 'expand', labelKey: 'menuExpand' })
+      if (state.exitItem) items.push({ action: 'exit', labelKey: 'menuExit' })
       break
     case 'list':
       items = [{ action: 'refresh', labelKey: 'menuRefresh' }]
       if (!state.expanded) items.push({ action: 'expand', labelKey: 'menuExpand' })
+      if (state.exitItem) items.push({ action: 'exit', labelKey: 'menuExit' })
       break
     case 'detail':
       items = [

@@ -180,7 +180,7 @@ async function setup(opts: SetupOpts = {}) {
     now,
     unlockDelayMs: 1,
     imageMinIntervalMs: 0,
-    flags: opts.flags,
+    flags: { inputReliabilityV3: false, ...(opts.flags ?? {}) },
     routingSettings: store,
     routingManager: manager,
   })

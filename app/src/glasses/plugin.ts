@@ -39,6 +39,7 @@ import {
   TextContainerUpgrade,
 } from '@evenrealities/even_hub_sdk'
 import {
+  ACTION_LOCK_MS,
   COMPASS_ENGINE_MIN_INTERVAL_MS,
   COMPASS_MAX_AUTO_RETRIES,
   COMPASS_PROMPT_STORAGE_KEY,
@@ -47,11 +48,16 @@ import {
   DIAL_HEIGHT,
   DIAL_IMAGE_BYTES,
   DIAL_WIDTH,
+  DOUBLE_TAP_GUARD_MS,
   EST_STALE_MS,
+  EXIT_DIALOG_WATCHDOG_MS,
+  EXIT_REQUEST_TIMEOUT_MS,
+  EXIT_SAFETY_WATCHDOG_MS,
   EXPANDED_SEARCH_RADIUS_M,
   HEADING_RECOVER_FIXES,
   HEADING_REDRAW_DEG,
   IMAGE_MIN_INTERVAL_MS,
+  INPUT_QUEUE_TTL_MS,
   LAST_FIX_MAX_AGE_MS,
   LAST_FIX_STALE_MS,
   LEGACY_RENDER_SKETCH_MAX_WAIT_MS,
@@ -74,6 +80,8 @@ import {
   LOC_POLL_INTERVAL_MS,
   LOC_PUSH_DEGRADED_GAP_MS,
   MAP_POLICY,
+  MAP_PREPARE_TEXT_AFTER_MS,
+  MAP_PREPARE_LIMIT_MS,
   MOVE_LIVE_BUCKET_FAR_M,
   MOVE_LIVE_BUCKET_NEAR_M,
   MOVE_LIVE_NEAR_THRESHOLD_M,
@@ -89,6 +97,7 @@ import {
   RENDER_RETRY_DELAY_MS,
   RENDER_SKETCH_MIN_MS,
   RENDER_SKETCH_MOVE_M,
+  ROAD_FAILURE_TTL_MS,
   ROUTE_CAMERA_ANCHOR_CENTER_RATIO,
   ROUTE_NOTICE_MS,
   ROUTE_V2_DAILY_AUTO_CAP,
@@ -181,7 +190,7 @@ import {
   straightRequestingStateLines,
   type RouteNoticeKind,
 } from './route-view.ts'
-import { renderSketchGray4 } from './sketch.ts'
+import { labelFallbackStats, renderSketchGray4, setLabelPolicy } from './sketch.ts'
 import { effectiveFlowDepthRendererKind, isBlankPixels, renderFlowDepthFrame, renderMinimalFrame, type FlowDepthFrame } from './flow-depth.ts'
 import {
   FlowDepthModeMachine,
@@ -639,6 +648,20 @@ export function toSdkPage(spec: PageSpec) {
   }
 }
 
+/**
+ * v1.4.1(K3 screenCommitV2) — 실제 SDK 적용에 성공한 화면 스냅샷(단일 원자 커밋).
+ *  · lastSpec · displayedEntries · view 를 개별 상태로 두지 않고 이 하나로 묶는다.
+ *  · 입력 해석은 항상 이 스냅샷(기기에 실제로 그려진 화면)을 기준으로 한다.
+ *  · 새 화면 생성 중·적용 실패 시에는 직전 스냅샷을 보존한다.
+ */
+export interface CommittedScreen {
+  screenId: number
+  pageEpoch: number
+  kind: PageSpec['kind']
+  spec: PageSpec
+  entries: ReadonlyArray<NearbyFacility<DisplayFacility>>
+}
+
 interface ImageTask {
   id: number
   name: string
@@ -659,6 +682,8 @@ interface ImageTask {
   journeyId?: number
   /** v1.1.2 (E-70) — 실제 경로 약도 모델 프레임인가(방향 보기 카드·직선 약도는 false). 전송 성공 뒤 카메라 앵커 단계를 한 단계 진행한다 */
   sketchFrame?: boolean
+  /** v1.4.1(B5 badgeActualFrameV1) — 이 약도 프레임을 실제로 그린 렌더러(전송 성공 뒤 모드 배지 근거) */
+  rendererKind?: 'F2' | 'E' | 'ORIGINAL' | null
 }
 
 function pixelsLookValid(px: Uint8Array, w: number, h: number): boolean {
@@ -830,6 +855,49 @@ export class ToiletGlassesPlugin {
 
   // v0.5.4 BUG-10 — 화면에 실제로 그린 목록 스냅샷(탭 인덱스와 화면 일치)
   private displayedEntries: Array<NearbyFacility<DisplayFacility>> = []
+  /** v1.4.1(K3 screenCommitV2) — 실제 SDK 적용에 성공한 화면 스냅샷(단일 원자 커밋) */
+  private committedScreen: CommittedScreen | null = null
+  private screenSeq = 0
+
+  // --------------------------------------------------------------------------- v1.4.1(K2) 종료 전용 상태 머신
+  /** 종료 요청 세대 — 늘면 이전 세대의 늦은 이벤트는 무시한다 */
+  private exitGeneration = 0
+  private exitRequestedAt = 0
+  private exitDialogSeen = false
+  private exitDialogSeenAt = 0
+  private exitConfirmSeen = false
+  private exitRequestTimer: ReturnType<typeof setTimeout> | null = null
+  private exitDialogTimer: ReturnType<typeof setTimeout> | null = null
+
+  // --------------------------------------------------------------------------- v1.4.1(B1·B2·K4) 동작별 실행 잠금 · 보류 입력 1건 · 더블탭 가드
+  /** 화면 전환(openDetail·goBack·openMove·performQuickSwitch) 진행 중이면 > 0 — 이 창의 입력은 새 화면에 적용하지 않는다(B8) */
+  private transitionInFlight = 0
+  /** 동작별 실행 잠금(이름 → 만료 시각 ms). 전역 400ms 시간 잠금 대신 쓴다 */
+  private actionLocks = new Map<string, number>()
+  /** 화면 세대 종속 보류 입력 최대 1건 — TTL·화면 세대가 다르면 재실행하지 않고 버린다(C1) */
+  private queuedInput: { event: any; pageEpoch: number; expiresAt: number } | null = null
+  /** 탭으로 화면이 바뀐 직후 더블탭을 무시하는 시각(ms) — B2 */
+  private tapGuardUntil = 0
+  /** v1.4.1(C10) — lockFor 세대 토큰(이전 타이머가 새 잠금을 해제하지 못하게) */
+  private lockSeq = 0
+
+  // --------------------------------------------------------------------------- v1.4.1(B3·C11) 지도 준비 단계 · 도로 실패 캐시
+  /** 지도 준비 상태가 시작된 시각(ms) — 0 이면 준비 아님 */
+  private mapPrepSince = 0
+  private initWatchdogGen = 0
+  private initWatchdogTimers: Array<ReturnType<typeof setTimeout>> = []
+  /** v1.4.1(C11) — 도로선 실패('D') 캐시를 정상 커버리지와 분리한 기록 + TTL */
+  private roadFailure: { lat: number; lon: number; spanM: number; fetchSpanM: number; key: string; failedAt: number } | null = null
+
+  // --------------------------------------------------------------------------- v1.4.1(B4·B5·B6) 약도 프레임 세대 · 실제 전송 렌더러 · 출발 재기준
+  /** v1.4.1(B4 tripFrameIsolationV2) — 완성 이미지 캐시의 여정·목적지·프레임 세대 스코프 */
+  private lastValidSketchMeta: { tripEpoch: number; facilityId: string | null; pageEpoch: number; frameGen: number; sizeKey: string } | null = null
+  private sketchFrameGen = 0
+  /** v1.4.1(B5 badgeActualFrameV1) — 실제 전송된 약도 프레임의 렌더러와 화면 세대 */
+  private lastSentRendererKind: 'F2' | 'E' | 'ORIGINAL' | null = null
+  private lastSentRendererPageEpoch = -1
+  /** v1.4.1(B6 departureReanchorV1) — 출발 감지 시 다음 기준점 계산을 강제 재기준으로 */
+  private sketchDepartureReanchor = false
 
   private started = false
   /** v1.1.0 — stop() 뒤에는 안내 비활성으로 본다 */
@@ -996,6 +1064,8 @@ export class ToiletGlassesPlugin {
     this.staleRetryRequestMs = Math.max(1, lf.retryRequestMs ?? STALE_RETRY_REQUEST_MS)
     this.staleProbeTimeoutMs = Math.max(1, lf.probeTimeoutMs ?? STALE_PROBE_TIMEOUT_MS)
     this.flags = { ...DEFAULT_FEATURE_FLAGS, ...(deps.flags ?? {}) }
+    // v1.4.1(K1) — 라벨 로케일 정책(마스터 inputReliabilityV3 + mapLabelLocaleV2 · labelFontKoExpandV1)
+    setLabelPolicy({ localeV2: this.v141('mapLabelLocaleV2'), koExpand: this.v141('labelFontKoExpandV1') })
     // v1.2.0 — 적응형 2.5D 상태 머신 초기 활성 상태(최상위 플래그 · 폰 토글)
     // v1.3.2(flowDepthHysteresis) — 비대칭 최소 체류 8초 + 이탈 배너 해제 5초 유예(롤백이면 v1.3.1 3초 · 유예 없음)
     this.flowDepthMachine = new FlowDepthModeMachine({
@@ -1543,6 +1613,12 @@ export class ToiletGlassesPlugin {
     // v1.4.0 — 준비 상태·모드 배지 진단(화면 표시는 moveSpec 이 같은 헬퍼로 직접 문구를 만든다)
     this.diag.flowDepthMapState = this.flowDepthMapPreparing() ? 'INITIALIZING' : 'READY'
     this.diag.flowDepthBadge = this.flowDepthBadgeText()
+    // v1.4.1 — 지도 준비 단계 · 라벨 글리프 폴백 진단(메모리만)
+    this.diag.mapReadiness = this.mapReadinessPhase()
+    const ls = labelFallbackStats()
+    this.diag.labelFallbackUnsupported = ls.unsupported
+    this.diag.labelFallbackAlt = ls.altUsed
+    this.diag.labelFallbackLast = ls.lastUnsupported
     if (!this.deps.onDiag) return
     try {
       this.deps.onDiag({ ...this.diag, errors: [...this.diag.errors] })
@@ -2226,6 +2302,11 @@ export class ToiletGlassesPlugin {
     this.clearStaleMode()
     this.source.dispose()
     this.exitPending = false
+    this.clearExitTimers()
+    this.resetMapReadiness()
+    this.transitionInFlight = 0
+    this.queuedInput = null
+    this.actionLocks.clear()
     this.pendingImages.clear()
     this.viewSwitchUrgent = false
     this.userActionRender = false
@@ -2247,14 +2328,7 @@ export class ToiletGlassesPlugin {
     void this.bridge.stopAppLocationUpdates?.().catch(() => false)
   }
 
-  private lockFor(delayMs: number = this.unlockDelayMs): void {
-    this.locked = true
-    if (this.unlockTimer) clearTimeout(this.unlockTimer)
-    this.unlockTimer = setTimeout(() => {
-      this.unlockTimer = null
-      this.locked = false
-    }, delayMs)
-  }
+  // lockFor 는 v1.4.1 §v141 헬퍼로 이동(C10 세대 토큰 + lockQueueV1 전역 잠금 폐지)
 
   /** 데이터 단계 진단 값 갱신(폰 진단 화면) — v0.5.4 UX-10 진단 문구도 화면 언어를 따른다 */
   private noteDataResult(res: LoadedFacilities, radiusM: number): void {
@@ -2408,7 +2482,7 @@ export class ToiletGlassesPlugin {
     return this.flags.sketchStabilityV2 !== false && (this.flags as unknown as Record<string, boolean>)[key] !== false
   }
 
-  /** v1.3.2 — 스케줄러에 넘기는 항목별 롤백 플래그 묶음 */
+  /** v1.4.1 — 스케줄러에 넘기는 항목별 롤백 플래그 묶음 */
   private sketchStabilityFlags(): Partial<SketchStabilityFlags> {
     return {
       master: this.flags.sketchStabilityV2 !== false,
@@ -2416,6 +2490,129 @@ export class ToiletGlassesPlugin {
       urgentBudgetReserved: this.flags.urgentBudgetReserved !== false,
       adaptiveSketchInterval: this.adaptiveSketchIntervalEffective,
     }
+  }
+
+  // ------------------------------------------------------------------------- v1.4.1 통합 안정성 패치
+  /** v1.4.1 — 마스터(inputReliabilityV3) AND 항목별 롤백 플래그. 항목 OFF → 그 항목만 v1.4.0 동작 */
+  private v141(key: keyof FeatureFlags & string): boolean {
+    return this.flags.inputReliabilityV3 !== false && (this.flags as unknown as Record<string, boolean>)[key] !== false
+  }
+
+  /** v1.4.1(C10) — 기존 lockFor 타이머 취소 + 세대 토큰 확인(이전 타이머가 새 잠금을 풀지 못한다) */
+  private lockFor(delayMs: number = this.unlockDelayMs): void {
+    // v1.4.1(B1 lockQueueV1) — 전역 400ms 시간 잠금 폐지: 동작별 실행 잠금(actionLocks)·화면 전환 잠금을 쓴다
+    if (this.v141('lockQueueV1')) {
+      this.locked = false
+      return
+    }
+    this.locked = true
+    const token = ++this.lockSeq
+    if (this.unlockTimer) clearTimeout(this.unlockTimer)
+    this.unlockTimer = setTimeout(() => {
+      if (token !== this.lockSeq) return
+      this.unlockTimer = null
+      this.locked = false
+    }, delayMs)
+  }
+
+  /** v1.4.1(B1) — 동작별 실행 잠금(이름·유지 시간). 기존 타이머 경쟁 없이 만료 시각만 기록한다 */
+  private lockAction(name: string, ms: number = ACTION_LOCK_MS): void {
+    this.actionLocks.set(name, Math.max(this.actionLocks.get(name) ?? 0, this.now().getTime() + ms))
+  }
+
+  /** v1.4.1(B1) — 동작별 실행 잠금이 걸려 있는가 */
+  private actionLocked(name: string): boolean {
+    const until = this.actionLocks.get(name)
+    if (until == null) return false
+    if (this.now().getTime() < until) return true
+    this.actionLocks.delete(name)
+    return false
+  }
+
+  /** v1.4.1(B1) — 화면 전환 중 입력을 화면 세대 종속 최대 1건만 잠시 보관한다(재실행은 같은 세대·TTL 안에서만) */
+  private queueInput(event: any): void {
+    if (!this.v141('lockQueueV1')) return
+    if (event == null) return
+    this.queuedInput = { event, pageEpoch: this.pageEpoch, expiresAt: this.now().getTime() + INPUT_QUEUE_TTL_MS }
+  }
+
+  /** 전환 종료 뒤 보류 입력 1건을 확인한다 — 화면 세대가 바뀌었거나 TTL 이 지났으면 재실행하지 않고 버린다(C1) */
+  private flushQueuedInput(): void {
+    const q = this.queuedInput
+    if (!q) return
+    if (this.transitionInFlight > 0) return
+    this.queuedInput = null
+    if (this.now().getTime() > q.expiresAt) return
+    if (q.pageEpoch !== this.pageEpoch) return
+    void this.handleEvent(q.event).catch((e) => this.recordError('handleEvent', e))
+  }
+
+  /** v1.4.1 — 화면 전환 진입/종료 표시(중첩 대비 카운터) */
+  private beginTransition(): void {
+    this.transitionInFlight++
+  }
+
+  private endTransition(): void {
+    this.transitionInFlight = Math.max(0, this.transitionInFlight - 1)
+    if (this.transitionInFlight === 0) this.flushQueuedInput()
+  }
+
+  /** v1.4.1(B2 doubleTapGuardV1) — 방금 탭으로 화면이 바뀌었으면 이 시간 동안 더블탭을 무시한다 */
+  private armTapGuard(): void {
+    if (this.v141('doubleTapGuardV1')) this.tapGuardUntil = this.now().getTime() + DOUBLE_TAP_GUARD_MS
+  }
+
+  private tapGuarded(): boolean {
+    return this.v141('doubleTapGuardV1') && this.now().getTime() < this.tapGuardUntil
+  }
+
+  /** v1.4.1(K3) — 실제 적용에 성공한 화면을 한 번에 커밋한다(lastSpec · displayedEntries · CommittedScreen) */
+  private commitAppliedScreen(spec: PageSpec, opts: { entries?: ReadonlyArray<NearbyFacility<DisplayFacility>> } = {}): void {
+    const entries = opts.entries ?? (spec.kind === 'list' ? spec.listEntries ?? [] : this.committedScreen?.entries ?? [])
+    this.lastSpec = spec
+    if (spec.kind === 'list') this.displayedEntries = (spec.listEntries ?? []) as Array<NearbyFacility<DisplayFacility>>
+    this.committedScreen = {
+      screenId: ++this.screenSeq,
+      pageEpoch: spec.pageEpoch ?? this.pageEpoch,
+      kind: spec.kind,
+      spec,
+      entries,
+    }
+  }
+
+  /** 적용 실패·미상 — 기기 화면과 내부 스냅샷을 끊는다 */
+  private clearAppliedScreen(): void {
+    this.lastSpec = null
+    this.committedScreen = null
+  }
+
+  /** v1.4.1(K3/B4) — 완성 이미지 캐시를 비운다(여정·목적지·화면 전환 시 이전 약도 잔상 금지). 롤백(둘 다 OFF)이면 v1.4.0 처치 유지 */
+  private invalidateSketchFrameCache(): void {
+    if (!this.v141('tripFrameIsolationV2') && !this.v141('sketchSessionScopeV1')) return
+    this.lastValidSketchRaw = null
+    this.lastValidSketchSize = ''
+    this.lastValidSketchMeta = null
+    this.sketchFrameGen++
+    if (this.mapDelayedSince !== 0) {
+      this.mapDelayedSince = 0
+      this.diag.mapDelayed = false
+    }
+  }
+
+  /** v1.4.1(B4) — 이전 정상 프레임을 지금 화면에 재사용해도 되는가(여정 ID · 목적지 ID · 프레임 세대 모두 일치) */
+  private sketchFrameCacheReusable(sizeKey: string): boolean {
+    if (!this.lastValidSketchRaw || this.lastValidSketchRaw.length === 0) return false
+    if (!this.v141('tripFrameIsolationV2') && !this.v141('sketchSessionScopeV1')) {
+      return this.lastValidSketchSize === sizeKey
+    }
+    const m = this.lastValidSketchMeta
+    if (!m) return false
+    if (m.sizeKey !== sizeKey) return false
+    if (m.tripEpoch !== this.tripEpoch) return false
+    if (m.facilityId !== (this.selectedFacility?.id ?? null)) return false
+    if (m.pageEpoch !== this.pageEpoch) return false
+    if (m.frameGen !== this.sketchFrameGen) return false
+    return true
   }
 
   // ------------------------------------------------------------------------- v1.2.0 G2 FlowDepth Adaptive (F2, k=0.40)
@@ -2462,12 +2659,10 @@ export class ToiletGlassesPlugin {
   }
 
   /**
-   * v1.4.0(flowDepthInitialReadyV2) — 이동 화면 첫 프레임 준비 상태(INITIALIZING).
+   * v1.4.0(flowDepthInitialReadyV2) — 이동 화면 첫 프레임 준비 조건(시간 제한 없음).
    *  · 도로 데이터가 아직 없고(스케치 dots) 도로 요청이 진행 중이며 캐시된 도로선도 없을 때만 true.
-   *  · 이 동안 dots 빈 프레임(비검정 6.2%)을 보내지 않고, 직전 정상 프레임이 있으면 유지하며, 없으면 본문에 `지도 준비 중…`을 띄운다.
-   *  · 도로 도착(roadPendingKey 해제 → 스케치 roads 모델) 뒤 다음 예약 프레임에서 F2(안전 조건 시 E)를 그린다.
    */
-  private flowDepthMapPreparing(): boolean {
+  private flowDepthPreparingBase(): boolean {
     if (this.view !== 'move') return false
     if (!this.flowDepthActive()) return false
     if (!this.flowDepthV2Flag('flowDepthInitialReadyV2')) return false
@@ -2477,11 +2672,91 @@ export class ToiletGlassesPlugin {
     return true
   }
 
-  /** v1.4.0 — 실제 렌더러 기준의 아주 짧은 모드 배지 문구(`2.5D` / `평면` 등). 플래그 OFF 면 null */
+  /** v1.4.1(B3) — 지도 준비 경과 시간(ms). 준비 상태가 아니면 0 */
+  private mapPrepElapsedMs(): number {
+    if (this.mapPrepSince === 0) return 0
+    return Math.max(0, this.now().getTime() - this.mapPrepSince)
+  }
+
+  /** v1.4.1(B3 initWatchdogV1) — 준비 상태 진입 시 1.5초·5초 경계에서 다시 그리기를 예약한다 */
+  private armInitWatchdogs(): void {
+    if (!this.v141('mapReadinessV3') || !this.v141('initWatchdogV1')) return
+    const gen = ++this.initWatchdogGen
+    for (const t of this.initWatchdogTimers) clearTimeout(t)
+    this.initWatchdogTimers = []
+    if (this.mapPrepSince === 0) return
+    const start = this.mapPrepSince
+    const schedule = (atMs: number): void => {
+      const wait = Math.max(0, start + atMs - this.now().getTime())
+      const timer = setTimeout(() => {
+        if (gen !== this.initWatchdogGen) return
+        if (this.view !== 'move' || !this.flowDepthPreparingBase()) return
+        // 경계 도달 — 문구 전환(지도 준비 중… → 도로 지도 없음)과 5초 뒤 약도 전환을 반영한다
+        void this.renderPage()
+      }, wait + 5)
+      ;(timer as unknown as { unref?: () => void }).unref?.()
+      this.initWatchdogTimers.push(timer)
+    }
+    schedule(MAP_PREPARE_TEXT_AFTER_MS)
+    schedule(MAP_PREPARE_LIMIT_MS)
+  }
+
+  /** 준비 상태 타이머·시작 시각 정리(화면을 떠날 때) */
+  private resetMapReadiness(): void {
+    this.mapPrepSince = 0
+    this.initWatchdogGen++
+    for (const t of this.initWatchdogTimers) clearTimeout(t)
+    this.initWatchdogTimers = []
+  }
+
+  /**
+   * v1.4.0(flowDepthInitialReadyV2) → v1.4.1(B3 mapReadinessV3) — 첫 프레임 준비 상태(INITIALIZING).
+   *  · v1.4.0: 무기한 — 도로 도착(roadPendingKey 해제 → 스케치 roads 모델) 까지 dots 빈 프레임을 보내지 않는다.
+   *  · v1.4.1: 5초 상한 — 0~1.5초 즉시 안내 · 1.5~5초 `지도 준비 중…` · 5초 초과 `도로 지도 없음` 상태로 전환
+   *    (무기한 대기 금지 · 백그라운드 도로 요청은 기존 백오프·예산 내 계속).
+   */
+  private flowDepthMapPreparing(): boolean {
+    if (!this.flowDepthPreparingBase()) {
+      if (this.mapPrepSince !== 0) this.resetMapReadiness()
+      return false
+    }
+    if (!this.v141('mapReadinessV3')) return true
+    const nowMs = this.now().getTime()
+    const first = this.mapPrepSince === 0
+    if (first) this.mapPrepSince = nowMs
+    if (first) this.armInitWatchdogs()
+    return this.mapPrepElapsedMs() < MAP_PREPARE_LIMIT_MS
+  }
+
+  /** v1.4.1(B3) — 지도 준비 표시 단계: ready · immediate(0~1.5초) · preparing(1.5~5초) · noRoad(5초 초과) */
+  private mapReadinessPhase(): 'ready' | 'immediate' | 'preparing' | 'noRoad' {
+    if (!this.flowDepthPreparingBase()) {
+      if (this.mapPrepSince !== 0) this.resetMapReadiness()
+      return 'ready'
+    }
+    if (!this.v141('mapReadinessV3')) return 'preparing'
+    if (this.mapPrepSince === 0) {
+      this.mapPrepSince = this.now().getTime()
+      this.armInitWatchdogs()
+    }
+    const elapsed = this.mapPrepElapsedMs()
+    if (elapsed < MAP_PREPARE_TEXT_AFTER_MS) return 'immediate'
+    if (elapsed < MAP_PREPARE_LIMIT_MS) return 'preparing'
+    return 'noRoad'
+  }
+
+  /** v1.4.0 → v1.4.1(B5 badgeActualFrameV1) — 아주 짧은 모드 배지 문구(`2.5D` / `평면` 등). 플래그 OFF 면 null */
   private flowDepthBadgeText(): string | null {
     if (!this.flowDepthActive()) return null
     if (!this.flowDepthV2Flag('flowDepthModeBadgeV2')) return null
     if (this.view !== 'move') return null
+    if (this.v141('badgeActualFrameV1')) {
+      // 실제 전송된 프레임 렌더러 기준 — 준비 중·전송 전·화면 세대가 다르면 표기하지 않는다(INITIALIZING엔 2.5D 없음)
+      if (this.flowDepthPreparingBase()) return null
+      if (this.lastSentRendererKind == null) return null
+      if (this.lastSentRendererPageEpoch !== this.pageEpoch) return null
+      return t(this.langOf(), this.lastSentRendererKind === 'F2' ? 'modeBadge3d' : 'modeBadgeFlat')
+    }
     const kind = effectiveFlowDepthRendererKind(this.sketch, this.flowDepthEffectiveMode(), this.flowDepthFlags())
     return t(this.langOf(), kind === 'F2' ? 'modeBadge3d' : 'modeBadgeFlat')
   }
@@ -2558,6 +2833,11 @@ export class ToiletGlassesPlugin {
       departed = (speed != null && speed >= SKETCH_ADAPTIVE_DEPART_MPS) || moved >= SKETCH_ADAPTIVE_DEPART_MOVE_M
       if (departed) {
         this.scheduler.noteSketchDeparture(nowMs)
+        // v1.4.1(B6 departureReanchorV1) — 출발 감지와 동시에 재기준·dirty 를 함께 갱신해 첫 프레임 지연을 없앤다
+        if (this.v141('departureReanchorV1')) {
+          this.sketchDepartureReanchor = true
+          this.scheduler.noteSketchAnchorChanged()
+        }
         this.sketchWasStopped = false
         this.sketchStopLoc = null
       } else if (stationary && loc) {
@@ -3114,35 +3394,59 @@ export class ToiletGlassesPlugin {
     if (this.view !== 'move') return 'ignored'
     const target = this.entries.find((e) => e.facility.id === facilityId)?.facility ?? this.facilities.find((f) => f.id === facilityId)
     if (!target) return 'ignored'
-    this.switchConfirm = null
-    this.selectedId = target.id
-    this.selectedFacility = target
-    this.tripFacilityId = target.id
-    this.tripEpoch++
-    this.autoGuard.syncTrip(this.tripEpoch)
-    this.routingManager.cancelRoute()
-    this.routingManager.endTrip()
-    this.routingManager.beginTrip(target.id)
-    this.resetRouteState()
-    this.routeRevision++
-    this.moveViewMode = 'map'
-    this.interactionEpoch++
-    this.sketchAnchor = null
-    this.sketch = null
-    this.sketchKey = ''
-    this.roadCoverage = null
-    this.roadLines = null
-    this.navSnapshot = null
-    // v1.1.2 (E-70) — 목적지 전환은 새 안내 세션 — 카메라 앵커도 첫 프레임 가운데로
-    this.routeCameraAnchor.reset()
-    this.engine.resetTrip('straight')
-    const loc = this.location
-    if (loc) this.moveStartDistanceM = haversineM(loc.latitude, loc.longitude, target.lat, target.lon)
-    // 목적지 변경 → 긴급 약도 1장
-    this.markUrgentSketch()
-    await this.updateNavigation(this.now().getTime(), { forceAnchor: true })
-    await this.renderPage()
-    return 'switched'
+    this.beginTransition()
+    try {
+      this.switchConfirm = null
+      this.selectedId = target.id
+      this.selectedFacility = target
+      this.tripFacilityId = target.id
+      this.tripEpoch++
+      this.autoGuard.syncTrip(this.tripEpoch)
+      this.routingManager.cancelRoute()
+      this.routingManager.endTrip()
+      this.routingManager.beginTrip(target.id)
+      this.resetRouteState()
+      this.routeRevision++
+      this.moveViewMode = 'map'
+      this.interactionEpoch++
+      this.sketchAnchor = null
+      this.sketch = null
+      this.sketchKey = ''
+      // v1.4.1(B9·C7) — 이전 목적지의 도로·상세·경로 요청을 취소하고 세대를 올려 늦은 응답이 새 목적지를 덮지 못하게 한다
+      if (this.v141('tripFrameIsolationV2')) {
+        this.cancelRoadFetch()
+        this.detailSource = null
+        this.detailTag = ''
+        this.detailCoverage = null
+        this.detailState = 'idle'
+        this.detailMissing = []
+        this.detailRetryKey = ''
+        this.detailRetryAt = 0
+        this.routeRequestSeq++
+        this.pendingRequest = null
+      }
+      this.roadCoverage = null
+      this.roadFailure = null
+      this.roadLines = null
+      // v1.4.1(B4) — 이전 목적지 완성 약도 프레임 캐시 무효화(도로 데이터 캐시와 분리)
+      this.invalidateSketchFrameCache()
+      this.lastSentRendererKind = null
+      this.lastSentRendererPageEpoch = -1
+      this.resetMapReadiness()
+      this.navSnapshot = null
+      // v1.1.2 (E-70) — 목적지 전환은 새 안내 세션 — 카메라 앵커도 첫 프레임 가운데로
+      this.routeCameraAnchor.reset()
+      this.engine.resetTrip('straight')
+      const loc = this.location
+      if (loc) this.moveStartDistanceM = haversineM(loc.latitude, loc.longitude, target.lat, target.lon)
+      // 목적지 변경 → 긴급 약도 1장
+      this.markUrgentSketch()
+      await this.updateNavigation(this.now().getTime(), { forceAnchor: true })
+      await this.renderPage()
+      return 'switched'
+    } finally {
+      this.endTransition()
+    }
   }
 
   /** v1.0.0(#12) — 사용자 확인(`도착 확인`)으로 도착 확정(GPS 반경만으로 자동 종료하지 않는다) */
@@ -3250,8 +3554,9 @@ export class ToiletGlassesPlugin {
       if (sketchIm) {
         if (this.flowDepthMapPreparing() && !(this.directionViewActive() && this.dialModel)) {
           // v1.4.0 — 준비 중에는 직전 정상 프레임이 있을 때만 약도 키를 비교한다(없으면 보낼 프레임이 없다)
+          // v1.4.1(B4) — 재사용 조건은 여정·목적지·프레임 세대 일치
           const sizeKey = `${sketchIm.w}x${sketchIm.h}`
-          const hasLast = !!this.lastValidSketchRaw && this.lastValidSketchRaw.length > 0 && this.lastValidSketchSize === sizeKey
+          const hasLast = this.sketchFrameCacheReusable(sizeKey)
           if (hasLast) {
             const sk = this.preparingSketchImageKey(sketchIm)
             const pending = this.pendingImages.get(CID.sketch)
@@ -3409,6 +3714,30 @@ export class ToiletGlassesPlugin {
   private async openDetail(index: number): Promise<void> {
     const e = this.displayedEntries[index]
     if (!e) return
+    await this.openDetailEntry(e)
+  }
+
+  /**
+   * v1.4.1(K3) — 목록 탭을 **시설 ID** 로 열한다: 커밋된 스냅샷(또는 표시 목록)에서 시설 ID 를 찾아 검증한 뒤,
+   * 지금 entries/시설 목록에서 같은 시설 ID 를 재확인해 연다(이전 목록과 새 목록이 섞여도 다른 화장실이 열리지 않는다).
+   */
+  private async openDetailByFacilityId(
+    facilityId: string,
+    src?: ReadonlyArray<NearbyFacility<DisplayFacility>>,
+  ): Promise<boolean> {
+    if (!facilityId) return false
+    const snapshot = src ?? (this.v141('listSnapshotAtomicV1') && this.committedScreen ? this.committedScreen.entries : this.displayedEntries)
+    const e =
+      snapshot.find((x) => x.facility.id === facilityId) ??
+      this.entries.find((x) => x.facility.id === facilityId) ??
+      null
+    if (!e) return false
+    await this.openDetailEntry(e)
+    return true
+  }
+
+  /** 시설 하나를 상세 화면으로 연다(v1.4.1 — 전환 잠금 · 더블탭 가드 · 이전 약도 프레임 캐시 무효화) */
+  private async openDetailEntry(e: NearbyFacility<DisplayFacility>): Promise<void> {
     if (this.view === 'move') this.source.stopSession()
     // v0.7.1 F-01 — 다른 시설을 고르면 이전 이동 세션(활성 경로 포함)은 끝난다
     if (this.selectedId !== e.facility.id) this.endTrip()
@@ -3417,7 +3746,15 @@ export class ToiletGlassesPlugin {
     this.selectedId = e.facility.id
     this.selectedFacility = e.facility
     this.view = 'detail'
-    await this.renderPage()
+    // v1.4.1(B2) — 목록 선택 직후 350ms 더블탭 가드 · (B4) 이전 목적지 약도 프레임 캐시 무효화
+    this.armTapGuard()
+    this.invalidateSketchFrameCache()
+    this.beginTransition()
+    try {
+      await this.renderPage()
+    } finally {
+      this.endTransition()
+    }
   }
 
   /**
@@ -3433,7 +3770,10 @@ export class ToiletGlassesPlugin {
     const heading = this.currentHeading()
     const isRoute = this.moveMode === 'route' && this.routeTracker != null
     const baseDistance = isRoute && this.routeState ? this.routeState.distanceToNextStepM : snap.displayedDistanceM
-    const prevSpan = opts.forceAnchor ? null : this.sketchAnchor?.spanM ?? null
+    // v1.4.1(B6 departureReanchorV1) — 출발 감지 뒤 첫 계산은 강제 재기준(새 위치·새 키·dirty)
+    const departureReanchor = opts.forceAnchor || (this.v141('departureReanchorV1') && this.sketchDepartureReanchor)
+    if (departureReanchor) this.sketchDepartureReanchor = false
+    const prevSpan = departureReanchor ? null : this.sketchAnchor?.spanM ?? null
     // v1.1.2 (E-70) — 카메라 앵커 단계(0=0.5 가운데 · 1=0.6 · 2=0.7). 롤백이면 0.5 · 기존 축척식(2.2d)
     const cameraAnchorOn = this.flags.routeCameraAnchorV1 !== false
     const cameraStage = isRoute && cameraAnchorOn ? this.routeCameraAnchor.stage : 0
@@ -3464,7 +3804,9 @@ export class ToiletGlassesPlugin {
           )
         : this.scheduler.stableSpanForDistance(baseDistance, prevSpan)
     }
-    const covered = this.scheduler.roadCovers(this.roadCoverage, loc.latitude, loc.longitude, span, DATA_TAG)
+    // v1.4.1(C11 mapReadinessV3) — 도로 실패('D') 캐시를 정상 커버리지와 분리: TTL 이 지나면 같은 위치에서도 재시도한다
+    const failureExpired = this.v141('mapReadinessV3') && this.roadFailureExpired()
+    const covered = !failureExpired && this.scheduler.roadCovers(this.roadCoverage, loc.latitude, loc.longitude, span, DATA_TAG)
     // v1.1.3(F-08) — span 이 넓어져 새 도로선 요청이 진행 중이어도 직전에 받아 둔 도로선을 그대로 유지한다
     //  (stale-while-revalidate — 화면 밖 도로선은 모델이 bbox 로 걸러내고, 겹치는 부분만 현재 축척으로 다시 투영된다).
     //  점 약도(dots) 강등은 캐시된 도로선이 정말 하나도 없을 때만.
@@ -3491,12 +3833,12 @@ export class ToiletGlassesPlugin {
       // v1.1.2 (E-70) — 앵커 단계도 기준값이다: 단계가 바뀌면 약도를 다시 기준한다(needsReanchor·키)
       cameraStage: isRoute ? cameraStage : undefined,
     }
-    const anchorChanged = opts.forceAnchor || this.scheduler.needsReanchor(this.sketchAnchor, candidate)
+    const anchorChanged = departureReanchor || this.scheduler.needsReanchor(this.sketchAnchor, candidate)
     if (anchorChanged) {
       this.sketchAnchor = candidate
       this.rebuildSketchModel(lines)
       // v1.3.2(adaptiveSketchInterval) — 내용 변화로 기준점이 바뀜(정지 중에도 실제 변화 프레임은 보낼 수 있게)
-      if (!opts.forceAnchor) this.scheduler.noteSketchAnchorChanged()
+      if (!departureReanchor) this.scheduler.noteSketchAnchorChanged()
     }
     if (!covered) this.requestRoadLines({ lat: loc.latitude, lon: loc.longitude }, span)
     // 상세는 기본 간선을 먼저 그린 뒤 나중에 합성한다 — 실패해도 기존 약도가 그대로 남는다
@@ -3649,6 +3991,9 @@ export class ToiletGlassesPlugin {
     }
     const seq = ++this.roadFetchSeq
     const epoch = this.pageEpoch
+    // v1.4.1(B9 tripFrameIsolationV2) — 응답 세대 검증: 요청 뒤 여정·목적지가 바꿔면 늦은 응답을 버린다(C7 동시 예방)
+    const tripAt = this.tripEpoch
+    const facilityAt = this.selectedFacility?.id ?? null
     this.roadPendingKey = key
     try {
       this.roadAbort?.abort()
@@ -3667,10 +4012,17 @@ export class ToiletGlassesPlugin {
         if (ctrl?.signal.aborted) return
         if (seq !== this.roadFetchSeq) return // 늦게 온 옛 응답은 버린다
         if (epoch !== this.pageEpoch) return // 다른 화면 세대의 응답은 버린다
+        if (
+          this.v141('tripFrameIsolationV2') &&
+          (tripAt !== this.tripEpoch || facilityAt !== (this.selectedFacility?.id ?? null))
+        ) return // 다른 목적지·여정의 응답은 덮어쓰지 않는다(B9)
         this.roadPendingKey = ''
         this.roadAbort = null
         this.roadLines = lines ?? null
         const linesTag = lines && lines.length > 0 ? `R${lines.length}` : 'D'
+        // v1.4.1(C11) — 실패('D') 캐시를 정상 커버리지와 분리해 기록한다(짧은 TTL 뒤 재시도)
+        if (linesTag === 'D') this.roadFailure = { lat: center.lat, lon: center.lon, spanM: span, fetchSpanM: fetchSpan, key, failedAt: this.now().getTime() }
+        else this.roadFailure = null
         this.roadCoverage = { lat: center.lat, lon: center.lon, spanM: span, fetchSpanM: fetchSpan, key, linesTag }
         if (this.view !== 'move' || !this.selectedFacility || !this.navSnapshot) return
         const anchor = this.sketchAnchor
@@ -3702,6 +4054,9 @@ export class ToiletGlassesPlugin {
     const fetchSpan = this.scheduler.roadFetchSpan(span)
     const seq = ++this.detailFetchSeq
     const epoch = this.pageEpoch
+    // v1.4.1(B9) — 상세 응답도 여정·목적지 세대를 검증한다
+    const tripAt = this.tripEpoch
+    const facilityAt = this.selectedFacility?.id ?? null
     this.detailPendingKey = key
     try {
       this.detailAbort?.abort()
@@ -3719,6 +4074,10 @@ export class ToiletGlassesPlugin {
         if (ctrl?.signal.aborted) return
         if (seq !== this.detailFetchSeq) return
         if (epoch !== this.pageEpoch) return
+        if (
+          this.v141('tripFrameIsolationV2') &&
+          (tripAt !== this.tripEpoch || facilityAt !== (this.selectedFacility?.id ?? null))
+        ) return
         this.detailPendingKey = ''
         this.detailAbort = null
         const nowMs = this.now().getTime()
@@ -3821,6 +4180,7 @@ export class ToiletGlassesPlugin {
   private cancelRoadFetch(): void {
     this.roadFetchSeq++
     this.roadPendingKey = ''
+    this.roadFailure = null
     try {
       this.roadAbort?.abort()
     } catch {
@@ -3835,6 +4195,13 @@ export class ToiletGlassesPlugin {
       /* ignore */
     }
     this.detailAbort = null
+  }
+
+  /** v1.4.1(C11) — 도로 실패 캐시가 TTL 을 넘겼는가(지나면 같은 위치에서도 재요청) */
+  private roadFailureExpired(): boolean {
+    const f = this.roadFailure
+    if (!f) return false
+    return this.now().getTime() - f.failedAt >= ROAD_FAILURE_TTL_MS
   }
 
   private resetRouteState(): void {
@@ -3873,6 +4240,13 @@ export class ToiletGlassesPlugin {
     this.sketchKey = ''
     this.roadCoverage = null
     this.roadLines = null
+    this.roadFailure = null
+    // v1.4.1(B4) — 여정 종료: 완성 약도 프레임 캐시·전송 렌더러·준비 상태 초기화
+    this.invalidateSketchFrameCache()
+    this.lastSentRendererKind = null
+    this.lastSentRendererPageEpoch = -1
+    this.resetMapReadiness()
+    this.sketchDepartureReanchor = false
     // v0.9.1 — 상세 레이어·보기 모드도 이동 세션과 함께 초기화
     this.detailSource = null
     this.detailTag = ''
@@ -3917,6 +4291,16 @@ export class ToiletGlassesPlugin {
    *  · 같은 시설로 복귀 + 활성 경로 있음 → 기존 경로를 그대로 이어 쓴다(재요청 0, 회전 지시 유지)
    */
   private async openMove(): Promise<void> {
+    // v1.4.1(B8) — 화면 전환 잠금(나침반 카드 대기 중 중복 입력 방지)
+    this.beginTransition()
+    try {
+      await this.openMoveInner()
+    } finally {
+      this.endTransition()
+    }
+  }
+
+  private async openMoveInner(): Promise<void> {
     // v1.0.0(#6 compassPrompt) — 첫 이동 시작 시 1회 나침반 opt-in 카드(Android 절대 방향 지원 기기만 · 자동 켜기 없음)
     if (await this.maybeCompassPrompt()) return
     // v0.6.5 — 오래된 좌표로 이동 화면을 열지 않도록 최신 위치를 먼저 시도한다(실패/null 이면 기존 위치 유지)
@@ -3964,6 +4348,12 @@ export class ToiletGlassesPlugin {
     this.routeCameraAnchor.reset()
     this.engine.resetTrip(resumingRoute ? 'route' : 'straight')
     this.scheduler.reset()
+    // v1.4.1(B4) — 새 이동 화면은 이전 완성 프레임을 재사용하지 않는다(도로 데이터는 위치 기반 캐시 그대로)
+    this.invalidateSketchFrameCache()
+    this.lastSentRendererKind = null
+    this.lastSentRendererPageEpoch = -1
+    this.resetMapReadiness()
+    this.armTapGuard()
     this.view = 'move'
     this.source.startSession()
     await this.updateNavigation(this.now().getTime(), { forceAnchor: true })
@@ -3973,54 +4363,72 @@ export class ToiletGlassesPlugin {
 
   private async goBack(): Promise<PluginEventResult> {
     if (this.view === 'move') {
-      // v0.7.1 F-01 — 보기(view)만 상세로 되돌린다. 이동 세션(활성 경로)은 유지하고, 진행 중 경로 요청만 취소한다.
-      this.source.stopSession()
-      this.navEpoch++
-      this.pageEpoch++
-      this.cancelRoadFetch()
-      this.moveViewMode = 'map'
-      // v1.0.0 — 화면을 떠나면 전환 확인·긴급 약도 플래그를 정리
-      this.switchConfirm = null
-      this.urgentSketchPending = false
-      this.interactionEpoch++
-      this.routeRequestSeq++
-      this.routingManager.cancelRoute()
-      this.pendingRequest = null
-      if (this.routeActive()) {
-        // 재탐색 요청 중이었다면 요청만 취소되고 기존 경로가 유지된다 → 다시 이동 화면에 오면 그대로 이어 쓴다
-        this.routeStatus = 'active'
-      } else {
-        // 직선/요청 중(활성 경로 없음): 보던 경로 상태만 비운다(이동 세션 자체는 같은 시설에 붙어 있다)
-        this.resetRouteState()
+      // v1.4.1(B8) — 전환 잠금: 이 비동기 창의 더블탭·탭이 새 화면(루트) 종료로 새지 않는다
+      this.beginTransition()
+      try {
+        // v0.7.1 F-01 — 보기(view)만 상세로 되돌린다. 이동 세션(활성 경로)은 유지하고, 진행 중 경로 요청만 취소한다.
+        this.source.stopSession()
+        this.navEpoch++
+        this.pageEpoch++
+        this.cancelRoadFetch()
+        this.moveViewMode = 'map'
+        // v1.4.1(B4) — 이동 화면을 떠나면 완성 약도 이미지 캐시를 비운다(다음 목적지·상세에서 이전 약도 재사용 금지)
+        this.invalidateSketchFrameCache()
+        this.lastSentRendererKind = null
+        this.lastSentRendererPageEpoch = -1
+        this.resetMapReadiness()
+        // v1.0.0 — 화면을 떠나면 전환 확인·긴급 약도 플래그를 정리
+        this.switchConfirm = null
+        this.urgentSketchPending = false
+        this.interactionEpoch++
+        this.routeRequestSeq++
+        this.routingManager.cancelRoute()
+        this.pendingRequest = null
+        if (this.routeActive()) {
+          // 재탐색 요청 중이었다면 요청만 취소되고 기존 경로가 유지된다 → 다시 이동 화면에 오면 그대로 이어 쓴다
+          this.routeStatus = 'active'
+        } else {
+          // 직선/요청 중(활성 경로 없음): 보던 경로 상태만 비운다(이동 세션 자체는 같은 시설에 붙어 있다)
+          this.resetRouteState()
+        }
+        this.sketchAnchor = null
+        this.sketch = null
+        this.sketchKey = ''
+        this.roadCoverage = null
+        this.navSnapshot = null
+        this.engine.resetTrip(this.routeActive() ? 'route' : 'straight')
+        this.view = 'detail'
+        this.urgentSketchPending = false
+        this.resyncing = false
+        this.hiddenRisk = false
+        if (this.criticalStatus === 'BACKGROUND_RISK' || this.criticalStatus === 'RECOVERING') {
+          this.criticalStatus = null
+          this.scheduler.setCriticalStatus(null, this.now().getTime())
+        }
+        this.syncNavigationActivity()
+        await this.renderPage()
+        return 'back'
+      } finally {
+        this.endTransition()
       }
-      this.sketchAnchor = null
-      this.sketch = null
-      this.sketchKey = ''
-      this.roadCoverage = null
-      this.navSnapshot = null
-      this.engine.resetTrip(this.routeActive() ? 'route' : 'straight')
-      this.view = 'detail'
-      this.urgentSketchPending = false
-      this.resyncing = false
-      this.hiddenRisk = false
-      if (this.criticalStatus === 'BACKGROUND_RISK' || this.criticalStatus === 'RECOVERING') {
-        this.criticalStatus = null
-        this.scheduler.setCriticalStatus(null, this.now().getTime())
-      }
-      this.syncNavigationActivity()
-      await this.renderPage()
-      return 'back'
     }
     if (this.view === 'detail') {
-      this.navEpoch++
-      this.pageEpoch++
-      // v0.7.1 F-01 — 목록으로 나가면 이동 세션(활성 경로 포함)을 끝낸다
-      this.endTrip()
-      this.view = 'list'
-      // v0.9.4 — 상세에 머무는 사이 위치가 끊겼을 수 있다 — 목록으로 오면 끊김을 다시 평가한다
-      await this.checkLocationStale()
-      await this.renderPage()
-      return 'back'
+      // v1.4.1(B8) — 상세→목록은 checkLocationStale 대기 동안 view='list' 인데 기기 화면은 상세다.
+      //  전환 잠금을 걸지 않으면 이 창의 더블탭이 루트(목록) 종료로 샌다.
+      this.beginTransition()
+      try {
+        this.navEpoch++
+        this.pageEpoch++
+        // v0.7.1 F-01 — 목록으로 나가면 이동 세션(활성 경로 포함)을 끝낸다
+        this.endTrip()
+        this.view = 'list'
+        // v0.9.4 — 상세에 머무는 사이 위치가 끊겼을 수 있다 — 목록으로 오면 끊김을 다시 평가한다
+        await this.checkLocationStale()
+        await this.renderPage()
+        return 'back'
+      } finally {
+        this.endTransition()
+      }
     }
     return 'ignored'
   }
@@ -4269,26 +4677,96 @@ export class ToiletGlassesPlugin {
     return this.moveMode === 'route' && this.routeResult != null && this.routeTracker != null
   }
 
-  /** 루트 화면 더블탭 → 시스템 종료 확인 대화상자(mode 1). exitPending 잠금으로 중복 호출을 막는다. */
+  // ------------------------------------------------------------------------- v1.4.1(K2) 종료 전용 상태 머신
+  private clearExitTimers(): void {
+    if (this.exitRequestTimer) clearTimeout(this.exitRequestTimer)
+    this.exitRequestTimer = null
+    if (this.exitDialogTimer) clearTimeout(this.exitDialogTimer)
+    this.exitDialogTimer = null
+  }
+
+  /** 요청 단계 타임아웃(3~5초) — 다이얼로그가 아직 안 뜈을 때만. OFF 여도 안전 워치독은 유지한다 */
+  private armExitRequestTimer(gen: number): void {
+    if (this.exitRequestTimer) clearTimeout(this.exitRequestTimer)
+    const ms = this.v141('exitWatchdogV1') ? EXIT_REQUEST_TIMEOUT_MS : EXIT_SAFETY_WATCHDOG_MS
+    const t = setTimeout(() => {
+      this.exitRequestTimer = null
+      if (!this.exitPending || gen !== this.exitGeneration) return
+      if (this.exitDialogSeen || this.exitConfirmSeen) return
+      this.releaseExit('request_timeout')
+    }, ms)
+    ;(t as unknown as { unref?: () => void }).unref?.()
+    this.exitRequestTimer = t
+  }
+
+  /** 다이얼로그 단계 워치독(8~12초) — 요청 타임아웃과 분리. 단순 5초 무조건 해제 금지 */
+  private armExitDialogWatchdog(gen: number): void {
+    if (this.exitDialogTimer) clearTimeout(this.exitDialogTimer)
+    const ms = this.v141('exitWatchdogV1') ? EXIT_DIALOG_WATCHDOG_MS : EXIT_SAFETY_WATCHDOG_MS
+    const t = setTimeout(() => {
+      this.exitDialogTimer = null
+      if (!this.exitPending || gen !== this.exitGeneration) return
+      if (this.exitConfirmSeen) return
+      this.releaseExit('dialog_watchdog')
+    }, ms)
+    ;(t as unknown as { unref?: () => void }).unref?.()
+    this.exitDialogTimer = t
+  }
+
+  /** 종료 잠금 해제 — 타이머 정리 · 최신 화면 재렌더 · SDK 큐 재개. 영구 잠금 방지 안전장치는 플래그 OFF 에서도 유지 */
+  private releaseExit(reason: string): void {
+    if (!this.exitPending) return
+    this.exitPending = false
+    this.exitDialogSeen = false
+    this.exitDialogSeenAt = 0
+    this.exitConfirmSeen = false
+    this.clearExitTimers()
+    this.recordExitDiag(reason)
+    this.publishDiag()
+    this.resumeAfterExit()
+  }
+
+  /** v1.4.1 진단용 마지막 종료 해제 사유(메모리만) */
+  private lastExitReleaseReason: string | null = null
+  private recordExitDiag(reason: string): void {
+    this.lastExitReleaseReason = reason
+  }
+
+  /** 루트 화면 더블탭(레거시)·명시 메뉴 → 시스템 종료 확인 대화상자(mode 1). v1.4.1 종료 전용 상태 머신 */
   private async requestExit(): Promise<PluginEventResult> {
     if (this.exitPending) return 'ignored'
     const fn = this.bridge.shutDownPageContainer
     if (typeof fn !== 'function') return 'ignored'
+    const gen = ++this.exitGeneration
     this.exitPending = true
+    this.exitRequestedAt = this.now().getTime()
+    this.exitDialogSeen = false
+    this.exitDialogSeenAt = 0
+    this.exitConfirmSeen = false
     this.publishDiag()
+    // v1.4.1 — 요청 타임아웃 워치독(플래그 OFF 에서도 안전 워치독)
+    this.armExitRequestTimer(gen)
     try {
       const ok = await fn.call(this.bridge, EXIT_CONFIRM_MODE)
       if (ok === false) {
-        this.exitPending = false
-        this.publishDiag()
-        this.resumeAfterExit()
+        if (gen === this.exitGeneration) this.releaseExit('request_false')
         return 'ignored'
+      }
+      if (gen === this.exitGeneration && this.exitPending) {
+        // 요청 응답 true = 다이얼로그 단계. 요청 타임아웃 대신 다이얼로그 워치독을 무장한다
+        if (!this.exitDialogSeen) {
+          this.exitDialogSeen = true
+          this.exitDialogSeenAt = this.now().getTime()
+        }
+        if (this.exitRequestTimer) {
+          clearTimeout(this.exitRequestTimer)
+          this.exitRequestTimer = null
+        }
+        if (!this.exitConfirmSeen) this.armExitDialogWatchdog(gen)
       }
       return 'exited'
     } catch {
-      this.exitPending = false
-      this.publishDiag()
-      this.resumeAfterExit()
+      if (gen === this.exitGeneration) this.releaseExit('request_error')
       return 'ignored'
     }
   }
@@ -4296,9 +4774,7 @@ export class ToiletGlassesPlugin {
   /** 종료 대화상자가 "아니오"(5)로 닫혔을 때 — 잠금 해제·보류해 둔 최신 이미지 재전송 */
   private cancelExitDialog(): void {
     if (!this.exitPending) return
-    this.exitPending = false
-    this.publishDiag()
-    this.resumeAfterExit()
+    this.releaseExit('cancel')
   }
 
   /** exitPending 해제 뒤 — 대기 중인 이미지·미뤄 둔 렌더를 이어서 보낸다 */
@@ -4307,13 +4783,18 @@ export class ToiletGlassesPlugin {
       this.pendingRenderAfterExit = false
       void this.requestRender()
     }
+    // v1.4.1(K2) — 해제 시 최신 화면을 한 번 다시 그려 글자·배지가 현재 상태와 맞게 한다
+    if (this.v141('exitLifecycleV2') && this.created && this.view === 'move') void this.renderPage()
     this.kickDrain()
   }
 
-  /** 더블탭 = 한 단계 뒤로. 루트 화면(목록·로딩·메시지)에서만 종료 확인(exitMode 1). */
+  /** 더블탭 = 한 단계 뒤로. v1.4.1(K4 gesturePolicyV3): 루트 더블탭은 종료가 아니라 화면 유지·이전 화면 복귀. 종료는 명시 메뉴 */
   private async handleDoubleTap(): Promise<PluginEventResult> {
     if (this.exitPending) return 'ignored'
-    if (this.locked) return 'locked'
+    // v1.4.1(B1 lockQueueV1) — 전역 400ms 시간 잠금은 오직 레거시 경로에서만 적용한다
+    if (!this.v141('lockQueueV1') && this.locked) return 'locked'
+    // v1.4.1(B8) — goBack·openDetail·openMove 의 비동기 전환 중에는 뒤로/종료 판단을 하지 않는다(루트 종료로 새는 것 방지)
+    if (this.v141('lockQueueV1') && this.transitionInFlight > 0) return 'ignored'
     // v1.0.0(#6) — 나침반 안내 카드에서 더블탭 = 건너뛰기(종료 확인 아님) → 다시 묻지 않고 이동 화면으로
     if (this.view === 'message' && this.messageAction === 'compass') return this.skipCompassPrompt()
     // v1.0.0(#14) — 더 가까운 화장실 전환 확인 중 더블탭 = 취소(뒤로 가지 않는다)
@@ -4323,10 +4804,39 @@ export class ToiletGlassesPlugin {
       await this.renderPage()
       return 'ignored'
     }
+    if (this.v141('gesturePolicyV3')) {
+      // v1.4.1(B2 doubleTapGuardV1) — 방금 탭으로 바뀐 화면에서는 350ms 동안 더블탭을 무시한다(상세→목록 튕김 방지)
+      if (this.tapGuarded()) return 'ignored'
+      if (this.view === 'detail') return this.goBack() // 목록으로
+      if (this.view === 'move') return this.goBack() // (요청 중이면 요청 취소 후) 상세로
+      // 목록: 현재 목록 유지(종료 확인 창을 무조건 띄우지 않는다 · 종료는 OS 메뉴 `앱 종료`)
+      if (this.view === 'list') return 'ignored'
+      // 로딩·오류: 복귀 가능한 이전 유효 화면(목록)이 있으면 복귀, 없으면 무시
+      if (this.view === 'loading' || this.view === 'message') return this.cancelRootToRecoverable()
+      return 'ignored'
+    }
     if (this.view === 'loading' || this.view === 'message' || this.view === 'list') return this.requestExit()
     if (this.view === 'detail') return this.goBack() // 목록으로
     if (this.view === 'move') return this.goBack() // (요청 중이면 요청 취소 후) 상세로
     return 'ignored'
+  }
+
+  /**
+   * v1.4.1(K4 gesturePolicyV3) — 로딩·오류 화면 더블탭: 종료 확인 대신 복귀 가능한 이전 유효 화면(목록)으로 돌아간다.
+   *  · 목록 데이터가 없으면 무시한다(종료·초기화 없음).
+   *  · 진행 중인 목록 적재가 있으면 세대를 올려 늦은 응답을 버린다.
+   */
+  private async cancelRootToRecoverable(): Promise<PluginEventResult> {
+    if (this.view === 'move' || this.view === 'list') return 'ignored'
+    if (this.entries.length === 0) return 'ignored'
+    this.requestSeq++
+    this.navEpoch++
+    this.pageEpoch++
+    this.clearLocationGuide()
+    this.lastLocationStale = false
+    this.view = 'list'
+    await this.renderPage()
+    return 'back'
   }
 
   /** 탭 = 그 화면의 핵심 정방향 행동 1개. 뒤로·종료에 쓰지 않는다. */
@@ -4377,9 +4887,11 @@ export class ToiletGlassesPlugin {
 
   // ------------------------------------------------------------------------- v0.5.1 제스처 메뉴
   private menuState(): ToiletMenuState {
-    if (this.view === 'loading') return { kind: 'loading' }
-    if (this.view === 'message') return { kind: 'message', expanded: this.expanded }
-    if (this.view === 'list') return { kind: 'list', expanded: this.expanded }
+    // v1.4.1(K4 gesturePolicyV3) — 루트 화면은 명시 메뉴 `앱 종료`(더블탭 종료 확인 대신)
+    const exitItem = this.v141('gesturePolicyV3')
+    if (this.view === 'loading') return { kind: 'loading', exitItem }
+    if (this.view === 'message') return { kind: 'message', expanded: this.expanded, exitItem }
+    if (this.view === 'list') return { kind: 'list', expanded: this.expanded, exitItem }
     if (this.view === 'detail') return { kind: 'detail' }
     if (this.routeStatus === 'requesting') return { kind: 'move-requesting' }
     // v1.0.0(#14·#12) — 가까운 화장실 후보 · 근처(30m) 도착 확인 메뉴 조건
@@ -4413,7 +4925,10 @@ export class ToiletGlassesPlugin {
    */
   private async onMenu(itemID: number): Promise<PluginEventResult> {
     if (this.exitPending) return 'ignored'
-    if (this.locked) return 'locked'
+    if (!this.v141('lockQueueV1') && this.locked) return 'locked'
+    if (this.v141('lockQueueV1')) {
+      if (this.transitionInFlight > 0) return 'ignored'
+    }
     const shown = this.lastSpec?.menu?.find((m) => m.id === itemID)
     if (!shown) return 'ignored'
     if (this.lastSpec?.pageEpoch !== this.pageEpoch) return 'ignored'
@@ -4471,6 +4986,10 @@ export class ToiletGlassesPlugin {
         return this.beginSwitchConfirm()
       case 'confirmArrival':
         return this.confirmArrival()
+      // v1.4.1(K4 gesturePolicyV3) — 루트 화면 명시 메뉴 `앱 종료` → OS 종료 확인
+      case 'exit':
+        if (this.view !== 'loading' && this.view !== 'message' && this.view !== 'list') return 'ignored'
+        return this.requestExit()
       default:
         return 'ignored'
     }
@@ -4538,10 +5057,24 @@ export class ToiletGlassesPlugin {
     this.diag.lastEvent = menuClick ? `${sourceText} · ${DT.menuItemPicked}` : `${sourceText} · ${osEventLabel(evType ?? OsEventTypeList.CLICK_EVENT, this.lang)}`
     this.publishDiag()
 
-    // 1) 종료 확인 대화상자가 열려 있는 동안(exitPending): 라이프사이클(5)만 해석하고 모든 입력을 소비한다.
-    //    4=대화상자 등장(유지) · 5="아니오"(취소 — 잠금 해제) · 7="예"(종료). 중복 4·5·7은 멱등.
+    // 1) 종료 확인 대화상자가 열려 있는 동안(exitPending): 라이프사이클(4·5·7)만 해석하고 모든 입력을 소비한다.
+    //    v1.4.1(K2) — 4=대화상자 등장(다이얼로그 워치독 무장) · 5="아니오"/FOREGROUND_EXIT(안전 복귀·잠금 해제) · 7="예"(별도 처리·종료 확정). 중복은 멱등.
     if (this.exitPending) {
-      if (sys && kind === 'exit_cancel') this.cancelExitDialog()
+      if (sys) {
+        if (kind === 'exit_cancel') {
+          this.cancelExitDialog()
+        } else if (kind === 'exit_dialog') {
+          if (!this.exitDialogSeen) {
+            this.exitDialogSeen = true
+            this.exitDialogSeenAt = this.now().getTime()
+          }
+          if (!this.exitConfirmSeen) this.armExitDialogWatchdog(this.exitGeneration)
+        } else if (kind === 'exit_confirm') {
+          // 종료확정(7) — OS 가 종료를 수행한다. 복구 워치독을 멈추고 잠금을 유지한다
+          this.exitConfirmSeen = true
+          this.clearExitTimers()
+        }
+      }
       return 'ignored'
     }
 
@@ -4567,20 +5100,33 @@ export class ToiletGlassesPlugin {
       return 'ignored'
     }
 
-    // 4) 더블탭 = 한 단계 뒤로(루트만 종료 확인)
+    // 4) 더블탭 = 한 단계 뒤로(루트는 v1.4.1 gesturePolicyV3 부터 유지/복귀 · 레거시는 종료 확인)
     if (kind === 'double') return this.handleDoubleTap()
 
     // 5) 탭 = 핵심 정방향 행동 1개
     if (kind !== 'tap') return 'ignored'
-    if (this.locked) return 'locked'
+    if (!this.v141('lockQueueV1') && this.locked) return 'locked'
+    // v1.4.1(B1·B8) — 화면 전환 중 탭은 새 화면에 적용하지 않는다. 최대 1건만 화면 세대·TTL 과 함께 보관(화면이 바뀌면 폐기)
+    if (this.v141('lockQueueV1') && this.transitionInFlight > 0) {
+      this.queueInput(event)
+      return 'ignored'
+    }
     if (listEvent) {
       if (this.view !== 'list') return 'ignored'
-      // v0.5.4 BUG-10 — 마지막으로 기기에 그린 것이 목록 화면일 때만, 그 화면의 스냅샷(displayedEntries)으로 연다
-      if (this.lastSpec?.kind !== 'list') return 'ignored'
-      const idx = resolveListEventIndex(listEvent.currentSelectItemIndex, this.displayedEntries.length)
+      // v1.4.1(K3 screenCommitV2) — 기기에 실제로 그린 커밋된 화면 스냅샷이 목록일 때만, 그 스냅샷에서 시설 ID 로 변환한다
+      const committed = this.v141('screenCommitV2') ? this.committedScreen : null
+      const shownKind = committed ? committed.kind : this.lastSpec?.kind
+      if (shownKind !== 'list') return 'ignored'
+      // v1.4.1(K3 listSnapshotAtomicV1) — 탭 인덱스는 커밋된 스냅샷(displayedEntries) 에서만 푼다(이전 목록·새 목록 섞임 방지)
+      const snapEntries: ReadonlyArray<NearbyFacility<DisplayFacility>> =
+        this.v141('listSnapshotAtomicV1') && committed ? committed.entries : this.displayedEntries
+      const idx = resolveListEventIndex(listEvent.currentSelectItemIndex, snapEntries.length)
       if (idx == null) return 'ignored'
-      await this.openDetail(idx)
-      return 'opened'
+      const facilityId = snapEntries[idx]?.facility.id
+      if (!facilityId) return 'ignored'
+      // v1.4.1 — 인덱스 → 시설 ID 변환 뒤 검증하고 그 시설 ID 로만 연다(플래그 OFF 에서도 검증 유지)
+      const opened = await this.openDetailByFacilityId(facilityId, snapEntries)
+      return opened ? 'opened' : 'ignored'
     }
     if (textEvent || sys) return this.handleTap()
     return 'ignored'
@@ -4664,6 +5210,12 @@ export class ToiletGlassesPlugin {
   private loadingSpec(): PageSpec {
     const showNotice = this.loadingNoticeVisible
     const v = buildLoadingView(this.lang, this.loadingDotFrame, showNotice)
+    // v1.4.1(K4 gesturePolicyV3) — 루트 더블탭 종료 확인 폐지: 로딩 힌트는 메뉴 안내로 바꾼다(레거시는 그대로)
+    if (this.v141('gesturePolicyV3')) {
+      const hintText = t(this.langOf(), 'hintLoadingV3')
+      const textW = textWidthPx(hintText)
+      v.hint = { text: hintText, textW, x: Math.max(0, Math.floor((SCREEN_WIDTH - textW) / 2)), w: Math.min(SCREEN_WIDTH, textW + 8) }
+    }
     const line = (id: number, name: string, ln: { x: number; w: number; text: string }, y: number, textColor: number, z: number, capture = false): TextSpec => ({
       id, name, x: ln.x, y, w: ln.w, h: LOADING_LINE_H, content: ln.text, textColor, ...(capture ? { capture: true } : {}), zOrderIndex: z,
     })
@@ -4719,8 +5271,10 @@ export class ToiletGlassesPlugin {
 
   /** 안내·오류 화면 — 카드(제목 + v0.5.4 다음 행동 1줄) + 최하단 힌트 1줄(y=252, tc1). 힌트 문구는 메시지 종류별 messageSub 키 */
   private messageSpec(): PageSpec {
-    const v = buildMessageView(this.lang, this.messageMain, this.messageSub, this.messageAction)
-    const hint = fitLinePx(v.sub || t(this.langOf(), 'hintList'), 572)
+    // v1.4.1(K4 gesturePolicyV3) — 루트 힌트에서 `더블탭: 종료` 를 메뉴 안내로 바꿔 보여 준다
+    const subKey = this.messageSubV3Key(this.messageSub)
+    const v = buildMessageView(this.lang, this.messageMain, subKey, this.messageAction)
+    const hint = fitLinePx(v.sub || t(this.langOf(), this.v141('gesturePolicyV3') ? 'hintLoadingV3' : 'hintList'), 572)
     return {
       kind: 'message',
       texts: [
@@ -4731,6 +5285,25 @@ export class ToiletGlassesPlugin {
         },
         { id: CID.msgHint, name: 'msgHint', x: 0, y: 252, w: 576, h: 27, content: hint, textColor: 2 },
       ],
+    }
+  }
+
+  /** v1.4.1(K4 gesturePolicyV3) — 루트 안내 문구 키를 v3 로 매핑한다(더블탭: 종료 → 길게: 메뉴) */
+  private messageSubV3Key(sub: MessageKey | null): MessageKey | null {
+    if (!sub || !this.v141('gesturePolicyV3')) return sub
+    switch (sub) {
+      case 'noNearbySub':
+        return 'noNearbySubV3'
+      case 'noNearbyAllSub':
+        return 'noNearbyAllSubV3'
+      case 'hintLoading':
+        return 'hintLoadingV3'
+      case 'locationUnavailableSub':
+        return 'locationUnavailableSubV3'
+      case 'loadErrorSub':
+        return 'loadErrorSubV3'
+      default:
+        return sub
     }
   }
 
@@ -4760,7 +5333,9 @@ export class ToiletGlassesPlugin {
       texts.push({ id: CID.listStale, name: 'listStale', x: status.x, y: LIST_STALE_STATUS_Y, w: status.w, h: 27, content: status.text, textColor: 2, capture: true })
     }
     // v0.5.1 — 힌트 줄을 최하단 y=252 로 통일 · v0.7.1 F-17 가독성 tc1 → tc2
-    texts.push({ id: CID.listHint, name: 'listHint', x: 0, y: 252, w: 576, h: 27, content: v.hint, textColor: 2 })
+    // v1.4.1(K4 gesturePolicyV3) — 목록 더블탭은 종료가 아니라 목록 유지 · 힌트는 메뉴 안내
+    const listHintText = this.v141('gesturePolicyV3') ? fitLinePx(t(this.langOf(), 'hintListV3'), 560) : v.hint
+    texts.push({ id: CID.listHint, name: 'listHint', x: 0, y: 252, w: 576, h: 27, content: listHintText, textColor: 2 })
     return {
       kind: 'list',
       listEntries: snapshot,
@@ -4947,10 +5522,15 @@ export class ToiletGlassesPlugin {
       const delayLine = fitLinePx(t(l, 'mapDelayedLine', { n: sec }), 572)
       infoLines = [delayLine, ...infoLines.slice(0, 2)]
     }
-    // v1.4.0(flowDepthInitialReadyV2) — 첫 화면 도로 데이터 대기 중: dots 빈 화면 대신 `지도 준비 중…` 안내(방향·거리·다이얼은 그대로 즉시 출력)
-    if (this.flowDepthMapPreparing()) {
+    // v1.4.0(flowDepthInitialReadyV2) → v1.4.1(B3 mapReadinessV3) — 첫 화면 도로 데이터 대기 중 단계적 안내
+    //  0~1.5초: 문구 없이 즉시 안내(거리·직선 방향·다이얼 선출력) / 1.5~5초: `지도 준비 중…` / 5초 초과: `도로 지도 없음`
+    const mrPhase = this.mapReadinessPhase()
+    if (mrPhase === 'preparing') {
       const prepareLine = fitLinePx(t(l, 'mapPreparing'), 572)
       infoLines = [prepareLine, ...infoLines.slice(0, 2)]
+    } else if (mrPhase === 'noRoad') {
+      const noRoadLine = fitLinePx(t(l, 'mapNoRoad'), 572)
+      infoLines = [noRoadLine, ...infoLines.slice(0, 2)]
     }
     // v0.9.1 — 힌트는 MoveInteractionModel 단일 출처(상태·보기 모드·실오 유형을 모두 모델이 판단):
     //  더블탭은 항상 `뒤로` · 경로 보행 중 탭은 보기 전환(지도↔방향)으로 고정이다.
@@ -5415,6 +5995,16 @@ export class ToiletGlassesPlugin {
         if (task.sketchFrame === true && this.flags.routeCameraAnchorV1 !== false) {
           if (this.routeCameraAnchor.onSketchTransmitted()) this.onCameraAnchorStepped()
         }
+        // v1.4.1(B5 badgeActualFrameV1) — 실제로 전송된 프레임의 렌더러를 기록하고, 바뀌었으면 배지를 다시 그린다
+        if (task.sketchFrame === true && task.rendererKind !== undefined) {
+          const prevKind = this.lastSentRendererKind
+          const prevEpoch = this.lastSentRendererPageEpoch
+          this.lastSentRendererKind = task.rendererKind
+          this.lastSentRendererPageEpoch = task.epoch ?? this.pageEpoch
+          if (this.v141('badgeActualFrameV1') && (prevKind !== this.lastSentRendererKind || prevEpoch !== this.lastSentRendererPageEpoch)) {
+            if (this.view === 'move' && !this.exitPending) void this.renderPage()
+          }
+        }
       }
     } catch (e) {
       /* 이미지 전송 실패 — 텍스트로 계속 동작, 최대 3회 제한 재시도 */
@@ -5446,8 +6036,8 @@ export class ToiletGlassesPlugin {
       const ok = await this.createStartUpPage(page)
       if (!ok) return false
       this.noteBleSendOk()
-      this.lastSpec = spec
       this.pushedImageKeys.clear()
+      this.commitAppliedScreen(spec)
       this.afterSpecApplied(spec)
       return true
     }
@@ -5466,7 +6056,7 @@ export class ToiletGlassesPlugin {
       if (rebuilt === false) {
         // v0.5.4 NEW-07 — 실패를 성공으로 기록하지 않는다: lastSpec=null → 다음 적용은 전체 재구축
         this.recordError('rebuildPageContainer', 'false 반환')
-        this.lastSpec = null
+        this.clearAppliedScreen()
         this.pushedImageKeys.clear()
         this.pendingImages.clear()
         this.stopLoadingDots()
@@ -5475,7 +6065,6 @@ export class ToiletGlassesPlugin {
       }
       // 기기에 새 레이아웃이 적용됐다 — 그 사이 화면이 또 바뀌었어도 lastSpec 은 실제 기기 상태로 기록한다
       this.noteBleSendOk()
-      this.lastSpec = spec
       this.pushedImageKeys.clear()
       this.pendingImages.clear()
       // v0.7.0 — 새 화면 구축 직후 이미지 간격 시계 초기화(첫 다이얼·약도는 바로), 글자 간격은 지금부터
@@ -5485,8 +6074,11 @@ export class ToiletGlassesPlugin {
       this.userActionRender = false
       this.scheduler.markFastSent(this.now().getTime())
       this.lockFor()
-      if (epoch !== this.renderEpoch) return false // 새 요청이 dirty 로 이어서 적용한다
+      // v1.4.1(K3 screenCommitV2) — 실제 SDK 적용 성공 = 기기 화면. epoch 가 바뀌었어도 이 화면을 원자적으로 커밋한다
+      //  (v1.4.0 은 여기서 epoch 검사로 return → lastSpec 만 새 목록·displayedEntries 는 옛 목록으로 남아 오선택)
+      this.commitAppliedScreen(spec)
       this.afterSpecApplied(spec)
+      if (epoch !== this.renderEpoch) return false // 새 요청이 dirty 로 이어서 적용한다
       return true
     }
     if (prev) {
@@ -5499,7 +6091,10 @@ export class ToiletGlassesPlugin {
       // v0.9.3 — 사용자 조작 직후 이번 렌더는 Fast 티어(600ms) 보류를 건너뛰고 바로 보낸다
       if (changed.length > 0 && !userAction && !this.scheduler.fastDue(nowMs)) {
         this.scheduleFastWake(this.scheduler.fastWaitMs(nowMs))
-        this.lastSpec = prev
+        // v1.4.1(K3) — 빠른 티어 보류: 기기에는 prev 화면이 그대로 남아 있다 → 스냅샷도 prev 로 커밋
+        prev.pageEpoch = spec.pageEpoch
+        prev.menu = spec.menu
+        this.commitAppliedScreen(prev)
         this.afterSpecApplied(spec)
         return true
       }
@@ -5509,7 +6104,7 @@ export class ToiletGlassesPlugin {
         const old = prev.texts.find((o) => o.id === tx.id)
         if (epoch !== this.renderEpoch) {
           // 일부만 바뀐 기기 화면을 신뢰할 수 없다 → 다음 적용을 전체 재구축으로
-          this.lastSpec = null
+          this.clearAppliedScreen()
           this.pushedImageKeys.clear()
           return false
         }
@@ -5524,7 +6119,7 @@ export class ToiletGlassesPlugin {
         }
         if (upgraded === false) {
           this.recordError('textContainerUpgrade', `${tx.name} false 반환`)
-          this.lastSpec = null
+          this.clearAppliedScreen()
           this.pushedImageKeys.clear()
           this.pendingImages.clear()
           this.scheduleRenderRetry()
@@ -5536,18 +6131,18 @@ export class ToiletGlassesPlugin {
       // v1.0.0(#9) — BLE 전송 성공 시각 기록(마지막 fix 수신 시각과 분리)
       if (sentTexts > 0) this.noteBleSendOk()
       if (epoch !== this.renderEpoch) {
-        this.lastSpec = null
+        this.clearAppliedScreen()
         this.pushedImageKeys.clear()
         return false
       }
       // v0.7.0 — 기기에는 prev(보낸 내용 반영)가 실제 상태다. 메뉴 세대만 최신으로 맞춘다
       prev.pageEpoch = spec.pageEpoch
       prev.menu = spec.menu
-      this.lastSpec = prev
+      this.commitAppliedScreen(prev)
       this.afterSpecApplied(spec)
       return true
     }
-    this.lastSpec = spec
+    this.commitAppliedScreen(spec)
     this.afterSpecApplied(spec)
     return true
   }
@@ -5571,9 +6166,12 @@ export class ToiletGlassesPlugin {
     return `${this.sketchKey}|${im.x},${im.y},${im.w},${im.h}${fdTok}`
   }
 
-  /** v1.4.0 — 준비 상태(INITIALIZING)에서 직전 정상 프레임을 유지할 때의 약도 이미지 키 */
+  /** v1.4.0 — 준비 상태(INITIALIZING)에서 직전 정상 프레임을 유지할 때의 약도 이미지 키. v1.4.1 — 시설·여정·프레임 세대 범위 지정 */
   private preparingSketchImageKey(im: { x: number; y: number; w: number; h: number }): string {
-    return `${this.sketchKey}|${im.x},${im.y},${im.w},${im.h}|prep-last`
+    const scope = this.v141('sketchSessionScopeV1')
+      ? `|scope:${this.tripEpoch}:${this.selectedFacility?.id ?? '-'}:${this.sketchFrameGen}:${this.pageEpoch}`
+      : ''
+    return `${this.sketchKey}|${im.x},${im.y},${im.w},${im.h}|prep-last${scope}`
   }
 
   /** Fast 티어 보류 뒤 실행기 깨우기 */
@@ -5589,10 +6187,10 @@ export class ToiletGlassesPlugin {
     this.fastTextWakeTimer = t
   }
 
-  /** 적용 성공 뒤 — 목록 스냅샷·로딩 점·이미지 대기열·진단 갱신 */
+  /** 적용 성공 뒤 — 로딩 점·이미지 대기열·진단 갱신(화면 스냅샷 커밋은 commitAppliedScreen 이 먼저 한다) */
   private afterSpecApplied(spec: PageSpec): void {
-    // v0.5.4 BUG-10 — 목록 화면이 실제로 그려진 시점에만 탭 기준 스냅샷을 교체한다
-    if (spec.kind === 'list') this.displayedEntries = spec.listEntries ?? []
+    // v1.4.1(K3) — 스냅샷 커밋을 쓰지 않는 rollback 경로에서만 옛 displayedEntries 갱신을 유지한다
+    if (!this.v141('screenCommitV2') && spec.kind === 'list') this.displayedEntries = spec.listEntries ?? []
     if (spec.kind === 'loading' && this.created) this.startLoadingDots()
     else this.stopLoadingDots()
     if (spec.images && spec.images.length > 0) this.queuePageImages(spec)
@@ -5634,10 +6232,11 @@ export class ToiletGlassesPlugin {
         } else if (this.flowDepthMapPreparing()) {
           // v1.4.0(flowDepthInitialReadyV2) — 도로 대기 중(INITIALIZING): dots 빈 프레임을 보내지 않는다.
           //  직전 정상 프레임이 있으면 유지하고, 없으면 전송을 보류한다(본문에 `지도 준비 중…`, 다이얼·글자는 그대로 즉시 출력).
+          // v1.4.1(B4) — 재사용은 여정 ID·목적지 ID·프레임 세대가 모두 일치할 때만(크기만 확인하는 방식을 폐기)
           const sizeKey = `${im.w}x${im.h}`
-          const hasLast = !!this.lastValidSketchRaw && this.lastValidSketchRaw.length > 0 && this.lastValidSketchSize === sizeKey
+          const hasLast = this.sketchFrameCacheReusable(sizeKey)
           if (hasLast) {
-            const last = this.lastValidSketchRaw
+            const last = this.lastValidSketchRaw!
             this.queueImage({
               id: im.id, name: im.name, key: this.preparingSketchImageKey(im),
               raw: () => last, epoch, journeyId,
@@ -5648,6 +6247,8 @@ export class ToiletGlassesPlugin {
           // v1.2.0 — 적응형 2.5D: 대기 시점의 모드·플래그를 캡처한다
           const fdMode = this.flowDepthEffectiveMode()
           const fdFlags = this.flowDepthFlags()
+          // v1.4.1(B5) — 이 프레임을 실제로 그릴 렌더러를 기록한다(전송 성공 뒤 모드 배지 근거)
+          const rendererKind = effectiveFlowDepthRendererKind(model, fdMode, fdFlags)
           this.queueImage({
             id: im.id, name: im.name, key,
             // v1.3.0(continuousSketchV2) — 빈 프레임 미전송·마지막 정상 프레임 유지·지도 일시 지연 표시
@@ -5655,6 +6256,7 @@ export class ToiletGlassesPlugin {
             urgentSketch: urgentKind != null, urgentSketchKind: urgentKind, journeyId,
             // v1.1.2 (E-70) — 실제 경로 약도 프레임만 전송 성공 뒤 카메라 앵커 단계를 진행한다
             sketchFrame: true,
+            rendererKind,
           })
         }
       } else if (im.name === 'loadingArt') {
@@ -5721,7 +6323,7 @@ export class ToiletGlassesPlugin {
       this.diag.blankFramePreventedCount = (this.diag.blankFramePreventedCount ?? 0) + 1
       if (this.flags.continuousSketchV2 !== false) {
         const sizeKey = `${w}x${h}`
-        const hasLast = !!this.lastValidSketchRaw && this.lastValidSketchRaw.length > 0 && this.lastValidSketchSize === sizeKey
+        const hasLast = this.sketchFrameCacheReusable(sizeKey)
         if (blank || hasLast) {
           // 빈 프레임 또는 예외 폴백 — 마지막 정상 프레임이 있으면 그것을 유지한다
           if (hasLast) {
@@ -5751,6 +6353,14 @@ export class ToiletGlassesPlugin {
     const packed = Array.from(frame!.packed)
     this.lastValidSketchRaw = packed
     this.lastValidSketchSize = `${w}x${h}`
+    // v1.4.1(B4) — 완성 이미지 캐시 스코프(여정 ID · 목적지 ID · 화면 세대 · 프레임 세대)
+    this.lastValidSketchMeta = {
+      tripEpoch: this.tripEpoch,
+      facilityId: this.selectedFacility?.id ?? null,
+      pageEpoch: this.pageEpoch,
+      frameGen: this.sketchFrameGen,
+      sizeKey: `${w}x${h}`,
+    }
     if (this.mapDelayedSince !== 0) {
       this.mapDelayedSince = 0
       this.diag.mapDelayed = false

@@ -121,7 +121,7 @@ async function setup(opts: SetupOpts = {}) {
     initialLocation: opts.initialLocation ?? { latitude: BASE.lat, longitude: BASE.lon, heading: 90, accuracy: 8, timestamp: NOW0 },
     loadFacilities: async () => ({ facilities, region: 'kr', regions: ['kr'] }),
     loadRoadLines: async () => ROADS,
-    lang: 'ko', now, unlockDelayMs: 1, flags: opts.flags,
+    lang: 'ko', now, unlockDelayMs: 1, flags: { inputReliabilityV3: false, ...(opts.flags ?? {}) },
     routingSettings: store, routingManager: manager,
     ...(opts.compassSupport ? { compassSupport: opts.compassSupport } : {}),
     ...(opts.onCompassConsent ? { onCompassConsent: opts.onCompassConsent } : {}),

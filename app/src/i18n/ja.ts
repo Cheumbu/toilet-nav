@@ -243,6 +243,15 @@ export const ja: Record<MessageKey, string> = {
   pocketScreenOffDelay: '画面オフで案内遅延',
   mapDelayedLine: '地図が一時的に遅延 · {n}秒',
   // v1.4.0 FlowDepth Adaptive 2.0 — 初期準備状態・短いモードバッジ
+  // v1.4.1 통합 안정성 패치 — 지도 준비 5초 초과 · 명시 종료 메뉴 · 루트 더블탭 정책 v3 힌트
+  mapNoRoad: '道路地図なし',
+  menuExit: 'アプリ終了',
+  hintListV3: 'タップ: 開く · 長押し: メニュー',
+  hintLoadingV3: '長押し: メニュー',
+  noNearbySubV3: 'タップ: 5kmまで検索 · 長押し: メニュー',
+  noNearbyAllSubV3: 'タップ: 再試行 · 長押し: メニュー',
+  locationUnavailableSubV3: 'タップ: 再試行 · 長押し: メニュー',
+  loadErrorSubV3: 'タップ: 再試行 · 長押し: メニュー',
   mapPreparing: '地図を準備中…',
   modeBadge3d: '2.5D',
   modeBadgeFlat: '平面',

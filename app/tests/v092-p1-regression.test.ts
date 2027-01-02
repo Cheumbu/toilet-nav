@@ -671,7 +671,8 @@ describe('v0.9.2 ⑤ 라벨 폴백(D-06) · 축척바 검정 백킹(D-02)', () =
     const merged = mergeOfmDetailTiles([parsed], bb)
     expect(merged.label!.text).toBe('서울역')
     expect(merged.label!.alts).toEqual(['Seoul Station'])
-    expect(labelTextSupported('서울역')).toBe(false)
+    expect(labelTextSupported('서울역')).toBe(true) // v1.4.1 K1 — 한글 라벨 글리프 확충으로 서울역도 직접 표시
+    expect(labelTextSupported('東京駅')).toBe(false) // 미지원 한자 → 다음 후보(영문) 폴백 대상
     expect(labelTextSupported('Seoul Station')).toBe(true)
     // 도로명도 같은 폴백
     const roadTile = makeDetailMvt([
@@ -795,7 +796,7 @@ async function setupPlugin(opts: {
     now,
     unlockDelayMs: 1,
     imageMinIntervalMs: 0,
-    flags: {},
+    flags: { inputReliabilityV3: false },
   })
   await plugin.start()
   await sleep(5)

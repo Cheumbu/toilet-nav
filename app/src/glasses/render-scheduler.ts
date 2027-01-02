@@ -431,7 +431,8 @@ export class RenderScheduler {
    * 먼저 보낸다. TTC 가 멀어지면(null 포함) 억제를 해제한다.
    */
   noteTurnImminent(ttcSec: number | null | undefined, nowMs: number): void {
-    if (typeof ttcSec === 'number' && Number.isFinite(ttcSec) && ttcSec <= BLE_TURN_IMMINENT_TTC_SEC) {
+    // v1.4.1(B10) — 0·음수·NaN·Infinity 방어 가드: 유효한 양수 TTC 일 때만 약도를 억제한다
+    if (typeof ttcSec === 'number' && Number.isFinite(ttcSec) && ttcSec > 0 && ttcSec <= BLE_TURN_IMMINENT_TTC_SEC) {
       const hold = Math.min(BLE_TURN_SUPPRESS_HOLD_MS, Math.max(1000, ttcSec * 1000))
       this.sketchSuppressUntil = Math.max(this.sketchSuppressUntil, nowMs + hold)
       return

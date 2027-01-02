@@ -14,7 +14,7 @@
  *  - 화면 밖 시설은 경계 방향에 [WC] 뱃지 · 도로 데이터 없음 → 점 약도 fallback
  *  - 결과는 4-bit 팩: 픽셀 2개를 한 바이트(상위 니블=앞 픽셀, 하위 니블=뒤 픽셀) → 288×144/2 = 20,736B
  */
-import { COMPASS_CY_OFFROUTE, MAP_POLICY, SKETCH_BANNER_H, SKETCH_HEIGHT, SKETCH_TURN_EDGE_MARGIN_PX, SKETCH_TURN_EDGE_TOP_PX, SKETCH_WIDTH } from '../config.ts'
+import { COMPASS_CY_OFFROUTE, LEGACY_KO_LABEL_GLYPHS, MAP_POLICY, SKETCH_BANNER_H, SKETCH_HEIGHT, SKETCH_TURN_EDGE_MARGIN_PX, SKETCH_TURN_EDGE_TOP_PX, SKETCH_WIDTH } from '../config.ts'
 import type { SketchDetailGeometry, SketchModel } from '../core/roads.ts'
 import { BANNER_FONT, BANNER_FONT_HEIGHT } from './banner-font.generated.ts'
 import { DIGIT_GLYPHS } from './dial.ts'
@@ -723,20 +723,75 @@ export const MAP_LABEL_BG_V = 0
 export const MAP_LABEL_BORDER_V = 10
 export const MAP_LABEL_TEXT_V = 12
 
-/** 라벨에 쓸 글자 중 비트맵 글리프가 없는 글자가 있으면 false(그 라벨은 그리지 않는다) */
-export function labelTextSupported(text: string): boolean {
-  const s = String(text ?? '').trim()
-  if (!s) return false
+// --------------------------------------------------------------------------- v1.4.1(K1) 라벨 로케일 정책 · 폴백 진단
+export interface LabelPolicy {
+  /** mapLabelLocaleV2 — NFC 정규화 · 현지어 우선 · 미지원/영어 폴백 진단 카운터 */
+  localeV2: boolean
+  /** labelFontKoExpandV1 — 확충 한글 글리프 사용(off → v1.4.0 한글 14자 제한) */
+  koExpand: boolean
+}
+let labelPolicy: LabelPolicy = { localeV2: true, koExpand: true }
+/** 플러그인이 플래그(inputReliabilityV3 + mapLabelLocaleV2/labelFontKoExpandV1)에 따라 설정한다 */
+export function setLabelPolicy(p: Partial<LabelPolicy>): void {
+  labelPolicy = { ...labelPolicy, ...p }
+}
+export function getLabelPolicy(): LabelPolicy {
+  return { ...labelPolicy }
+}
+const LEGACY_KO_LABEL_SET = new Set(Array.from(LEGACY_KO_LABEL_GLYPHS))
+
+export interface LabelFallbackStats {
+  /** 어떤 후보도 지원하지 못해 라벨을 그리지 못한 횟수 */
+  unsupported: number
+  /** 대표(현지어) 이름을 못 써서 대체(영어 등) 이름으로 폴백한 횟수 */
+  altUsed: number
+  lastUnsupported: string | null
+  lastAlt: string | null
+}
+const labelStats: LabelFallbackStats = { unsupported: 0, altUsed: 0, lastUnsupported: null, lastAlt: null }
+export function labelFallbackStats(): LabelFallbackStats {
+  return { ...labelStats }
+}
+export function resetLabelFallbackStats(): void {
+  labelStats.unsupported = 0
+  labelStats.altUsed = 0
+  labelStats.lastUnsupported = null
+  labelStats.lastAlt = null
+}
+
+/** 라벨 문자열 정규화 — mapLabelLocaleV2 면 NFC 로 맞춘다(C12 NFD·결합 문자) */
+function normalizeLabelText(text: string): string {
+  const raw = String(text ?? '').trim()
+  if (!labelPolicy.localeV2) return raw
+  try {
+    return raw.normalize('NFC')
+  } catch {
+    return raw
+  }
+}
+
+/** 지원하지 않는 첫 글자(없으면 null). labelFontKoExpandV1 OFF 면 한글은 v1.4.0 14자만 허용 */
+export function labelMissingChar(text: string): string | null {
+  const s = normalizeLabelText(text)
+  if (!s) return null
   for (const ch of s) {
     if (ch === ' ') continue
-    if (!LABEL_FONT[ch]) return false
+    if (!LABEL_FONT[ch]) return ch
+    if (labelPolicy.koExpand === false && !LEGACY_KO_LABEL_SET.has(ch) && ch >= '\uac00' && ch <= '\ud7a3') return ch
   }
-  return true
+  return null
+}
+
+/** 라벨에 쓸 글자 중 비트맵 글리프가 없는 글자가 있으면 false(그 라벨은 그리지 않는다) */
+export function labelTextSupported(text: string): boolean {
+  const s = normalizeLabelText(text)
+  if (!s) return false
+  return labelMissingChar(s) === null
 }
 
 export function labelTextWidthPx(text: string): number {
   let w = 0
-  for (const ch of text) w += (LABEL_FONT[ch] ?? LABEL_FONT[' ']).w
+  for (const ch of normalizeLabelText(text)) w += (LABEL_FONT[ch] ?? LABEL_FONT[' ']).w
   return w
 }
 
@@ -766,8 +821,20 @@ export function drawMapLabel(
   obstacles: { bannerH: number; compass: [number, number, number]; target: [number, number] | null; self: [number, number] | null; alts?: string[] },
 ): Rect | null {
   // v0.9.2(D-06) — 대표 이름의 글리프가 없으면 폴백 이름(예: `name:en`)을 차례로 시도하고, 모두 미지원이면 안전 생략
-  const textCandidates = [text, ...(obstacles.alts ?? [])].map((t) => String(t ?? '').trim()).filter((t) => t.length > 0)
+  // v1.4.1(K1 mapLabelLocaleV2) — NFC 정규화 · 현지어 우선 · 미지원/대체 폴백 진단 카운터
+  const textCandidates = [text, ...(obstacles.alts ?? [])].map((t) => normalizeLabelText(t)).filter((t) => t.length > 0)
+  const primary = textCandidates[0] ?? ''
   const s = textCandidates.find((t) => labelTextSupported(t)) ?? ''
+  if (labelPolicy.localeV2 && primary.length > 0 && !labelTextSupported(primary)) {
+    labelStats.lastUnsupported = labelMissingChar(primary)
+    if (s && s !== primary) {
+      labelStats.altUsed++
+      labelStats.lastAlt = s
+    } else {
+      labelStats.unsupported++
+      labelStats.lastAlt = null
+    }
+  }
   if (!s) return null
   if (LABEL_FONT_HEIGHT < MAP_POLICY.labelMinPx) return null
   const tw = labelTextWidthPx(s)

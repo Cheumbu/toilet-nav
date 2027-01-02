@@ -123,6 +123,7 @@ async function setup(opts: SetupOpts = {}) {
     },
     lang: opts.lang ?? 'ko', now, unlockDelayMs: 1, imageMinIntervalMs: 0,
     routingSettings: store, routingManager: manager,
+    flags: { inputReliabilityV3: false },
   })
   await plugin.start()
   await sleep(5)

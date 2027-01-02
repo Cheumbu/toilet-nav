@@ -76,6 +76,11 @@ export interface PluginDiag {
   /** v1.4.0 — 첫 화면 준비 상태(INITIALIZING/READY) · 실제 렌더러 기준 모드 배지 문구(진단 전용 카피) */
   flowDepthMapState?: string
   flowDepthBadge?: string | null
+  /** v1.4.1 — 지도 준비 단계(ready/immediate/preparing/noRoad) · 라벨 글리프 미지원/대체 폴백 카운터(메모리만) */
+  mapReadiness?: string
+  labelFallbackUnsupported?: number
+  labelFallbackAlt?: number
+  labelFallbackLast?: string | null
   /** v1.3.0(P0-5) — 약도 렌더·억제·재탐색 진단 카운터(로컬만 · 위치 원본·API 키 미기록) */
   renderFailureCount?: number
   blankFramePreventedCount?: number

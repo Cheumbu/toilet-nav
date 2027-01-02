@@ -124,6 +124,8 @@ async function setup(opts: SetupOpts = {}) {
     imageMinIntervalMs: 0,
     locationGuide: { firstRequestMs: 30, retryIntervalMs: 10, retryRequestMs: 30, retryTotalMs: 200, maxAttempts: 3, ...(opts.guide ?? {}) },
     lastFixPolicy: { staleMs: 1000, maxAgeMs: 60_000, retryIntervalMs: 10, retryRequestMs: 30, probeTimeoutMs: 30, ...(opts.policy ?? {}) },
+    // v1.4.1 — 이 파일은 루트 더블탭=종료 확인·옛 힌트 계약 고정
+    flags: { inputReliabilityV3: false },
   })
   return {
     fb, plugin, p: plugin as any,

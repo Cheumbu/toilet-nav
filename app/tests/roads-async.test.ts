@@ -80,7 +80,7 @@ function makePlugin(fb: ReturnType<typeof fakeBridge>, opts: {
   return new ToiletGlassesPlugin({
     bridge: fb.bridge,
     lang: 'ko',
-    flags: opts.flags,
+    flags: { inputReliabilityV3: false, ...(opts.flags ?? {}) },
     now: () => NOW,
     unlockDelayMs: 1,
     imageMinIntervalMs: 0,

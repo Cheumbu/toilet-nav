@@ -351,6 +351,40 @@ export interface FeatureFlags {
   flowDepthInitialReadyV2: boolean
   /** 실제 렌더러 기준 짧은 모드 배지(`2.5D`/`평면`) + 폰 설정 토글 명칭 `적응형 입체 지도`. false → v1.3.3 배지 없음 · 옛 토글 이름 */
   flowDepthModeBadgeV2: boolean
+
+  // ------------------------------------------------------------------ v1.4.1 Beta — 통합 안정성 패치(4인 버그 감사 2027-01-02 확정 P0+P1+P2) — 마스터 + 항목별 롤백 플래그
+  /** v1.4.1 최상위 마스터 플래그. false → 아래 15개 항목 전부 v1.4.0 동작으로 롤백(영구 잠금 방지 안전장치·시설 ID 검증은 OFF에서도 유지) */
+  inputReliabilityV3: boolean
+  /** K2 — 종료 전용 상태 머신(exitGeneration·요청 시각·다이얼로그 등장 여부·4/5/7 분리·늦은 이전 세대 이벤트 무효화). false → v1.4.0 단일 불리언(안전 워치독은 유지) */
+  exitLifecycleV2: boolean
+  /** K2 — 복구 워치독 타이머(요청 타임아웃 4초 / 다이얼로그 워치독 10초 분리). false → 단순 안전 해제 타이머만(12초) */
+  exitWatchdogV1: boolean
+  /** K3 — 화면 스냅샷 원자적 커밋(CommittedScreen: screenId·pageEpoch·kind·spec·entries). false → v1.4.0 개별 상태 */
+  screenCommitV2: boolean
+  /** K3 — 목록 탭 인덱스를 커밋된 스냅샷에서 시설 ID 로 변환 후 열기(이전 목록 오선택 차단). false → v1.4.0 인덱스 직접 */
+  listSnapshotAtomicV1: boolean
+  /** K4 — 루트 화면 더블탭 정책 통일(목록 유지 · 로딩/오류는 이전 유효 화면 · 종료는 명시 메뉴) + 힌트 문구. false → v1.4.0 루트 더블탭=종료 확인 */
+  gesturePolicyV3: boolean
+  /** B1·C10 — 전역 400ms 시간 잠금 폐지 → 동작별 실행 잠금 + 화면 세대 종속 최대 1건·짧은 TTL 큐. false → v1.4.0 전역 locked */
+  lockQueueV1: boolean
+  /** B2 — 목록 선택·화면 전환 직후 350ms 더블탭 가드(상세→목록 튕김 방지). false → v1.4.0 즉시 뒤로 */
+  doubleTapGuardV1: boolean
+  /** B4·B9 — 여정·시설 약도 프레임 격리(완성 이미지 캐시는 여정·목적지·프레임 세대 일치 시만 재사용 · 도로 데이터 캐시와 분리 · QuickSwitch 응답 세대 검증). false → v1.4.0 크기만 확인 */
+  tripFrameIsolationV2: boolean
+  /** B4 — 약도 세션 범위(준비 상태 키·프레임 캐시를 시설·여정·화면 세대로 범위 지정 · 전환 시 완성 이미지 캐시 초기화). false → v1.4.0 전역 캐시 */
+  sketchSessionScopeV1: boolean
+  /** K1 — 한글 지도 라벨 로케일 v2(NFC 정규화 · 현지어 우선 · 미지원 폴백 진단 카운터). false → v1.4.0 원문 그대로 */
+  mapLabelLocaleV2: boolean
+  /** K1 — 한글 라벨 글리프 대폭 확충(부산·전국 주요 역명·지명·도로명 서브셋). false → v1.4.0 한글 14자 제한 */
+  labelFontKoExpandV1: boolean
+  /** B3 — 지도 준비 단계적 표시(0~1.5초 즉시 안내 · 1.5~5초 `지도 준비 중…` · 5초 초과 `도로 지도 없음`). false → v1.4.0 무기한 준비 */
+  mapReadinessV3: boolean
+  /** B3 — 준비 단계 워치독 타이머(1.5초·5초 경계에서 다시 그리기 · 화면 세대 검사). false → 경계 전환 타이머 없음 */
+  initWatchdogV1: boolean
+  /** B5 — 모드 배지를 실제 전송된 프레임 렌더러 기준으로 표기(전송 전·준비 중에는 2.5D 표기 없음). false → v1.4.0 의도 모드 기준 */
+  badgeActualFrameV1: boolean
+  /** B6 — 정지 후 2~5m 출발 감지 시 재기준·dirty 를 함께 갱신해 첫 프레임 지연 해소. false → v1.4.0 시계만 초기화 */
+  departureReanchorV1: boolean
 }
 export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   largeArrow: true,
@@ -419,6 +453,23 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   flowDepthPrecisionEntryV2: true,
   flowDepthInitialReadyV2: true,
   flowDepthModeBadgeV2: true,
+  // v1.4.1 통합 안정성 패치 — 기본 ON(마스터 + 항목별 롤백 플래그)
+  inputReliabilityV3: true,
+  exitLifecycleV2: true,
+  exitWatchdogV1: true,
+  screenCommitV2: true,
+  listSnapshotAtomicV1: true,
+  gesturePolicyV3: true,
+  lockQueueV1: true,
+  doubleTapGuardV1: true,
+  tripFrameIsolationV2: true,
+  sketchSessionScopeV1: true,
+  mapLabelLocaleV2: true,
+  labelFontKoExpandV1: true,
+  mapReadinessV3: true,
+  initWatchdogV1: true,
+  badgeActualFrameV1: true,
+  departureReanchorV1: true,
 }
 
 /** Arrival thresholds — never claims "at the entrance"; shows "Arrived · look around" */
@@ -430,7 +481,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '1.4.0'
+export const APP_VERSION = '1.4.1'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -1182,3 +1233,39 @@ export const BANNER_ARROW_HYSTERESIS_DEG = 30
 export const BANNER_ARROW_HOLD_MS = 1000
 /** 이 각도(도) 이상 큰 방향 변화·반대 전환은 히스테리시스 없이 즉시 반영 */
 export const BANNER_ARROW_IMMEDIATE_DEG = 60
+
+// =========================================================================== v1.4.1 Beta — 통합 안정성 패치(4인 버그 감사 2027-01-02 확정 P0+P1+P2)
+// --------------------------------------------------------------------------- K2 종료 전용 상태 머신 (exitLifecycleV2 / exitWatchdogV1)
+/** 종료 요청 API(shutDownPageContainer) 응답을 기다리는 최대 시간(ms) — 다이얼로그 등장 전 단계(3~5초) */
+export const EXIT_REQUEST_TIMEOUT_MS = 4000
+/** 종료 다이얼로그가 떠난 뒤 입력 잠금을 복구하는 워치독(ms) — 요청 타임아웃과 분리(8~12초). 단순 5초 무조건 해제 금지 */
+export const EXIT_DIALOG_WATCHDOG_MS = 10_000
+/** 플래그 OFF 에서도 유지하는 영구 잠금 방지 안전 해제 시간(ms) */
+export const EXIT_SAFETY_WATCHDOG_MS = 12_000
+
+// --------------------------------------------------------------------------- B1·B2 제스처 실행 잠금 · 빠른 두 번째 탭 가드 (lockQueueV1 / doubleTapGuardV1)
+/** 동작별 실행 잠금 기본 유지 시간(ms) — 전역 400ms 시간 잠금 대신 동작(화면 전환·메뉴 실행)에만 건다 */
+export const ACTION_LOCK_MS = 250
+/** 화면 세대 종속 보류 입력 최대 1건의 유효 시간(ms) — 지나면 재실행하지 않고 버린다(C1) */
+export const INPUT_QUEUE_TTL_MS = 200
+/** 목록 선택·화면 전환 직후 더블탭 무시 창(ms) — 상세→목록 튕김(B2) 방지 */
+export const DOUBLE_TAP_GUARD_MS = 350
+
+// --------------------------------------------------------------------------- B3 지도 준비 단계 · 워치독 (mapReadinessV3 / initWatchdogV1)
+/** 0~1.5초: 즉시 안내(거리·직선 방향 선출력) — 준비 문구 없음 */
+export const MAP_PREPARE_TEXT_AFTER_MS = 1500
+/** 1.5~5초: 제한적 안내(`지도 준비 중…`) → 5초 초과: `도로 지도 없음` 상태로 전환(무기한 대기 금지) */
+export const MAP_PREPARE_LIMIT_MS = 5000
+/** v1.4.1 — 도로 지도 없음 상태 문구 키(5개 국어) */
+export const MAP_NO_ROAD_TEXT_KEY = 'mapNoRoad' as const
+
+// --------------------------------------------------------------------------- C11 도로 실패 캐시 분리 · TTL
+/** 도로선 요청 실패('D') 캐시를 정상 커버리지와 분리한 뒤 같은 위치에서 다시 시도하기까지의 유효 시간(ms) */
+export const ROAD_FAILURE_TTL_MS = 20_000
+
+// --------------------------------------------------------------------------- B4 여정·시설 약도 프레임 격리
+/** v1.4.1 — 약도 완성 이미지 캐시(`lastValidSketchRaw`) 재사용 조건: 여정 ID · 목적지 ID · 프레임 세대가 모두 일치 */
+export const SKETCH_FRAME_CACHE_SCOPE = 'tripFacilityEpoch' as const
+
+// --------------------------------------------------------------------------- K1 한글 라벨 글리프 — v1.4.0 롤백 시 허용하던 한글 14자
+export const LEGACY_KO_LABEL_GLYPHS = '길대동로면문번서앙역전중천화' as const

@@ -96,6 +96,8 @@ function makePlugin(fb: ReturnType<typeof fakeBridge>, list: DisplayFacility[], 
     loadFacilities: loaded(list),
     loadRoadLines: async () => [{ classCode: 3, points: [[35.115, 129.042], [35.116, 129.043]] }] as RoadLine[],
     lang: 'ko', now: () => NOW, unlockDelayMs: 1, imageMinIntervalMs: 0,
+    // v1.4.1 — 이 파일은 v1.4.0 제스처·힌트 계약을 고정한다
+    flags: { inputReliabilityV3: false, ...(rest.flags ?? {}) },
     ...rest,
   })
 }
@@ -365,6 +367,7 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
       bridge: fb.bridge,
       loadFacilities: () => new Promise((resolve) => { resolveLoad = resolve }),
       lang: 'ko', now: () => NOW, unlockDelayMs: 1, imageMinIntervalMs: 0,
+      flags: { inputReliabilityV3: false },
       // 데이터 로딩이 끝나기 전까지 첫 화면('loading')이 표시된다
       initialLocation: { latitude: 35.1152, longitude: 129.0422 },
     })
@@ -410,6 +413,7 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
       bridge: fb.bridge,
       loadFacilities: () => new Promise((resolve) => { resolveLoad = resolve }),
       lang: 'ko', now: () => NOW, unlockDelayMs: 1, imageMinIntervalMs: 0,
+      flags: { inputReliabilityV3: false },
       loadingDotsIntervalMs: 15,
       initialLocation: { latitude: 35.1152, longitude: 129.0422 },
     })
@@ -442,6 +446,7 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
       bridge: fb.bridge,
       loadFacilities: () => new Promise((resolve) => { resolveLoad = resolve }),
       lang: 'ko', now: () => NOW, unlockDelayMs: 1, imageMinIntervalMs: 0,
+      flags: { inputReliabilityV3: false },
       loadingDotsIntervalMs: 0,
       initialLocation: { latitude: 35.1152, longitude: 129.0422 },
     })
@@ -481,6 +486,7 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
       initialLocation: { latitude: 48.8566, longitude: 2.3522 },
       loadFacilities: async () => { calls++; return { facilities: [paris], region: 'fr', regions: ['fr'] } },
       lang: 'ko', now: () => NOW, unlockDelayMs: 1, imageMinIntervalMs: 0,
+      flags: { inputReliabilityV3: false },
     })
     await plugin.start()
     await sleep(5)
