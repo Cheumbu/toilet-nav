@@ -323,7 +323,7 @@ describe('v0.8.2 센서 프로브 — iOS requestPermission', () => {
     expect(r.firstEventMs).toBe(0)
     expect(r.lastEventMs).toBe(900)
     expect(r.platform.platform).toBe('ios')
-    expect(r.appVersion).toBe('1.2.0')
+    expect(r.appVersion).toBe('1.3.0')
     expect(h.listenerCount).toBe(0) // 끝나면 리스너 해제
     expect(h.probe.running).toBe(false)
   })

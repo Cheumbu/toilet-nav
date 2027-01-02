@@ -462,7 +462,7 @@ function routeFor(): RouteResult {
   }
 }
 
-async function setupRoute(opts: { loadDetail?: boolean } = {}) {
+async function setupRoute(opts: { loadDetail?: boolean; flags?: Record<string, boolean> } = {}) {
   let nowMs = NOW0
   const now = () => new Date(nowMs)
   const facilities = [fac('osm:n1', east(300).latitude, east(300).longitude, '부산역 화장실')]
@@ -493,7 +493,7 @@ async function setupRoute(opts: { loadDetail?: boolean } = {}) {
           detailAutoLive: () => true,
         }
       : {}),
-    lang: 'ko', now, unlockDelayMs: 1, flags: {}, routingSettings: store, routingManager: manager,
+    lang: 'ko', now, unlockDelayMs: 1, flags: opts.flags ?? {}, routingSettings: store, routingManager: manager,
   })
   await plugin.start()
   await sleep(5)
@@ -541,7 +541,8 @@ const textOf = (spec: PageSpec, name: string): string => spec.texts.find((x) => 
 // =========================================================================== F-03 plugin 통합
 describe('v1.1.3 F-03 — 앵커 단계·배너로 span 이 바뀌어도 z14 상세를 재사용한다(재요청 0 · 깜빡임 0)', () => {
   it('직선(span 1000) → 경로(600) → 앵커 0.7(450): 상세가 계속 켜져 있고 detailCalls 는 1회 그대로', async () => {
-    const s = await setupRoute({ loadDetail: true })
+    // v1.3.0 — 이 테스트는 v1.2 축척식(600 → 450)을 고정한다(롤백 플래그 stableZoomV2=false)
+    const s = await setupRoute({ loadDetail: true, flags: { stableZoomV2: false } })
     await s.toMove()
     await sleep(15)
     expect(s.detailCalls()).toBe(1)
@@ -1191,7 +1192,7 @@ describe('v1.1.3 F-08 — span 이 넓어져 새 도로선이 오기 전에도 �
       initialLocation: { latitude: PBASE.lat, longitude: PBASE.lon, heading: 90, accuracy: 8, timestamp: NOW0 },
       loadFacilities: async () => ({ facilities: [facility], region: 'kr', regions: ['kr'] }),
       loadRoadLines: (lat, lon, o) => new Promise<RoadLine[] | null>((resolve) => { pending.push({ resolve, spanM: o?.spanM }) }),
-      lang: 'ko', now, unlockDelayMs: 1, flags: {},
+      lang: 'ko', now, unlockDelayMs: 1, flags: { stableZoomV2: false },
     })
     await plugin.start()
     await sleep(5)

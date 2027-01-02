@@ -17,6 +17,8 @@ import {
   ROUTE_MAX_MANUAL_REROUTES,
   ROUTE_MIN_INTERVAL_MS,
   ROUTE_TIMEOUT_MS,
+  ROUTE_V2_COOLDOWN_MS,
+  ROUTE_V2_DAILY_CAP,
 } from '../../config.ts'
 import { haversineM } from '../geo.ts'
 import { fetchOrsRoute, orsProvider } from './ors.ts'
@@ -146,6 +148,18 @@ export class RoutingManager {
   getDailyUsage(): { date: string; count: number; cap: number } {
     const u = this.settings.getDailyUsage()
     return { ...u, cap: this.dailyCap }
+  }
+
+  /**
+   * v1.3.0(rerouteV2 · P0-1) — 회의 결론 정책을 manager 에 반영한다:
+   *  · 이동당 자동 재탐색 3회 상한 폐지(단기 예산·디듀프는 AutoRerouteGuard v2 가 맡는다)
+   *  · 최소 간격을 성공 후 쿨다운 10초로 낮춘다(연속 실패 백오프는 guard 가 따로 건다)
+   *  · 일일 앱 상한을 단말 하드캡 800건/일로 올린다(TMAP Free 1,000/일의 80%) — 자동 200건 상한은 guard 담당
+   */
+  applyRerouteV2Policy(): void {
+    this.maxAutoReroutes = Number.POSITIVE_INFINITY
+    this.minIntervalMs = Math.min(this.minIntervalMs, ROUTE_V2_COOLDOWN_MS)
+    this.dailyCap = Math.max(this.dailyCap, ROUTE_V2_DAILY_CAP)
   }
 
   isBusy(): boolean {

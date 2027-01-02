@@ -114,6 +114,8 @@ export type RouteNoticeKind =
   | 'busy'
   | 'off_route'
   | 'no_route'
+  /** v1.3.0(rerouteV2) — 제공자 429 호출 한도 — 쿨터 초기화까지 자동 재탐색 중단 */
+  | 'rate_limited'
 
 const ROUTE_NOTICE_KEYS: Record<RouteNoticeKind, MessageKey> = {
   cooldown: 'routeNoticeCooldown',
@@ -126,6 +128,7 @@ const ROUTE_NOTICE_KEYS: Record<RouteNoticeKind, MessageKey> = {
   busy: 'routeNoticeBusy',
   off_route: 'routeNoticeOffRoute',
   no_route: 'routeNoticeNoRoute',
+  rate_limited: 'routeNoticeRateLimited',
 }
 
 /** 재탐색 거절·안내 문구(572px 본문용) — cooldown 은 남은 초를 채운다 */

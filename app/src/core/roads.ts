@@ -15,6 +15,9 @@ import {
   ROUTE_SKETCH_ANCHOR_TOP_PX,
   ROUTE_SKETCH_SPAN_MAX_M,
   ROUTE_SKETCH_SPAN_MIN_M,
+  ROUTE_V2_OVERVIEW_MIN_M,
+  ROUTE_V2_SPAN_MAX_M,
+  ROUTE_V2_SPAN_TOP_PX,
   SKETCH_HEIGHT,
   SKETCH_PASSED_TAIL_M,
   SKETCH_SPAN_MAX_M,
@@ -517,6 +520,42 @@ export function routeSketchAnchorSpan(
   const step = ROUTE_SKETCH_ANCHOR_SPAN_STEP_M
   const stepped = Math.ceil(raw / step) * step
   return Math.max(ROUTE_SKETCH_SPAN_MIN_M, Math.min(ROUTE_SKETCH_SPAN_MAX_M, stepped))
+}
+
+/**
+ * v1.3.0(stableZoomV2 · P0-4) — 자동 경로 약도 표시 폭(m) 상한 400m · 상단 top 고정 12px.
+ *  · 배너(24px 띠) 등장으로 top 이 12→33px 로 바뀌어도 span 산식은 고정 top=12 를 쓴다(배너 등장만으로 줌 0).
+ *  · 50m 올림 · 150..400m 로 자른다. 400m 보다 먼 회전 지점은 화면 밖으로 나가고 경계 쉐브론·상단 방향·거리 숫자에 맡긴다.
+ */
+export function routeSketchAnchorSpanV2(
+  distanceM: number,
+  anchorYRatio: number = ROUTE_SKETCH_ANCHOR_DEFAULT_RATIO,
+): number {
+  const raw = routeSketchAnchorSpanRawV2(distanceM, anchorYRatio)
+  const step = ROUTE_SKETCH_ANCHOR_SPAN_STEP_M
+  const stepped = Math.ceil(raw / step) * step
+  return Math.max(ROUTE_SKETCH_SPAN_MIN_M, Math.min(ROUTE_V2_SPAN_MAX_M, stepped))
+}
+
+/** v1.3.0(stableZoomV2) — 50m 올림·삼한 전의 연속 목표 span(m). ±20% 히스테리시스 판정에 쓴다 */
+export function routeSketchAnchorSpanRawV2(
+  distanceM: number,
+  anchorYRatio: number = ROUTE_SKETCH_ANCHOR_DEFAULT_RATIO,
+): number {
+  const d = Number.isFinite(distanceM) && distanceM > 0 ? distanceM : 0
+  const r = Number.isFinite(anchorYRatio) ? anchorYRatio : ROUTE_SKETCH_ANCHOR_DEFAULT_RATIO
+  const available = Math.max(1, SKETCH_HEIGHT * r - ROUTE_V2_SPAN_TOP_PX)
+  return (SKETCH_WIDTH * d) / available
+}
+
+/**
+ * v1.3.0(stableZoomV2) — 수동 `전체 경로 보기` 만 허용하는 넓은 표시 폭(m).
+ *  · 경로 전체 거리(50m 올림)를 쓰되 최소 600m · 상한 2000m · 자동 줌 상한 400m 는 쓰지 않는다.
+ */
+export function routeOverviewSpanM(routeTotalM: number): number {
+  const d = Number.isFinite(routeTotalM) && routeTotalM > 0 ? routeTotalM : 0
+  const stepped = Math.ceil(d / 50) * 50
+  return Math.max(ROUTE_V2_OVERVIEW_MIN_M, Math.min(2000, stepped))
 }
 
 /**

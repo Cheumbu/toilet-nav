@@ -75,10 +75,12 @@ function fakeBridge() {
 function makePlugin(fb: ReturnType<typeof fakeBridge>, opts: {
   loadRoadLines?: (lat: number, lon: number, o?: { spanM?: number; signal?: AbortSignal }) => Promise<RoadLine[] | null>
   initialLocation?: any
+  flags?: Record<string, boolean>
 } = {}) {
   return new ToiletGlassesPlugin({
     bridge: fb.bridge,
     lang: 'ko',
+    flags: opts.flags,
     now: () => NOW,
     unlockDelayMs: 1,
     imageMinIntervalMs: 0,
@@ -183,6 +185,8 @@ describe('v0.5.2 회전 재요청 금지 · 요청 세대·취소', () => {
     const first = deferred<RoadLine[] | null>()
     let n = 0
     const plugin = makePlugin(fb, {
+      // v1.3.0 — 이 테스트는 이동 20m 로 표시 폭이 바뀌어 새 요청이 나가는 v1.2 축척식을 전제한다(롤백 플래그)
+      flags: { stableZoomV2: false },
       loadRoadLines: (lat, lon, o) => {
         n++
         signals.push(o?.signal)

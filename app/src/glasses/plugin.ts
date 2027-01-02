@@ -90,6 +90,8 @@ import {
   RENDER_SKETCH_MIN_MS,
   ROUTE_CAMERA_ANCHOR_CENTER_RATIO,
   ROUTE_NOTICE_MS,
+  ROUTE_V2_DAILY_AUTO_CAP,
+  ROUTE_V2_DAILY_CAP,
   BLE_CONGESTION_HOLD_MS,
   BLE_CONGESTION_SEND_MS,
   SKETCH_HEIGHT,
@@ -111,9 +113,10 @@ import type { DisplayFacility } from '../core/dedupe.ts'
 import { arrivalState, bearingDeg, formatDistance, haversineM, headingIsFresh, smoothHeading } from '../core/geo.ts'
 import { sortByDistance, type NearbyFacility } from '../core/pack.ts'
 import { buildRouteSketchModel, buildSketchModel, detailCoverageCovers, routeSketchAnchorSpan, routeSketchSpanForDistance, sketchSpanForDistance, type RoadLine, type SketchDetailSource, type SketchModel } from '../core/roads.ts'
+import { StableZoomController } from '../core/navigation/stable-zoom.ts'
 import { RoutingManager } from '../core/routing/manager.ts'
 import { AutoRerouteGuard } from '../core/routing/auto-reroute.ts'
-import { computeRejoinHint } from '../core/routing/rejoin.ts'
+import { computeLocalDetourHint, computeRejoinHint } from '../core/routing/rejoin.ts'
 import { rankQuickSwitchCandidates, type QuickSwitchCandidate } from '../core/navigation/quick-switch.ts'
 import { isAbsoluteCompassSupported, shouldShowCompassPrompt } from './compass-prompt.ts'
 import { freshnessStatusText, freshnessLevel, freshnessThresholds } from './freshness.ts'
@@ -163,7 +166,7 @@ import {
   type RouteNoticeKind,
 } from './route-view.ts'
 import { renderSketchGray4 } from './sketch.ts'
-import { flowDepthRawBytes, renderFlowDepthFrame } from './flow-depth.ts'
+import { isBlankPixels, renderFlowDepthFrame, renderMinimalFrame, type FlowDepthFrame } from './flow-depth.ts'
 import {
   FlowDepthModeMachine,
   alleyDensityPer100m,
@@ -601,7 +604,8 @@ interface ImageTask {
   id: number
   name: string
   key: string
-  raw: () => number[] | Uint8Array
+  /** v1.3.0(continuousSketchV2) — null 이면 빈 프레임(지도 꺼짐) 금지에 따라 전송을 건넌다 */
+  raw: () => number[] | Uint8Array | null
   /** v0.5.4 — 화면 세대. 현재 pageEpoch 와 다르면 전송하지 않는다(늦은 로딩 이미지·이전 화면 약도 차단) */
   epoch?: number
   /** v0.7.0 — 전송 실패 재시도 횟수(최대 3회) */
@@ -616,6 +620,15 @@ interface ImageTask {
   journeyId?: number
   /** v1.1.2 (E-70) — 실제 경로 약도 모델 프레임인가(방향 보기 카드·직선 약도는 false). 전송 성공 뒤 카메라 앵커 단계를 한 단계 진행한다 */
   sketchFrame?: boolean
+}
+
+function pixelsLookValid(px: Uint8Array, w: number, h: number): boolean {
+  if (!(px instanceof Uint8Array) || px.length !== w * h) return false
+  for (let i = 0; i < px.length; i++) {
+    const v = px[i]
+    if (!Number.isInteger(v) || v < 0 || v > 15) return false
+  }
+  return true
 }
 
 export class ToiletGlassesPlugin {
@@ -721,6 +734,20 @@ export class ToiletGlassesPlugin {
   private flowDepthMachine = new FlowDepthModeMachine()
   private flowDepthMode: FlowDepthMode = 'WALK'
   private flowDepthUserOverride: boolean | null = null
+  /** v1.3.0(stableZoomV2 · P0-4) — 자동 줌 안정화(±20% 히스테리시스 · 5초 유지 · 1단계 · 모드 디바운스) */
+  private stableZoom = new StableZoomController()
+  /** v1.3.0(stableZoomV2) — 수동 전체 경로 보기(600m+ 허용 · 명시 조작) */
+  private routeOverview = false
+  /** v1.3.0(continuousSketchV2 · P0-5) — 마지막 정상 약도 프레임(blankFrame 대체용) · 지도 일시 지연 시작 시각 */
+  private lastValidSketchRaw: number[] | null = null
+  private lastValidSketchSize = ''
+  private mapDelayedSince = 0
+  /** v1.3.0(continuousSketchV2) — 억제가 이어진 시간 누적 시작(0 = 억제 아님) */
+  private suppressSince = 0
+  /** v1.3.0(rerouteV2 · P0-1) — 자동 재탐색 요청 시작 시각(지연 계측) */
+  private rerouteRequestedAt = 0
+  /** v1.3.0(rerouteV2 · P0-3) — 4단 폴백 현재 단계(1 API · 2 경로 유지 · 3 로컬 우회 · 4 직선 방위) */
+  private routeFallbackStage: 1 | 2 | 3 | 4 = 1
   /** v1.1.0(pocketHiddenPolicyV1) — 안내 활성 알림 상태 · hidden 위험 · 복귀 재동기화 */
   private navActivity = false
   private hiddenRisk = false
@@ -940,6 +967,9 @@ export class ToiletGlassesPlugin {
       deps.routingSettings ??
       new RoutingSettingsStore(null, { now: () => this.now(), autoRerouteDefault: this.flags.autoRerouteDefault !== false })
     this.routingManager = deps.routingManager ?? new RoutingManager({ settings: this.routingSettings, now: () => this.now() })
+    // v1.3.0(rerouteV2 · P0-1) — 자동 재탐색 게이트 v2(20m·5초 · 10초+백오프 · 60초 3회/10분 6회+디듀프 · 자동 200/하드캡 800 · headingHold 분리)
+    this.autoGuard = new AutoRerouteGuard({ v2: this.flags.rerouteV2 !== false })
+    if (this.flags.rerouteV2 !== false) this.routingManager.applyRerouteV2Policy()
 
     // v1.0.0(#4 fastLocationFallback) — 폴링 공백 단축(2s 공백 → 1.5s 폴링). 롤백이면 v0.9.6(3s·2s)
     const fastLoc = this.flags.fastLocationFallback !== false
@@ -958,7 +988,7 @@ export class ToiletGlassesPlugin {
       : { sketchMoveM: LEGACY_RENDER_SKETCH_MOVE_M, sketchMaxWaitMs: LEGACY_RENDER_SKETCH_MAX_WAIT_MS }
     this.scheduler = new RenderScheduler(
       { fastMs, dialMs, sketchMs, ...legacySketchTiers, ...(deps.renderTiers ?? {}) },
-      { sharedBudget: this.flags.unifiedScheduler !== false },
+      { sharedBudget: this.flags.unifiedScheduler !== false, continuousSketch: this.flags.continuousSketchV2 !== false },
     )
     // 표시값 갱신 간격을 다이얼 간격과 같게 두어 글자·다이얼 숫자가 어긋나지 않게 한다
     // (레거시 imageMinIntervalMs 테스트에서는 0 — 글자는 바로, 다이얼만 간격 제한)
@@ -971,7 +1001,10 @@ export class ToiletGlassesPlugin {
       // v1.1.0(ttcManeuverV1) — TTC 회전 단계 + 회전 ID 단계 고정. 플래그 하나라도 OFF 면 v1.0.0 고정 30m
       ttcManeuver: this.flags.ttcManeuverV1 === true && this.flags.speedProfileV1 === true,
     })
-    this.estimator = new LocationEstimator({ adaptiveEma: this.flags.adaptiveEmaV1 === true })
+    this.estimator = new LocationEstimator({
+      adaptiveEma: this.flags.adaptiveEmaV1 === true,
+      softHold: this.flags.estimatorSoftHold !== false,
+    })
     const tickMs = Math.max(1, this.moveLocationPollMs > 0 ? this.moveLocationPollMs : fastLoc ? LOC_POLL_INTERVAL_MS : MOVE_LOCATION_POLL_MS)
     const b = this.bridge
     this.source = new LocationInputManager({
@@ -1164,6 +1197,17 @@ export class ToiletGlassesPlugin {
       flowDepthEffectiveMode: this.flowDepthEffectiveMode(),
       flowDepthRenderer: flowDepthRendererKind(this.flowDepthEffectiveMode(), this.flowDepthFlags()),
       flowDepthEnabled: this.flowDepthActive(),
+      // v1.3.0 — P0 5종 안정화 관찰용
+      routeFallbackStage: this.routeFallbackStage,
+      mapDelayed: this.mapDelayedSince !== 0,
+      blankFramePreventedCount: this.diag.blankFramePreventedCount ?? 0,
+      renderFailureCount: this.diag.renderFailureCount ?? 0,
+      lastSuccessfulSketchAt: this.diag.lastSuccessfulSketchAt ?? null,
+      rerouteFailReason: this.diag.rerouteFailReason ?? null,
+      rerouteLatencyMs: this.diag.rerouteLatencyMs ?? null,
+      autoRerouteFailureCount: this.autoGuard.failureCount,
+      autoRerouteQuotaResetAt: this.autoGuard.quotaResetAt,
+      routeOverview: this.routeOverview,
     }
   }
 
@@ -2661,7 +2705,9 @@ export class ToiletGlassesPlugin {
     const routeActive = this.view === 'move' && this.routeActive() && this.routeStatus === 'active'
     const trustedFix = snap.quality === 'good' || snap.quality === 'fair'
     const accM = this.lastEstimate?.accuracy ?? null
-    const usage = this.routingSettings.getDailyUsage()
+    const v2 = this.flags.rerouteV2 !== false
+    const usage = v2 ? this.routingManager.getDailyUsage() : this.routingSettings.getDailyUsage()
+    const loc = this.location
     const verdict = this.autoGuard.evaluate({
       nowMs,
       tripEpoch: this.tripEpoch,
@@ -2674,15 +2720,30 @@ export class ToiletGlassesPlugin {
       paused: snap.paused,
       locating: snap.locating,
       managerCooldown: this.routingManager.cooldownRemainingMs(nowMs) > 0,
-      // v1.0.0(#10) — 정확도 보정 max(35m, 2×acc) · HOLD 금지 · 동시 1건 · 40/50 예약 중지
       accuracyM: accM,
+      // v1.3.0(rerouteV2) — headingHold 는 위치 기반 재탐색을 막지 않는다(분리)
       headingHold: this.flags.headingEngineV2 && this.heading.mode === 'hold',
       inFlight: this.routeStatus === 'requesting' || this.pendingRequest != null,
       dailyCount: usage.count,
       dailyCap: usage.cap,
+      ...(v2
+        ? {
+            dailyAutoCap: ROUTE_V2_DAILY_AUTO_CAP,
+            lat: loc?.latitude ?? null,
+            lon: loc?.longitude ?? null,
+            headingDeg: this.currentHeading(),
+            destinationId: this.selectedFacility?.id ?? null,
+          }
+        : {}),
     })
     if (verdict !== 'eligible') return
-    this.autoGuard.noteAttempt(nowMs)
+    this.autoGuard.noteAttempt(nowMs, {
+      lat: loc?.latitude ?? null,
+      lon: loc?.longitude ?? null,
+      headingDeg: this.currentHeading(),
+      destinationId: this.selectedFacility?.id ?? null,
+    })
+    this.rerouteRequestedAt = nowMs
     void this.requestWalkingRoute('auto').catch((e) => this.recordError('autoReroute', e))
   }
 
@@ -2719,16 +2780,22 @@ export class ToiletGlassesPlugin {
     return t(l, 'routeBanner', { dist })
   }
 
-  /** v1.0.0(#11) — 이탈 중 현재 위치 → 최근 경로 구간 복귀점 방향(로컬 계산 · API 0회) */
+  /** v1.0.0(#11) — 이탈 중 현재 위치 → 최근 경로 구간 복귀점 방향(로컬 계산 · API 0회)
+   *  v1.3.0(rerouteV2) — 3단(로컬 간이 우회)에서는 캐시 도로선 방향까지 반영한 computeLocalDetourHint 를 쓴다 */
   private localRejoinHint(): { arrow: string; bearingDeg: number; distanceM: number } | null {
     const loc = this.location
     const tracker = this.routeTracker
     if (!loc || !tracker) return null
+    const opts = { anchorAlongM: this.routeState?.alongM ?? null, headingDeg: this.currentHeading() }
+    if (this.flags.rerouteV2 !== false && this.routeFallbackStage === 3) {
+      const detour = computeLocalDetourHint({ lat: loc.latitude, lon: loc.longitude }, tracker.points, tracker.cum, this.roadLines, opts)
+      if (detour) return { arrow: detour.arrow, bearingDeg: detour.bearingDeg, distanceM: detour.distanceM }
+    }
     return computeRejoinHint(
       { lat: loc.latitude, lon: loc.longitude },
       tracker.points,
       tracker.cum,
-      { anchorAlongM: this.routeState?.alongM ?? null, headingDeg: this.currentHeading() },
+      opts,
     )
   }
 
@@ -3140,12 +3207,31 @@ export class ToiletGlassesPlugin {
     const cameraStage = isRoute && cameraAnchorOn ? this.routeCameraAnchor.stage : 0
     const anchorYRatio = cameraAnchorOn ? routeCameraAnchorRatioForStage(cameraStage) : ROUTE_CAMERA_ANCHOR_CENTER_RATIO
     const bannerText = isRoute ? this.offRouteBannerText() ?? undefined : undefined
-    const span = isRoute
-      ? this.scheduler.spanWithHysteresis(
-          cameraAnchorOn ? routeSketchAnchorSpan(baseDistance, anchorYRatio, bannerText != null) : routeSketchSpanForDistance(baseDistance),
-          prevSpan,
-        )
-      : this.scheduler.stableSpanForDistance(baseDistance, prevSpan)
+    let span: number
+    if (this.flags.stableZoomV2 !== false) {
+      // v1.3.0(stableZoomV2 · P0-4) — 자동 상한 400m · top=12 고정 · ±20% · 5초 유지 · 1단계 · 정지 유지 · 모드 디바운스
+      const nowZ = this.now().getTime()
+      const stopped = snap.paused === true || (this.speedReliable && this.speedMps != null && this.speedMps <= 0.3)
+      const z = isRoute
+        ? this.stableZoom.update({
+            nowMs: nowZ,
+            modal: 'route',
+            distanceM: baseDistance,
+            anchorYRatio,
+            stopped,
+            manualOverview: this.routeOverview,
+            routeTotalM: this.routeResult?.distance,
+          })
+        : this.stableZoom.update({ nowMs: nowZ, modal: 'straight', distanceM: baseDistance, stopped })
+      span = z.spanM
+    } else {
+      span = isRoute
+        ? this.scheduler.spanWithHysteresis(
+            cameraAnchorOn ? routeSketchAnchorSpan(baseDistance, anchorYRatio, bannerText != null) : routeSketchSpanForDistance(baseDistance),
+            prevSpan,
+          )
+        : this.scheduler.stableSpanForDistance(baseDistance, prevSpan)
+    }
     const covered = this.scheduler.roadCovers(this.roadCoverage, loc.latitude, loc.longitude, span, DATA_TAG)
     // v1.1.3(F-08) — span 이 넓어져 새 도로선 요청이 진행 중이어도 직전에 받아 둔 도로선을 그대로 유지한다
     //  (stale-while-revalidate — 화면 밖 도로선은 모델이 bbox 로 걸러내고, 겹치는 부분만 현재 축척으로 다시 투영된다).
@@ -3572,6 +3658,10 @@ export class ToiletGlassesPlugin {
     this.flowDepthMode = this.flowDepthActive() ? 'WALK' : 'FALLBACK'
     // v1.1.2 (E-70) — 세션 종료 — 카메라 앵커 초기화
     this.routeCameraAnchor.reset()
+    // v1.3.0 — 자동 줌·수동 전체 보기·4단 폴백 단계 초기화
+    this.stableZoom.reset()
+    this.routeOverview = false
+    this.routeFallbackStage = 1
     this.speedMps = null
     this.speedReliable = false
     this.resyncing = false
@@ -3761,6 +3851,10 @@ export class ToiletGlassesPlugin {
         this.routeStatus = 'active'
         this.routeFallbackKind = null
         this.routeFallbackAt = 0
+        // v1.3.0(rerouteV2) — 4단 폴백: 키·한도·오프라인·429 는 3단(로컬 우회 방향), 그 밖은 2단(기존 경로 유지+복귀 방향)
+        if (this.flags.rerouteV2 !== false) {
+          this.routeFallbackStage = noticeKind === 'no_key' || noticeKind === 'daily_cap' || noticeKind === 'offline' || noticeKind === 'rate_limited' ? 3 : 2
+        }
         this.setRouteNotice(noticeKind, secs)
         await this.renderPage()
         return 'ignored'
@@ -3769,6 +3863,8 @@ export class ToiletGlassesPlugin {
       this.routeStatus = 'fallback'
       this.routeFallbackKind = fallbackKind
       this.routeFallbackAt = this.now().getTime()
+      // v1.3.0(rerouteV2) — 경로 없음 → 4단(직선 방위·거리 + 지도·내 위치 유지 · 직전 도로선 보존)
+      if (this.flags.rerouteV2 !== false) this.routeFallbackStage = 4
       this.moveMode = 'straight'
       this.routeResult = null
       this.routeTracker = null
@@ -3814,6 +3910,18 @@ export class ToiletGlassesPlugin {
       },
       { reason: reqReason },
     )
+    // v1.3.0(rerouteV2 · P0-1) — 자동 재탐색 결과를 게이트에 반영(성공 → 실패 연속 0 · 429 → 쿼터 초기화까지 quota · 그 밖 실패 → 백오프)
+    if (reason === 'auto' && this.flags.rerouteV2 !== false) {
+      const tnow = this.now().getTime()
+      this.autoGuard.noteOutcome(outcome.ok === true, outcome.ok ? null : outcome.kind, tnow)
+      if (outcome.ok) {
+        this.diag.rerouteLatencyMs = this.rerouteRequestedAt > 0 ? Math.max(0, tnow - this.rerouteRequestedAt) : null
+        this.diag.rerouteFailReason = null
+      } else {
+        this.diag.rerouteFailReason = outcome.kind
+      }
+      this.publishDiag()
+    }
     // v0.7.1 F-05 — 응답 반영 직전에 요청·이동 세션·설정·동의 세대를 모두 검증한다(불일치 → 즉시 폐기)
     const stillOwned = navEpoch === this.navEpoch && requestId === this.routeRequestSeq && tripEpoch === this.tripEpoch
     const settingsStillValid =
@@ -3838,15 +3946,23 @@ export class ToiletGlassesPlugin {
     if (outcome.ok) {
       this.clearRouteNotice()
       this.routeResult = outcome.result
-      this.routeTracker = RouteTracker.fromRoute(outcome.result, { arrivalV2: this.flags.arrivalV2 !== false })
+      this.routeTracker = RouteTracker.fromRoute(outcome.result, {
+        arrivalV2: this.flags.arrivalV2 !== false,
+        // v1.3.0(positionTrackingV2 · P0-2) — 이탈 감지 v2 · 창 ±100m 확장 · 전역 재평가 · 20초 뒤 투영 동결
+        positionTrackingV2: this.flags.positionTrackingV2 !== false,
+      })
       this.moveMode = 'route'
       this.routeStatus = 'active'
       this.routeFallbackKind = null
       this.routeFallbackAt = 0
       this.routeState = null
       this.routeRevision++
+      this.routeFallbackStage = 1
       // v1.1.2 (E-70) — 첫 경로 탐색은 새 안내 세션(첫 프레임 가운데) · 재탐색(reroute/auto)은 앵커 유지
-      if (reason === 'initial') this.routeCameraAnchor.reset()
+      if (reason === 'initial') {
+        this.routeCameraAnchor.reset()
+        this.stableZoom.reset()
+      }
       this.engine.resetTrip('route')
       // v1.0.0(#2) — 재탐색 완료 → 긴급 약도 1장 · v1.0.0(#13) — 재탐색 완료 안내
       if (reason !== 'initial') {
@@ -3886,11 +4002,15 @@ export class ToiletGlassesPlugin {
     if (wasRoute) {
       this.routeStatus = 'active'
       this.routeFallbackKind = null
-      this.setRouteNotice('network_error')
+      // v1.3.0(rerouteV2) — 429 호출 한도는 전용 안내 + 3단, 그 밖 실패는 2단(기존 경로 유지 + 복귀 방향)
+      const noticeKind: RouteNoticeKind = kind === 'rate_limited' ? 'rate_limited' : 'network_error'
+      if (this.flags.rerouteV2 !== false) this.routeFallbackStage = kind === 'rate_limited' ? 3 : 2
+      this.setRouteNotice(noticeKind)
       await this.renderPage()
       return 'ignored'
     }
     // 실패 → 즉시 직선 폴백(자동 재시도·다른 provider 전환 없음)
+    if (this.flags.rerouteV2 !== false) this.routeFallbackStage = 4
     this.moveMode = 'straight'
     this.routeStatus = 'fallback'
     this.routeFallbackKind = kind
@@ -4579,6 +4699,12 @@ export class ToiletGlassesPlugin {
       if (infoLines.length > 0) infoLines[0] = fitLinePx(full, 572)
       else infoLines.push(fitLinePx(full, 572))
     }
+    // v1.3.0(continuousSketchV2) — 마지막 정상 프레임을 유지하는 동안 상단 본문에 `지도 일시 지연 · N초` 를 표시한다
+    if (this.mapDelayedSince !== 0) {
+      const sec = Math.max(1, Math.floor((this.now().getTime() - this.mapDelayedSince) / 1000))
+      const delayLine = fitLinePx(t(l, 'mapDelayedLine', { n: sec }), 572)
+      infoLines = [delayLine, ...infoLines.slice(0, 2)]
+    }
     // v0.9.1 — 힌트는 MoveInteractionModel 단일 출처(상태·보기 모드·실오 유형을 모두 모델이 판단):
     //  더블탭은 항상 `뒤로` · 경로 보행 중 탭은 보기 전환(지도↔방향)으로 고정이다.
     const inter = this.moveInteraction()
@@ -4883,28 +5009,46 @@ export class ToiletGlassesPlugin {
     if (sketch) {
       this.scheduler.noteSketchPending(nowMs)
       const kind = sketch.urgentSketchKind
+      const continuousSketch = this.flags.continuousSketchV2 !== false
       // v1.1.0(blePriorityV1) — 회전 임박(TTC ≤ 3초)·임계 상태 우선 창에는 약도(20,736B)를 보내지 않는다.
-      //  글자·화살표(높은 우선순위)가 BLE 를 먼저 쓰도록 미루고, 억제가 풀리면 그때 최신 약도 1장만 보낸다(latest-wins).
+      //  v1.3.0(continuousSketchV2) — OFF_ROUTE 는 억제 대상에서 빠졌고, 어떤 억제 상태에서도 최대 2초 하트비트 1장을 보장한다.
       if (this.flags.blePriorityV1 !== false && this.scheduler.sketchSuppressed(nowMs)) {
-        bumpWait(Math.max(1, this.scheduler.sketchSuppressWaitMs(nowMs)))
-      } else if (this.scheduler.sketchDue(nowMs)) {
-        // 일반 예약 티어(긴급 플래그가 있어도 예약 시각이면 이 경로 — 예산 소모 없음)
-        sketchDueNow = true
-      } else if (kind === 'switch' && this.scheduler.sketchSwitchReady(nowMs)) {
-        // v0.9.3 — 탭 보기 전환 긴급 스케치: 하한 300ms + 전환 전용 예산
-        sketchDueNow = true
-      } else if (kind === 'urgent' && urgentOn && this.scheduler.sketchUrgentReady(nowMs)) {
-        // v1.0.0(#2) — 긴급 약도: 하한 1,500ms + 긴급 예산(41,472B/min) + 공통 예산
-        sketchDueNow = true
-      } else {
-        let w = this.scheduler.sketchWaitMs(nowMs)
-        if (kind === 'switch' && this.scheduler.sketchSwitchBudgetOk(nowMs)) {
-          // 하한(300ms)만 남았으면 그 시각에 깨운다. 예산이 없으면 예약 티어로 폴백한다
-          w = Math.min(w, this.scheduler.sketchSwitchWaitMs(nowMs))
-        } else if (kind === 'urgent' && urgentOn && this.scheduler.sketchUrgentBudgetOk(nowMs)) {
-          w = Math.min(w, this.scheduler.sketchUrgentWaitMs(nowMs))
+        if (this.suppressSince === 0) this.suppressSince = nowMs
+        this.diag.suppressSkipCount = (this.diag.suppressSkipCount ?? 0) + 1
+        const heartbeatOk =
+          continuousSketch && this.scheduler.sketchHeartbeatDue(nowMs) && urgentOn && this.scheduler.sketchUrgentReady(nowMs)
+        if (heartbeatOk) {
+          // 하트비트 프레임 — 긴급 슬롯으로 내보내고 최신 프레임을 하나만 내보낸다(latest-wins)
+          sketch.urgentSketchKind = 'urgent'
+          sketch.urgentSketch = true
+          sketchDueNow = true
+        } else {
+          bumpWait(Math.max(1, this.scheduler.sketchSuppressWaitMs(nowMs)))
         }
-        bumpWait(w)
+      } else {
+        if (this.suppressSince !== 0) {
+          this.diag.sketchSuppressedMs = (this.diag.sketchSuppressedMs ?? 0) + Math.max(0, nowMs - this.suppressSince)
+          this.suppressSince = 0
+        }
+        if (this.scheduler.sketchDue(nowMs)) {
+          // 일반 예약 티어(긴급 플래그가 있어도 예약 시각이면 이 경로 — 예산 소모 없음)
+          sketchDueNow = true
+        } else if (kind === 'switch' && this.scheduler.sketchSwitchReady(nowMs)) {
+          // v0.9.3 — 탭 보기 전환 긴급 스케치: 하한 300ms + 전환 전용 예산
+          sketchDueNow = true
+        } else if (kind === 'urgent' && urgentOn && this.scheduler.sketchUrgentReady(nowMs)) {
+          // v1.0.0(#2) — 긴급 약도: 하한 1,500ms + 긴급 예산(41,472B/min) + 공통 예산
+          sketchDueNow = true
+        } else {
+          let w = this.scheduler.sketchWaitMs(nowMs)
+          if (kind === 'switch' && this.scheduler.sketchSwitchBudgetOk(nowMs)) {
+            // 하한(300ms)만 남았으면 그 시각에 깨운다. 예산이 없으면 예약 티어로 폴백한다
+            w = Math.min(w, this.scheduler.sketchSwitchWaitMs(nowMs))
+          } else if (kind === 'urgent' && urgentOn && this.scheduler.sketchUrgentBudgetOk(nowMs)) {
+            w = Math.min(w, this.scheduler.sketchUrgentWaitMs(nowMs))
+          }
+          bumpWait(w)
+        }
       }
     }
 
@@ -4965,6 +5109,11 @@ export class ToiletGlassesPlugin {
     const startedAt = this.now().getTime()
     try {
       const raw = task.raw()
+      if (raw == null) {
+        // v1.3.0(continuousSketchV2) — 빈 프레임 미전송: 마지막 정상 프레임도 최소 약도도 없으면 보내지 않는다
+        clearUrgentFlags()
+        return
+      }
       await send.call(this.bridge, new ImageRawDataUpdate({ containerID: task.id, containerName: task.name, imageData: raw as number[] }))
       // 전송 도중 화면이 바뀌었으면 성공 기록을 남기지 않는다(새 화면이 자기 이미지를 다시 보낸다)
       if (task.epoch != null && task.epoch !== this.pageEpoch) return
@@ -5208,7 +5357,9 @@ export class ToiletGlassesPlugin {
           const fdMode = this.flowDepthEffectiveMode()
           const fdFlags = this.flowDepthFlags()
           this.queueImage({
-            id: im.id, name: im.name, key, raw: () => flowDepthRawBytes(model, im.w, im.h, fdMode, fdFlags), epoch,
+            id: im.id, name: im.name, key,
+            // v1.3.0(continuousSketchV2) — 빈 프레임 미전송·마지막 정상 프레임 유지·지도 일시 지연 표시
+            raw: () => this.nextSketchRaw(model, im.w, im.h, fdMode, fdFlags), epoch,
             urgentSketch: urgentKind != null, urgentSketchKind: urgentKind, journeyId,
             // v1.1.2 (E-70) — 실제 경로 약도 프레임만 전송 성공 뒤 카메라 앵커 단계를 진행한다
             sketchFrame: true,
@@ -5220,6 +5371,100 @@ export class ToiletGlassesPlugin {
         this.queueImage({ id: im.id, name: im.name, key, raw: () => loadingArtRawBytes(im.w, im.h), epoch, journeyId })
       }
     }
+  }
+
+  /** v1.3.0(stableZoomV2) — 수동 `전체 경로 보기` 켜기/끄기(600m+ 허용 · 명시 조작). 경로 모드에서만 의미가 있다 */
+  setRouteOverview(on: boolean): void {
+    if (this.flags.stableZoomV2 === false) return
+    const next = on === true
+    if (this.routeOverview === next) return
+    this.routeOverview = next
+    if (this.view === 'move' && this.routeActive() && this.navSnapshot) {
+      this.updateSketchForSnapshot(this.navSnapshot)
+      void this.renderPage()
+    }
+  }
+
+  /**
+   * v1.3.0(continuousSketchV2 · P0-5) — 약도 프레임 바이트를 만들면서 빈 프레임(전부 0)을 절대 정상 프레임처럼 내보내지 않는다.
+   *  · 예외·빈 프레임 → renderFailureCount++ · blankFramePreventedCount++ · 마지막 정상 프레임 유지(+ 지도 일시 지연 표시)
+   *  · 마지막 정상 프레임이 없으면 최소 약도(점 약도 + 나춘반)로 대체한다. 그것도 빈 프레임이면 null(미전송).
+   *  · 정상 전송분은 lastValidSketchRaw 로 보관한다.
+   */
+  private nextSketchRaw(
+    model: SketchModel,
+    w: number,
+    h: number,
+    mode: FlowDepthMode,
+    flags: FlowDepthFlagSubset,
+  ): number[] | null {
+    const nowMs = this.now().getTime()
+    let frame: FlowDepthFrame | null = null
+    let failed = false
+    let reason: string | null = null
+    try {
+      frame = renderFlowDepthFrame(model, mode, flags, w, h)
+    } catch (e) {
+      failed = true
+      reason = e instanceof Error ? e.message : 'exception'
+    }
+    if (frame && (frame.blank === true || isBlankPixels(frame.px) || !pixelsLookValid(frame.px, w, h))) {
+      failed = true
+      reason = frame.reason ?? 'blank'
+    }
+    if (!failed && frame && frame.fallback) {
+      // 원출력 폴백(비유한·예외에서 회수된 경우) — 전송은 하되 렌더 실패로 센다
+      this.diag.renderFailureCount = (this.diag.renderFailureCount ?? 0) + 1
+      this.diag.lastRenderFailReason = frame.reason ?? 'fallback'
+    }
+    const degraded = failed || !frame || frame.fallback === true
+    if (degraded) {
+      const fr: FlowDepthFrame | null = frame
+      if (!(fr && fr.fallback === true && !failed)) {
+        this.diag.renderFailureCount = (this.diag.renderFailureCount ?? 0) + 1
+      }
+      this.diag.lastRenderFailReason = reason ?? fr?.reason ?? 'fallback'
+      const blank = failed || !fr || fr.blank === true || isBlankPixels(fr.px)
+      // v1.3.0 — 빈 프레임(또는 예외로 빈 프레임이 될 뻔한 프레임)을 마지막 정상 프레임·최소 약도로 막은 횟수
+      this.diag.blankFramePreventedCount = (this.diag.blankFramePreventedCount ?? 0) + 1
+      if (this.flags.continuousSketchV2 !== false) {
+        const sizeKey = `${w}x${h}`
+        const hasLast = !!this.lastValidSketchRaw && this.lastValidSketchRaw.length > 0 && this.lastValidSketchSize === sizeKey
+        if (blank || hasLast) {
+          // 빈 프레임 또는 예외 폴백 — 마지막 정상 프레임이 있으면 그것을 유지한다
+          if (hasLast) {
+            if (this.mapDelayedSince === 0) this.mapDelayedSince = nowMs
+            this.diag.mapDelayed = true
+            return this.lastValidSketchRaw
+          }
+        }
+        if (!blank && fr) {
+          // 예외에서 최소 약도로 회수된 프레임(마지막 정상 프레임 없음) — 그대로 보낸다
+          if (this.mapDelayedSince === 0) this.mapDelayedSince = nowMs
+          this.diag.mapDelayed = true
+          return Array.from(fr.packed)
+        }
+        const minimal = renderMinimalFrame(w, h, reason ?? 'blank')
+        if (!minimal.blank && !isBlankPixels(minimal.px)) {
+          if (this.mapDelayedSince === 0) this.mapDelayedSince = nowMs
+          this.diag.mapDelayed = true
+          return Array.from(minimal.packed)
+        }
+        // 마지막 정상 프레임도 최소 약도도 없으면 빈 프레임을 보내지 않는다
+        return null
+      }
+      if (!blank && fr) return Array.from(fr.packed)
+      return null
+    }
+    const packed = Array.from(frame!.packed)
+    this.lastValidSketchRaw = packed
+    this.lastValidSketchSize = `${w}x${h}`
+    if (this.mapDelayedSince !== 0) {
+      this.mapDelayedSince = 0
+      this.diag.mapDelayed = false
+    }
+    this.diag.lastSuccessfulSketchAt = nowMs
+    return packed
   }
 
   private queueImage(task: ImageTask): void {

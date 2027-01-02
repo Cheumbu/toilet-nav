@@ -238,7 +238,7 @@ describe('v1.1.2 E-70 plugin — 첫 프레임 가운데 → 신뢰 이동 뒤 �
 
 describe('v1.1.2 E-70 plugin — 롤백 플래그 routeCameraAnchorV1=false 는 v1.1.1 동작', () => {
   it('중간 중심(144,72 아님) · 2.2d 축척 · 단계 없음(cameraAnchorStage null)', async () => {
-    const s = await setup({ flags: { routeCameraAnchorV1: false } })
+    const s = await setup({ flags: { routeCameraAnchorV1: false, stableZoomV2: false } })
     await s.toMove()
     await s.routeIt()
     expect(s.plugin.snapshot().moveMode).toBe('route')

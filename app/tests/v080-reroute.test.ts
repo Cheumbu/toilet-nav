@@ -121,6 +121,8 @@ interface SetupOpts {
   key?: string | null
   consent?: boolean
   initialLocation?: any
+  /** v1.3.0 — P0 롤백 플래그(이 파일의 plugin 통합 테스트는 v1.2 동작 고정) */
+  flags?: Record<string, boolean>
 }
 async function setup(opts: SetupOpts = {}) {
   let nowMs = NOW0
@@ -148,6 +150,8 @@ async function setup(opts: SetupOpts = {}) {
     now,
     unlockDelayMs: 1,
     imageMinIntervalMs: 0,
+    // v1.3.0 — 이 파일은 v1.2.0 경로(이동당 3회 · 35m·10초)를 고정한다 → P0 롤백 플래그로 v1 경로 검증
+    flags: { rerouteV2: false, positionTrackingV2: false, ...(opts.flags ?? {}) },
     routingSettings: store,
     routingManager: manager,
   })
@@ -532,7 +536,7 @@ describe('v0.8.0 옵트인 자동 재탐색 — 3중 안전장치 (AutoRerouteGu
 // =========================================================================== 4. 플러그인 통합 — 배너·탭·더블탭·자동 재탐색 차단·카운터
 describe('v0.8.0 플러그인 통합 — 반자동 배너 · 자동 재탐색 기본 OFF/옵트인 · 제스처', () => {
   it('버전 0.9.1 · 진단 카운터 초기값 0', () => {
-    expect(APP_VERSION).toBe('1.2.0')
+    expect(APP_VERSION).toBe('1.3.0')
     const d = createPluginDiag()
     expect(d.autoRerouteCount).toBe(0)
     expect(d.manualRerouteCount).toBe(0)

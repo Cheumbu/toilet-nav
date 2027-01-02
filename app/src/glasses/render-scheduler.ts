@@ -21,6 +21,7 @@ import {
   RENDER_SKETCH_MOVE_M,
   RENDER_SKETCH_ROTATE_DEG,
   SHARED_IMAGE_BUDGET_PER_MIN_BYTES,
+  SKETCH_HEARTBEAT_MS,
   SKETCH_SCALE_HYSTERESIS,
   SKETCH_SCALE_STEPS_M,
   SKETCH_IMAGE_BYTES,
@@ -331,10 +332,13 @@ export class RenderScheduler {
   /** v1.1.0 — 임계 상태(BACKGROUND_RISK·RECOVERING·이탈) 우선 창 종료 시각 */
   private criticalUntil = 0
   private criticalStatus: CriticalStatusKind | null = null
+  /** v1.3.0(continuousSketchV2) — OFF_ROUTE 를 약도 억제 대상에서 제외하고 최대 2초 하트비트를 보장한다 */
+  private continuousSketch = false
 
-  constructor(opts: Partial<RenderTierIntervals> = {}, flags: { sharedBudget?: boolean } = {}) {
+  constructor(opts: Partial<RenderTierIntervals> = {}, flags: { sharedBudget?: boolean; continuousSketch?: boolean } = {}) {
     this.intervals = { ...DEFAULT_RENDER_INTERVALS, ...opts }
     this.sharedBudgetEnabled = flags.sharedBudget !== false
+    this.continuousSketch = flags.continuousSketch === true
   }
 
   reset(): void {
@@ -382,13 +386,28 @@ export class RenderScheduler {
 
   /** v1.1.0 — 약도 전송을 지금 억제하는가(회전 임박 또는 임계 상태 우선 창) */
   sketchSuppressed(nowMs: number): boolean {
-    return nowMs < this.sketchSuppressUntil || this.criticalStatusActive(nowMs)
+    if (nowMs < this.sketchSuppressUntil) return true
+    if (!this.criticalStatusActive(nowMs)) return false
+    // v1.3.0(continuousSketchV2) — OFF_ROUTE 는 억제 대상이 아니다(지도가 가장 필요한 순간)
+    if (this.continuousSketch && this.criticalStatus === 'OFF_ROUTE') return false
+    return true
   }
 
   /** 약도 억제가 풀리기까지 남은 시간(ms) */
   sketchSuppressWaitMs(nowMs: number): number {
-    const until = Math.max(this.sketchSuppressUntil, this.criticalStatusActive(nowMs) ? this.criticalUntil : 0)
-    return Math.max(0, until - nowMs)
+    const criticalWait = this.criticalStatusActive(nowMs) && !(this.continuousSketch && this.criticalStatus === 'OFF_ROUTE')
+      ? this.criticalUntil - nowMs
+      : 0
+    const until = Math.max(this.sketchSuppressUntil - nowMs, criticalWait)
+    return Math.max(0, until)
+  }
+
+  /**
+   * v1.3.0(continuousSketchV2) — 억제 상태(회전 임박·임계 상태)에서도 최대 2초에 1프레임은 보장하는 하트비트.
+   * 마지막 약도 전송에서 SKETCH_HEARTBEAT_MS 가 지났으면 true.
+   */
+  sketchHeartbeatDue(nowMs: number): boolean {
+    return nowMs - this.lastSketchAt >= SKETCH_HEARTBEAT_MS
   }
 
   // ------------------------------------------------------------------ v1.0.0(#2 #3) 긴급 약도 · 적체 · 공통 예산

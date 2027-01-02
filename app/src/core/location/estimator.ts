@@ -22,6 +22,8 @@ import {
   EST_EMA_ALPHA_GOOD_MOVING,
   EST_EMA_ALPHA_LOW,
   EST_EMA_ALPHA_REINIT,
+  EST_EMA_ALPHA_SOFT_HOLD,
+  EST_EMA_ALPHA_SOFT_POOR,
   EST_EMA_ALPHA_STATIONARY,
   EST_EMA_ALPHA_UNKNOWN,
   EST_OUTLIER_ACC_M,
@@ -30,6 +32,10 @@ import {
   EST_POOR_REINIT_FIXES,
   EST_REINIT_GAP_MS,
   EST_SNAP_MOVE_M,
+  EST_SOFT_HOLD_CONFIRM_FIXES,
+  EST_SOFT_HOLD_HEADING_DEG,
+  EST_SOFT_HOLD_MAX_SPEED_MPS,
+  EST_SOFT_POOR_FIXES,
   EST_STATIONARY_CONFIRM_FIXES,
   EST_STATIONARY_MOVE_M,
   EST_STATIONARY_MS,
@@ -70,6 +76,8 @@ export interface Estimate {
   readonly alpha: number
   /** 직전 추정 위치에서 이번 fix 까지의 거리(m) */
   readonly movedM: number
+  /** v1.3.0(estimatorSoftHold) — poor 2연속 감쇠 EMA 또는 >50m hold 일관성 확인 제한 반영으로 갱신됨 */
+  readonly softHold?: boolean
 }
 
 /** source timestamp 정규화(ms) — 초 단위 숫자·ISO 문자열 허용. 없으면 null */
@@ -139,14 +147,32 @@ interface PoorCandidate {
   acc: number | null
 }
 
+interface HoldCandidate {
+  lat: number
+  lon: number
+  acc: number | null
+  speed: number | null
+  heading: number | null
+  atMs: number
+}
+
+function headingDiffDeg(a: number, b: number): number {
+  const d = Math.abs((((b - a) % 360) + 360) % 360)
+  return d > 180 ? 360 - d : d
+}
+
 export class LocationEstimator {
   private est: Estimate | null = null
   /** v1.1.0 P1(adaptiveEmaV1) — 기본 OFF. 켜면 GOOD/FAIR 이동 중 α 를 프로필 값으로 덮어쓴다 */
   private adaptiveEma = false
   private speedProfile: SpeedProfileId = 'WALK'
+  /** v1.3.0(estimatorSoftHold) — poor 2연속 감쇠 EMA · >50m hold 일관성 확인 제한 반영(soft-hold) */
+  private softHold = false
+  private holdRun: HoldCandidate[] = []
 
-  constructor(opts: { adaptiveEma?: boolean } = {}) {
+  constructor(opts: { adaptiveEma?: boolean; softHold?: boolean } = {}) {
     this.adaptiveEma = opts.adaptiveEma === true
+    this.softHold = opts.softHold === true
   }
 
   /** v1.1.0 — 현재 속도 프로필(adaptiveEmaV1 이 켜져 있을 때만 α 에 쓰인다) */
@@ -176,6 +202,7 @@ export class LocationEstimator {
     this.stationaryRun = 0
     this.pendingOutlier = null
     this.poorRun = []
+    this.holdRun = []
   }
 
   get current(): Estimate | null {
@@ -235,22 +262,88 @@ export class LocationEstimator {
     const significant = moved >= EST_STATIONARY_MOVE_M || (speed != null && speed > 0.5)
     const motion = this.updateMotion(prev.motion, significant, nowMs, moved)
 
-    // 1) 정확도 게이트 — >50m 실내 고정(hold): 위치 고정, `~` 표시
+    // 1) 정확도 게이트 — >50m 실내 고정(hold). v1.3.0 softHold 면 일관된 이동만 제한 반영(α 0.15)
     if (quality === 'hold') {
       this.poorRun = []
+      if (!this.softHold) {
+        this.holdRun = []
+        return this.holdEstimate(prev, acc, quality, motion, moved)
+      }
+      if (duplicate) {
+        this.holdRun = []
+        return this.holdEstimate(prev, acc, quality, motion, moved)
+      }
+      const heading = typeof fix.heading === 'number' && Number.isFinite(fix.heading) ? fix.heading : null
+      const lastCand = this.holdRun.length > 0 ? this.holdRun[this.holdRun.length - 1] : null
+      let consistent = true
+      if (lastCand) {
+        const d = haversineM(lastCand.lat, lastCand.lon, lat, lon)
+        if (d > Math.max(60, acc ?? 0)) consistent = false
+        const dtC = Math.max(0.1, (nowMs - lastCand.atMs) / 1000)
+        if (d / dtC > EST_SOFT_HOLD_MAX_SPEED_MPS) consistent = false
+        if (lastCand.heading != null && heading != null && headingDiffDeg(lastCand.heading, heading) > EST_SOFT_HOLD_HEADING_DEG) consistent = false
+      }
+      if (!consistent) this.holdRun = []
+      const prevCand = this.holdRun.length > 0 ? this.holdRun[this.holdRun.length - 1] : null
+      this.holdRun.push({ lat, lon, acc, speed, heading, atMs: nowMs })
+      if (this.holdRun.length > 4) this.holdRun.shift()
+      // 2연속 일관된 hold fix + 속도·헤딩 일관성 확인 시에만 제한 반영(저신뢰 위치 단독 자동 재탐색 금지 — quality 는 hold 유지)
+      if (prevCand && this.holdRun.length >= EST_SOFT_HOLD_CONFIRM_FIXES) {
+        const dtFromEst = Math.max(0.1, (nowMs - this.lastAcceptedAt) / 1000)
+        if (moved / dtFromEst <= EST_SOFT_HOLD_MAX_SPEED_MPS) {
+          const alpha = EST_EMA_ALPHA_SOFT_HOLD
+          const ky = 110540
+          const kx = Math.cos((prev.lat * Math.PI) / 180) * 111320
+          const dy = (lat - prev.lat) * ky
+          const dx = (lon - prev.lon) * kx
+          const nLat = prev.lat + dy * alpha / ky
+          const nLon = prev.lon + dx * alpha / kx
+          this.seq++
+          const accepted = moved >= 0.05
+          this.est = {
+            lat: nLat, lon: nLon, accuracy: acc, quality: 'hold', motion,
+            seq: this.seq, accepted, approx: true, outlierRejected: false, alpha, movedM: moved, softHold: true,
+          }
+          if (accepted) this.lastAcceptedAt = nowMs
+          if (motion === 'moving' && significant) this.lastMoveAt = nowMs
+          return this.est
+        }
+      }
       return this.holdEstimate(prev, acc, quality, motion, moved)
     }
+    this.holdRun = []
 
-    // 2) >25m 보류(poor): 일관된 3 fix 가 이어지면 제한적 재초기화
+    // 2) >25m 보류(poor): 일관된 3 fix → 제한적 재초기화 · v1.3.0 softHold 면 2 fix 부터 감쇠 EMA(α 0.35)로 반영
     if (quality === 'poor') {
       if (duplicate) return this.holdEstimate(prev, acc, quality, motion, moved)
       this.poorRun.push({ lat, lon, acc })
-      const consistent =
-        this.poorRun.length >= EST_POOR_REINIT_FIXES &&
+      const consistentFor = (n: number): boolean =>
+        this.poorRun.length >= n &&
         this.poorRun
-          .slice(-EST_POOR_REINIT_FIXES)
+          .slice(-n)
           .every((c) => haversineM(c.lat, c.lon, lat, lon) <= Math.max(EST_ACC_POOR_M, acc ?? 0))
-      if (!consistent) return this.holdEstimate(prev, acc, quality, motion, moved)
+      const consistent = consistentFor(EST_POOR_REINIT_FIXES)
+      if (!consistent) {
+        if (this.softHold && consistentFor(EST_SOFT_POOR_FIXES)) {
+          const alpha = EST_EMA_ALPHA_SOFT_POOR
+          const ky = 110540
+          const kx = Math.cos((prev.lat * Math.PI) / 180) * 111320
+          const dy = (lat - prev.lat) * ky
+          const dx = (lon - prev.lon) * kx
+          const nLat = prev.lat + dy * alpha / ky
+          const nLon = prev.lon + dx * alpha / kx
+          this.seq++
+          const accepted = moved >= 0.05
+          this.est = {
+            lat: nLat, lon: nLon, accuracy: acc, quality: 'poor', motion,
+            seq: this.seq, accepted, approx: true, outlierRejected: false, alpha, movedM: moved, softHold: true,
+          }
+          if (accepted) this.lastAcceptedAt = nowMs
+          if (motion === 'moving' && significant) this.lastMoveAt = nowMs
+          return this.est
+        }
+        return this.holdEstimate(prev, acc, quality, motion, moved)
+      }
       let sumLat = 0
       let sumLon = 0
       const used = this.poorRun.slice(-EST_POOR_REINIT_FIXES)

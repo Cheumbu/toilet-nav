@@ -140,6 +140,8 @@ interface SetupOpts {
   region?: string
   /** 기본 ROADS · null 이면 해외처럼 도로 없음 */
   roads?: RoadLine[] | null
+  /** v1.3.0 — P0 롤백 플래그 */
+  flags?: Record<string, boolean>
 }
 
 async function setup(opts: SetupOpts = {}) {
@@ -178,6 +180,7 @@ async function setup(opts: SetupOpts = {}) {
     now,
     unlockDelayMs: 1,
     imageMinIntervalMs: 0,
+    flags: opts.flags,
     routingSettings: store,
     routingManager: manager,
   })
@@ -388,7 +391,8 @@ describe('안경 도보 경로 모드 (v0.4.0 BYOK)', () => {
   })
 
   it('경로 이탈 — 30m 밖 10초 지속이면 `경로 이탈 · 재탐색`, 탭하면 수동 재탐색(호출 1회 추가)', async () => {
-    const s = await setup()
+    // v1.3.0 — 이 테스트는 v1.2 이탈 판정(30m·10초)을 고정한다(롤백 플래그)
+    const s = await setup({ flags: { rerouteV2: false, positionTrackingV2: false } })
     await toMove(s.plugin)
     await s.plugin.handleEvent({ textEvent: { eventType: CLICK } })
     expect(s.calls).toHaveLength(1)

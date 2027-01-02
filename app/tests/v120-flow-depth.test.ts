@@ -112,7 +112,7 @@ function makeModel(over: Partial<SketchModel> = {}): SketchModel {
 // ============================================================================ 상수·플래그
 describe('v1.2.0 상수·플래그', () => {
   it('버전 1.2.0 · 최상위·하위 롤백 플래그 기본 ON', () => {
-    expect(APP_VERSION).toBe('1.2.0')
+    expect(APP_VERSION).toBe('1.3.0')
     expect(DEFAULT_FEATURE_FLAGS.flowDepthAdaptive).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.perspectiveProjection).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.verticalWCBeacon).toBe(true)
@@ -641,10 +641,11 @@ describe('v1.2.0 폰 설정 — 입체 지도(2.5D) 토글 저장소 · 5개 국
 
 // ============================================================================ source 배선
 describe('v1.2.0 배선 — 플러그인·폰 UI·원출력 경로', () => {
-  it('plugin.ts — flowDepthRawBytes 로 약도를 그린다 · FLAG OFF 는 원출력 경로 그대로', () => {
+  it('plugin.ts — renderFlowDepthFrame 으로 약도를 그린다 · FLAG OFF 는 원출력 경로 그대로', () => {
     const p = readSrc('glasses/plugin.ts')
-    expect(p).toContain("import { flowDepthRawBytes, renderFlowDepthFrame } from './flow-depth.ts'")
-    expect(p).toContain('flowDepthRawBytes(model, im.w, im.h, fdMode, fdFlags)')
+    expect(p).toContain("import { isBlankPixels, renderFlowDepthFrame, renderMinimalFrame, type FlowDepthFrame } from './flow-depth.ts'")
+    expect(p).toContain('renderFlowDepthFrame(model, mode, flags, w, h)')
+    expect(p).toContain('this.nextSketchRaw(model, im.w, im.h, fdMode, fdFlags)')
     expect(p).toContain('this.updateFlowDepthMode(nowMs)')
     expect(p).toContain('setFlowDepthEnabled(enabled: boolean)')
     expect(p).toContain('alleyDensityPer100m(this.sketch)')

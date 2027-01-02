@@ -309,6 +309,18 @@ export interface FeatureFlags {
   selectiveExtrusion: boolean
   /** 하위 롤백 — 자동 모드 전환. false → 항상 WALK(F2) 고정 */
   automaticModeSwitch: boolean
+
+  // ------------------------------------------------------------------ v1.3.0 Beta — P0 5종 구조 개선(4인 회의 2027-01-02 결론) — 항목별 롤백 플래그
+  /** P0-1 이탈 감지·재탐색 게이트 v2(20m·5초 · 40m 2fix 즉시 · 쿨다운 10초+백오프 · 60초 3회/10분 6회+디듀프 · 자동 200/예약 50 · 단말 하드캡 800 · headingHold 분리 · 429 자동 중단 · 이동당 3회 폐지). false → v1.2.0 그대로(35m·10초 · 30초 · 3회 · 40/50) */
+  rerouteV2: boolean
+  /** P0-2 실제 위치·경로 투영 분리(창 ±100m 확장 · 이탈 확정 시 전역 최근접 · 20초 뒤 투영 동결). false → v1.2.0 순방향 창·offLong 규칙 그대로 */
+  positionTrackingV2: boolean
+  /** P0-2 estimator soft-hold(poor 2연속 감쇠 EMA · hold >50m 도 속도·헤딩 일관성 시 제한 반영). false → v1.2.0 poor 3연속 재초기화·hold 완전 고정 */
+  estimatorSoftHold: boolean
+  /** P0-4 자동 줌 안정화(배너 top 12px 고정 · 자동 상한 400m · ±20% 변화율 + 5초 유지 · 정지 시 span 유지 · 모드 전환 3초 디바운스·승계). false → v1.2.0 축척식(600m 상한) */
+  stableZoomV2: boolean
+  /** P0-5 지속 이탈 시 지도 꺼짐 방지(OFF_ROUTE 약도 억제 제외 · 최대 2초 하트비트 · blankFrame 미전송·마지막 정상 프레임 유지). false → v1.2.0 OFF_ROUTE 5초 억제 그대로 */
+  continuousSketchV2: boolean
 }
 export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   largeArrow: true,
@@ -356,6 +368,12 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   verticalWCBeacon: true,
   selectiveExtrusion: true,
   automaticModeSwitch: true,
+  // v1.3.0 P0 5종 — 기본 ON(항목별 롤백 플래그)
+  rerouteV2: true,
+  positionTrackingV2: true,
+  estimatorSoftHold: true,
+  stableZoomV2: true,
+  continuousSketchV2: true,
 }
 
 /** Arrival thresholds — never claims "at the entrance"; shows "Arrived · look around" */
@@ -367,7 +385,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '1.2.0'
+export const APP_VERSION = '1.3.0'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -994,3 +1012,68 @@ export const FLOW_DEPTH_RUN_RELEASE_HOLD_MS = 5000
 export const FLOW_DEPTH_MIN_DWELL_MS = 3000
 /** 폰 설정 토글 저장 키 — '0' 이면 OFF(v1.1.3 평면 E-70 복귀), 없거나 그 밖이면 기본 ON */
 export const FLOW_DEPTH_ENABLED_STORAGE_KEY = 'tn.flowDepthAdaptive.v1'
+
+// =========================================================================== v1.3.0 Beta — P0 5종 구조 개선(4인 회의 2027-01-02 결론)
+// --------------------------------------------------------------------------- P0-1 이탈 감지 · 재탐색 게이트 v2 (rerouteV2 · positionTrackingV2)
+/** P0-1 — 이탈 확정 거리(m) · 지속(ms): 신뢰 fix(acc ≤ 15m) 기준 20m · 5초 연속 */
+export const ROUTE_V2_DEVIATION_M = 20
+export const ROUTE_V2_DEVIATION_HOLD_MS = 5000
+/** 저신뢰 fix(acc > 15m)는 이 배수까지 거리 기준을 올린다 — max(20m, 1.5×acc) */
+export const ROUTE_V2_ACC_FACTOR = 1.5
+/** 명백한 이탈 — 40m 이상 · 신뢰 fix 2회면 5초를 기다리지 않고 즉시 확정 */
+export const ROUTE_V2_OBVIOUS_M = 40
+export const ROUTE_V2_OBVIOUS_FIXES = 2
+/** 반대 방향·멀어지는 이동 — 15m 이상 5초 연속이면 조기 판정(보수적 보조 규칙) */
+export const ROUTE_V2_RECEDING_M = 15
+/** 재탐색 성공 후 쿨다운(ms) · 연속 실패 시 지수 백오프(10→20→40→60초) */
+export const ROUTE_V2_COOLDOWN_MS = 10_000
+export const ROUTE_V2_BACKOFF_MS = [10_000, 20_000, 40_000, 60_000] as const
+/** 단기 예산 — 최근 60초 3회 · 최근 10분 6회 (이동당 3회 영구 강등 폐지) */
+export const ROUTE_V2_SHORT_WINDOW_MS = 60_000
+export const ROUTE_V2_SHORT_WINDOW_MAX = 3
+export const ROUTE_V2_LONG_WINDOW_MS = 600_000
+export const ROUTE_V2_LONG_WINDOW_MAX = 6
+/** 디듀프 캐시 — 같은 목적지 · 15m 반경 · 같은 방위(±45°)면 같은 요청으로 본다 */
+export const ROUTE_V2_DEDUPE_RADIUS_M = 15
+export const ROUTE_V2_DEDUPE_HEADING_DEG = 45
+export const ROUTE_V2_DEDUPE_WINDOW_MS = 120_000
+/** 일일 상한 — 자동 200건 + 명시 요청 예약 50건, 단말 하드캡 800건/일(TMAP Free 1,000/일의 80%) */
+export const ROUTE_V2_DAILY_AUTO_CAP = 200
+export const ROUTE_V2_DAILY_RESERVE = 50
+export const ROUTE_V2_DAILY_CAP = 800
+/** 429(rate_limited) — 제공자 일일 쿼터 초기화 시점(다음 00:00 KST)까지 자동 재탐색 중단 */
+export const ROUTE_V2_QUOTA_TZ_OFFSET_MIN = 9 * 60
+/** 이탈 확정 후 경로 투영을 멈추고 실측 좌표 자유 추적으로 두는 시간(ms) */
+export const ROUTE_V2_OFFROUTE_FREEZE_MS = 20_000
+/** 이탈 의심 시 탐색 창 확장 반경(±100m) */
+export const ROUTE_V2_WINDOW_EXPAND_M = 100
+
+// --------------------------------------------------------------------------- P0-2 estimator soft-hold
+/** >25m poor — 연속 2 fix 일관되면 감쇠 EMA(α 0.35) 로 제한 반영 */
+export const EST_SOFT_POOR_FIXES = 2
+export const EST_EMA_ALPHA_SOFT_POOR = 0.35
+/** >50m hold — 속도·헤딩 일관성 확인 시 α 0.15 로 제한 반영(soft-hold) */
+export const EST_EMA_ALPHA_SOFT_HOLD = 0.15
+export const EST_SOFT_HOLD_CONFIRM_FIXES = 2
+/** soft-hold 반영 시 속도 상한(m/s) — 이보다 빠른 점프는 이상치로 본다 */
+export const EST_SOFT_HOLD_MAX_SPEED_MPS = 12
+/** soft-hold 반영 시 헤딩 일관성 허용 각(도) */
+export const EST_SOFT_HOLD_HEADING_DEG = 60
+
+// --------------------------------------------------------------------------- P0-4 자동 줌 안정화 (stableZoomV2)
+/** 자동 경로 약도 표시 폭 상한(m) — 400m(수동 전체 경로 보기만 600m+ 허용) */
+export const ROUTE_V2_SPAN_MAX_M = 400
+/** 한 갱신에서 표시 폭 변화율 상한(±20%) */
+export const ROUTE_V2_SPAN_CHANGE_RATIO = 0.2
+/** 같은 축척 단계 최소 유지(ms) */
+export const ROUTE_V2_SPAN_MIN_DWELL_MS = 5000
+/** 모드 전환(경로 ↔ 직선) 디바운스(ms) — 직전 span 승계 뒤 점진 조정 */
+export const ROUTE_V2_MODE_SWITCH_DEBOUNCE_MS = 3000
+/** span 산식의 상단 고정 top(px) — 배너 등장(24px 띠)과 무관하게 12px 고정 */
+export const ROUTE_V2_SPAN_TOP_PX = 12
+/** 수동 `전체 경로 보기` — 이 이상만 600m+ 허용(경로 전체 거리 기준, 50m 올림) */
+export const ROUTE_V2_OVERVIEW_MIN_M = 600
+
+// --------------------------------------------------------------------------- P0-5 지속 이탈 시 지도 꺼짐 방지 (continuousSketchV2)
+/** 억제 상태(회전 임박·임계 상태)에서도 보장하는 최대 약도 갱신 간격(ms) */
+export const SKETCH_HEARTBEAT_MS = 2000

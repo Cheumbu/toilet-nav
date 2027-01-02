@@ -73,6 +73,16 @@ export interface PluginDiag {
   flowDepthEffectiveMode?: string
   flowDepthRenderer?: string
   flowDepthEnabled?: boolean
+  /** v1.3.0(P0-5) — 약도 렌더·억제·재탐색 진단 카운터(로컬만 · 위치 원본·API 키 미기록) */
+  renderFailureCount?: number
+  blankFramePreventedCount?: number
+  sketchSuppressedMs?: number
+  suppressSkipCount?: number
+  lastSuccessfulSketchAt?: number | null
+  lastRenderFailReason?: string | null
+  mapDelayed?: boolean
+  rerouteLatencyMs?: number | null
+  rerouteFailReason?: string | null
   data: 'pending' | 'ok' | 'empty' | 'error' | 'skipped'
   dataFacilities: number
   dataDetail: string
@@ -124,6 +134,16 @@ export function createPluginDiag(): PluginDiag {
     compassPoseFallbackCount: 0,
     compassCalibrationHint: false,
     compassHeadingRevision: 0,
+    // v1.3.0 — 약도 렌더·억제·재탐색 진단 카운터
+    renderFailureCount: 0,
+    blankFramePreventedCount: 0,
+    sketchSuppressedMs: 0,
+    suppressSkipCount: 0,
+    lastSuccessfulSketchAt: null,
+    lastRenderFailReason: null,
+    mapDelayed: false,
+    rerouteLatencyMs: null,
+    rerouteFailReason: null,
     data: 'pending',
     dataFacilities: 0,
     dataDetail: '',

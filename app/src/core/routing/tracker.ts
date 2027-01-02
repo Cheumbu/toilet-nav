@@ -24,6 +24,14 @@ import {
   ROUTE_OFFROUTE_RELEASE_FIXES,
   ROUTE_OFFROUTE_RELEASE_M,
   ROUTE_SUSPECT_HOLD_MS,
+  ROUTE_V2_ACC_FACTOR,
+  ROUTE_V2_DEVIATION_HOLD_MS,
+  ROUTE_V2_DEVIATION_M,
+  ROUTE_V2_OBVIOUS_FIXES,
+  ROUTE_V2_OBVIOUS_M,
+  ROUTE_V2_OFFROUTE_FREEZE_MS,
+  ROUTE_V2_RECEDING_M,
+  ROUTE_V2_WINDOW_EXPAND_M,
   TRACK_BACK_CONFIRM_FIXES,
   TRACK_BACK_CONFIRM_M,
   TRACK_BACK_HOLD_M,
@@ -162,6 +170,8 @@ export interface TrackerState {
   /** v0.7.0 — 도착 상태 머신 단계·폴리라인 기하 총거리 */
   arrivalPhase?: ArrivalPhase
   geometryTotalM?: number
+  /** v1.3.0(positionTrackingV2) — 이탈 20초 경과로 경로 투영을 동결하고 실측 좌표만 따랐는가 */
+  projectionFrozen?: boolean
 }
 
 export interface TrackerOpts {
@@ -172,6 +182,8 @@ export interface TrackerOpts {
   releaseFixes?: number
   /** v1.0.0(#12) — arrivalV2. false 면 v0.7.1 도착 상태 머신 */
   arrivalV2?: boolean
+  /** v1.3.0(positionTrackingV2) — 이탈 감지 v2(20m·5초 · 40m 2fix 즉시 · 15m 조기 · 창 ±100m 확장 · 전역 재평가 · 20초 뒤 투영 동결) */
+  positionTrackingV2?: boolean
 }
 
 /** v0.8.0 — 정지·위치 보정 중에는 이탈 타이머를 새로 올리지 않는다(실내 튐 방지). 실내 고정(accuracy > 50m)은 추정값으로 판단 */
@@ -197,6 +209,9 @@ export class RouteTracker {
   private deviationHoldMs: number
   private releaseM: number
   private releaseFixes: number
+  private v2: boolean
+  private offStartDist = 0
+  private offObviousRun = 0
   private offSince: number | null = null
   /** v0.8.0 — 반자동 배너 상태(30m·10s 신뢰 fix 진입 → 20m 이하 연속 2 fix 해제) */
   private offRouteActive = false
@@ -224,6 +239,7 @@ export class RouteTracker {
     this.deviationHoldMs = opts.deviationHoldMs ?? ROUTE_DEVIATION_HOLD_MS
     this.releaseM = opts.releaseM ?? ROUTE_OFFROUTE_RELEASE_M
     this.releaseFixes = Math.max(1, opts.releaseFixes ?? ROUTE_OFFROUTE_RELEASE_FIXES)
+    this.v2 = opts.positionTrackingV2 === true
     this.arrival = new ArrivalStateMachine({ v2: opts.arrivalV2 !== false })
     this.stepAnchorsM = computeStepAnchors(steps, points, cum, this.geometryTotalM > 0 ? this.geometryTotalM : this.totalM)
     const last = points.length > 0 ? points[points.length - 1] : { lat: 0, lon: 0 }
@@ -245,6 +261,8 @@ export class RouteTracker {
     this.releaseRun = 0
     this.offDistanceM = 0
     this.offNearest = null
+    this.offStartDist = 0
+    this.offObviousRun = 0
   }
 
   /** v1.0.0(#12) — 사용자 확인(`도착 확인`) — 정확도와 무관하게 도착으로 확정 */
@@ -266,10 +284,23 @@ export class RouteTracker {
     const prevAlong = this.prevAlongM
     const dtSec = this.lastUpdateAt != null ? Math.max(0, nowMs - this.lastUpdateAt) / 1000 : 0
 
-    // 1) 순방향 탐색 창 투영 → 창 안에 후보가 없으면 제한적 전역 폴백
+    // 1) 투영 — v2(positionTrackingV2)는 이탈 의심 시 창 확장 · 이탈 확정 시 전역 최근접 · 20초 뒤 동결
     let proj: Projection
+    let projectionFrozen = false
     if (prevAlong == null) {
       proj = projectOnPolyline(this.points, this.cum, loc)
+    } else if (this.v2 && this.offRouteActive && this.offSince != null && nowMs - this.offSince >= ROUTE_V2_OFFROUTE_FREEZE_MS) {
+      // 20초 이상 이탈 — 경로 투영을 멈추고 실측 좌표 자유 추적(alongM 유지 · snapped·거리는 최근접점)
+      const nearest = projectOnPolyline(this.points, this.cum, loc)
+      proj = { segIndex: nearest.segIndex, t: nearest.t, alongM: prevAlong, crossTrackM: nearest.crossTrackM, snapped: nearest.snapped }
+      projectionFrozen = true
+    } else if (this.v2 && this.offRouteActive) {
+      // 이탈 확정 — 전역 최근접 재평가 허용(창 밖으로 크게 벗어난 실제 위치를 따라간다)
+      proj = projectOnPolyline(this.points, this.cum, loc)
+    } else if (this.v2 && this.offSince != null) {
+      // 이탈 의심 — 순방향 창을 즉시 전후 ±100m 로 넓혀 본다(작은 창 때문에 위치가 멎지 않게)
+      const wide = projectOnPolylineWindow(this.points, this.cum, loc, prevAlong - ROUTE_V2_WINDOW_EXPAND_M, prevAlong + ROUTE_V2_WINDOW_EXPAND_M)
+      proj = wide ?? projectOnPolyline(this.points, this.cum, loc)
     } else {
       const back = Math.max(TRACK_WINDOW_BACK_MIN_M, 2 * (acc ?? 0))
       const fwd = Math.max(TRACK_WINDOW_FWD_MIN_M, TRACK_WINDOW_FWD_PER_SEC_M * dtSec + 2 * (acc ?? 0))
@@ -278,7 +309,7 @@ export class RouteTracker {
         // 창 안에 후보 없음 → 제한적 전역 폴백(장시간 공백·실제 이탈)
         proj = projectOnPolyline(this.points, this.cum, loc)
       } else if (win.crossTrackM > this.deviationM) {
-        // 창 후보가 이탈 범위 밖으로 크게 벗어남 — 이탈이 오래 지속(10초)됐거나 장시간 공백일 때만
+        // v1(롤백) — 창 후보가 이탈 범위 밖으로 크게 벗어남: 이탈이 오래 지속(10초)됐거나 장시간 공백일 때만
         // 전역 최근접(경로 복귀)을 허용한다. 짧은 순간에는 평행 구간의 먼 부분으로 점프하지 않는다.
         const offLong = this.offSince != null && nowMs - this.offSince >= this.deviationHoldMs
         const gapLong = this.lastUpdateAt != null && nowMs - this.lastUpdateAt > 15_000
@@ -294,10 +325,10 @@ export class RouteTracker {
     }
     const rawAlong = Math.max(0, Math.min(proj.alongM, this.geometryTotalM))
 
-    // 2) 후퇴 보류/확인 — 강제 단조 감소 금지(실제 후퇴는 확인 후 반영)
+    // 2) 후퇴 보류/확인 — 강제 단조 감소 금지(실제 후퇴는 확인 후 반영). v2 이탈 확정 중에는 전역 재평가를 바로 반영한다
     let alongM = rawAlong
     const gapMs = this.lastUpdateAt != null ? nowMs - this.lastUpdateAt : 0
-    if (prevAlong != null) {
+    if (prevAlong != null && !(this.v2 && this.offRouteActive)) {
       const back = prevAlong - rawAlong
       if (back > 0 && gapMs < 15_000) {
         if (back <= TRACK_BACK_HOLD_M) {
@@ -335,12 +366,12 @@ export class RouteTracker {
     const arrived = arrivalPhase === 'arrived'
     const near = arrivalPhase !== 'approach' || remainingM <= 30
 
-    // 4) 경로 이탈 상태 머신(v0.8.0) — 반자동 배너·자동 재탐색의 기반
-    //   · 진입: 유효한 신뢰 fix(accuracy ≤ 15m · unknown/poor/hold 제외) 에서 경로 밖 30m 이상 · 10초 연속
-    //   · 해제: 경로 20m 이하 · 연속 2 fix (히스테리시스 — 20~30m 사이는 유지)
+    // 4) 경로 이탈 상태 머신 — v1(v0.8.0: 30m·10초 · 신뢰 fix ≤15m) / v2(positionTrackingV2: 20m·5초 · 40m 2fix 즉시 · 15m 조기 · acc 보정)
+    //   · 해제는 두 판 모두 경로 20m 이하 · 연속 2 fix (히스테리시스)
     //   · 정지(paused) · 실내 고정(accuracy > 50m) · 위치 보정 중(locating) 에는 타이머를 새로 올리지 않는다
     //   · 거리·복귀점은 창 투영이 아니라 경로 전체의 실제 최단점(global projection)으로 구한다
     const accTrusted = acc != null && acc <= ROUTE_OFFROUTE_ACC_MAX_M
+    const accUsable = acc != null && acc <= EST_ACC_HOLD_M
     const indoorHold = acc != null && acc > EST_ACC_HOLD_M
     const suppressed = ctx.paused === true || ctx.locating === true || indoorHold
     const nearest = this.points.length > 0 ? projectOnPolyline(this.points, this.cum, loc) : proj
@@ -354,6 +385,8 @@ export class RouteTracker {
           this.releaseRun = 0
           this.offDistanceM = 0
           this.offNearest = null
+          this.offStartDist = 0
+          this.offObviousRun = 0
         }
       } else if (offDistNow > this.releaseM) {
         this.releaseRun = 0
@@ -364,7 +397,52 @@ export class RouteTracker {
       }
     }
     if (!this.offRouteActive) {
-      if (accTrusted && !suppressed && offDistNow > this.deviationM) {
+      if (this.v2) {
+        // v2 — acc ≤ 15m: 20m 기준(멀어지는 이동은 15m 이상 5초 연속 조기) · 15<acc≤50: max(20m, 1.5×acc) · 40m 2fix 즉시
+        if (accUsable && !suppressed) {
+          const trustedGate = accTrusted
+            ? ROUTE_V2_DEVIATION_M
+            : Math.max(ROUTE_V2_DEVIATION_M, ROUTE_V2_ACC_FACTOR * (acc as number))
+          let started = false
+          if (this.offSince == null) {
+            // 20m 초과 또는, 신뢰 fix 의 15m 이상(많아지는 이동이면 5초로 조기 확정) — 잠정 타이머 시작
+            if (offDistNow > trustedGate || (accTrusted && offDistNow >= ROUTE_V2_RECEDING_M)) {
+              this.offSince = nowMs
+              this.offStartDist = offDistNow
+              this.offObviousRun = 0
+              started = true
+            }
+          }
+          if (this.offSince != null) {
+            const receding = offDistNow > this.offStartDist + 1
+            const gate = accTrusted
+              ? receding
+                ? ROUTE_V2_RECEDING_M
+                : ROUTE_V2_DEVIATION_M
+              : trustedGate
+            if (started || offDistNow > gate) {
+              // 명백한 이탈 — 40m 이상 · 신뢰 fix 2회면 5초를 기다리지 않고 즉시 확정
+              if (accTrusted && offDistNow >= ROUTE_V2_OBVIOUS_M) this.offObviousRun++
+              else this.offObviousRun = 0
+              const obvious = this.offObviousRun >= ROUTE_V2_OBVIOUS_FIXES && offDistNow >= ROUTE_V2_OBVIOUS_M
+              if (obvious || nowMs - this.offSince >= ROUTE_V2_DEVIATION_HOLD_MS) {
+                this.offRouteActive = true
+                this.releaseRun = 0
+                this.offDistanceM = offDistNow
+                this.offNearest = { lat: nearest.snapped.lat, lon: nearest.snapped.lon }
+              }
+            } else {
+              this.offSince = null
+              this.offStartDist = 0
+              this.offObviousRun = 0
+            }
+          }
+        } else {
+          this.offSince = null
+          this.offStartDist = 0
+          this.offObviousRun = 0
+        }
+      } else if (accTrusted && !suppressed && offDistNow > this.deviationM) {
         if (this.offSince == null) this.offSince = nowMs
         if (nowMs - this.offSince >= this.deviationHoldMs) {
           this.offRouteActive = true
@@ -382,11 +460,12 @@ export class RouteTracker {
     }
     const offRoute = this.offRouteActive
     const offRouteForMs = this.offSince == null ? 0 : Math.max(0, nowMs - this.offSince)
-    // v0.7.1 F-12 — 이탈 확정 전 의심(최소 방어) · 자동 재탐색 없음(v0.8.0 자동은 옵트인 + 3중 안전장치)
+    // v0.7.1 F-12 — 이탈 확정 전 의심(최소 방어) · 자동 재탐색 없음(v0.8.0 자동은 옵트인 + 안전장치)
+    const suspectM = this.v2 ? ROUTE_V2_DEVIATION_M : this.deviationM
     const offRouteSuspect =
       !offRoute &&
       this.offSince != null &&
-      offDistNow > this.deviationM &&
+      offDistNow > suspectM &&
       accTrusted &&
       offRouteForMs >= ROUTE_SUSPECT_HOLD_MS
 
@@ -474,6 +553,7 @@ export class RouteTracker {
       etaSec,
       arrivalPhase,
       geometryTotalM: this.geometryTotalM,
+      ...(this.v2 ? { projectionFrozen } : {}),
     }
   }
 }

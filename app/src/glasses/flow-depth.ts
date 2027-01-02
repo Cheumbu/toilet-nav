@@ -939,6 +939,15 @@ export interface FlowDepthFrame {
   fallback: boolean
   reason?: string
   meta?: Record<string, unknown>
+  /** v1.3.0(continuousSketchV2) — 전부 0 인 빈 프레임(정상 프레임으로 반환 금지 — 플러그인이 마지막 정상 프레임으로 대체) */
+  blank?: boolean
+}
+
+/** v1.3.0 — 전부 0 인 빈 프레임인가(검은 20,736 B) */
+export function isBlankPixels(px: Uint8Array): boolean {
+  if (!(px instanceof Uint8Array) || px.length === 0) return true
+  for (let i = 0; i < px.length; i++) if (px[i] !== 0) return false
+  return true
 }
 
 function originalFrame(model: SketchModel, w: number, h: number, fallback = false, reason?: string): FlowDepthFrame {
@@ -946,17 +955,37 @@ function originalFrame(model: SketchModel, w: number, h: number, fallback = fals
   return { px, packed: packGray4(px), kind: 'ORIGINAL', fallback, ...(reason ? { reason } : {}) }
 }
 
-/** 원출력 렌더도 실패하는 예외 상황의 마지막 안전판 — 빈 20,736 B 프레임(예외를 밖으로 던지지 않는다) */
+/** 마지막 안전판 — 빈 20,736 B 프레임(blank=true 로 표시해 정상 프레임과 구분한다) */
 function blankFrame(w: number, h: number, reason?: string): FlowDepthFrame {
   const px = new Uint8Array(w * h)
-  return { px, packed: packGray4(px), kind: 'ORIGINAL', fallback: true, ...(reason ? { reason } : {}) }
+  return { px, packed: packGray4(px), kind: 'ORIGINAL', fallback: true, blank: true, ...(reason ? { reason } : {}) }
+}
+
+/**
+ * v1.3.0(continuousSketchV2) — 최소 약도 폴백: 자/목표/도로 없이 점 약도 + 나침반만 그리는 안전 모델.
+ *  원출력 렌더가 예외로 실패해도 빈 프레임(지도 꺼짐) 대신 이 최소 약도를 쓴다.
+ */
+export function renderMinimalFrame(w: number, h: number, reason?: string): FlowDepthFrame {
+  try {
+    const minimal: SketchModel = {
+      mode: 'dots', width: w, height: h, spanM: 300, mPerPx: 300 / Math.max(1, w),
+      lines: [], target: null, self: null, headingDeg: null, northDeg: 0,
+    }
+    const px = renderSketchGray4(minimal, w, h)
+    if (isBlankPixels(px)) return blankFrame(w, h, reason)
+    return { px, packed: packGray4(px), kind: 'ORIGINAL', fallback: true, ...(reason ? { reason } : {}) }
+  } catch {
+    return blankFrame(w, h, reason)
+  }
 }
 
 function safeOriginal(model: SketchModel, w: number, h: number, reason?: string): FlowDepthFrame {
   try {
-    return originalFrame(model, w, h, true, reason)
+    const f = originalFrame(model, w, h, true, reason)
+    if (isBlankPixels(f.px)) return renderMinimalFrame(w, h, reason)
+    return f
   } catch {
-    return blankFrame(w, h, reason)
+    return renderMinimalFrame(w, h, reason)
   }
 }
 
@@ -972,7 +1001,16 @@ export function renderFlowDepthFrame(
   h = SKETCH_HEIGHT,
 ): FlowDepthFrame {
   const kind = flowDepthRendererKind(mode, flags)
-  if (kind === 'ORIGINAL') return originalFrame(model, w, h)
+  if (kind === 'ORIGINAL') {
+    // v1.3.0 — 원출력 경로도 예외·빈 프레임을 밖으로 내보내지 않는다(최소 약도 폴백)
+    try {
+      const f = originalFrame(model, w, h)
+      if (isBlankPixels(f.px)) return renderMinimalFrame(w, h, 'blank')
+      return f
+    } catch (e) {
+      return renderMinimalFrame(w, h, e instanceof Error ? e.message : String(e))
+    }
+  }
   try {
     if (w !== FD_W || h !== FD_H) return safeOriginal(model, w, h, 'size')
     if (!modelGeometryFinite(model)) return safeOriginal(model, w, h, 'non-finite')
@@ -1008,3 +1046,4 @@ export function flowDepthRawBytes(
 ): number[] {
   return Array.from(renderFlowDepthFrame(model, mode, flags, w, h).packed)
 }
+
