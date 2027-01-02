@@ -378,7 +378,7 @@ function makePocket(overrides: { lang?: string; wake?: ScreenWakeLockManager | n
 }
 
 describe('v1.1.0 ⑥ pocketModeV1 — 자동 진입 · 길게 눌러 해제 · 정직 문구 · 5개 국어', () => {
-  it('안내 시작 → 자동 locked 진입 · OLED 순수 검정(#000000) · 어두운 글자(흰 픽셀 금지) · 폰 화면을 켜 두세요 1회 · Wake Lock 획득', async () => {
+  it('안내 시작 → 자동 locked 진입 · OLED 순수 검정(#000000) · 읽기 편한 회색 글자(순백 아님) · 폰 화면을 켜 두세요 1회 · Wake Lock 획득', async () => {
     const P = makePocket()
     P.session.startNavigation()
     await Promise.resolve()
@@ -389,9 +389,12 @@ describe('v1.1.0 ⑥ pocketModeV1 — 자동 진입 · 길게 눌러 해제 · �
     expect(v.bg).toBe('#000000')
     expect(POCKET_BG_HEX).toBe('#000000')
     expect(v.dimText).toBe(POCKET_DIM_TEXT_HEX)
-    // 흰색이 아니다 — 아주 어두운 회색
+    // v1.3.3 — 어두운 #2a2a2a → 읽기 편한 중간 회색 #8a8a8a(순백 눈부심은 아니다)
+    expect(POCKET_DIM_TEXT_HEX).toBe('#8a8a8a')
     const hex = v.dimText.replace('#', '')
-    expect(parseInt(hex.slice(0, 2), 16)).toBeLessThan(0x50)
+    const r = parseInt(hex.slice(0, 2), 16)
+    expect(r).toBeGreaterThanOrEqual(0x80)
+    expect(r).toBeLessThan(0xf0)
     expect(v.banner).toBe('폰 화면을 켜 두세요')
     expect(v.title).toBe('포켓 모드')
     expect(v.hint).toBe('길게 눌러 잠금 해제')

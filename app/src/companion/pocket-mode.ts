@@ -37,7 +37,7 @@ export interface PocketView {
   locked: boolean
   /** OLED 순수 검정 배경 */
   bg: string
-  /** 아주 어두운 글자색(밝은 흰 픽셀 금지) */
+  /** 읽기 편한 중간 회색 글자색(#8a8a8a — 순백 눈부심 금지, v1.3.3에서 상향) */
   dimText: string
   title: string
   /** 1회성 안내(폰 화면을 켜 두세요 · 화면이 꺼져 안내 지연 · 위치 다시 맞추는 중) */
@@ -425,6 +425,14 @@ export interface PocketOverlayPort {
 }
 
 export const POCKET_OVERLAY_ID = 'tn-pocket-overlay'
+/**
+ * v1.3.3 — 포켓 모드 배경 #000000 은 그대로 두고 글씨·버튼만 읽기 편한 회색으로 밝힌 값.
+ *  · 상태·안내 글자: POCKET_DIM_TEXT_HEX('#8a8a8a' · 명암비 약 6:1)
+ *  · 상단/복귀 안내(banner): '#c0c0c0' (약 11.5:1) · 버튼 글자 '#b8b8b8' (약 10.6:1) · 버튼 테두리 '#666666' (약 3.7:1)
+ */
+export const POCKET_BANNER_TEXT_HEX = '#c0c0c0'
+export const POCKET_BUTTON_BORDER_HEX = '#666666'
+export const POCKET_BUTTON_TEXT_HEX = '#b8b8b8'
 /** v1.1.3(F-01) — 수동 종료 중에만 보이는 다시 켜기 바(고정 하단 · 버튼 최소 44px) */
 export const POCKET_REENTER_BAR_ID = 'tn-pocket-reenter-bar'
 /** v1.1.3(F-01) — 다시 켜기 버튼 최소 높이(px) */
@@ -432,7 +440,7 @@ export const POCKET_REENTER_BTN_MIN_HEIGHT_PX = 48
 
 /**
  * 폰 WebView 위에 덮는 OLED 순수 검정 오버레이.
- *  - position:fixed · 전체 화면 · 배경 #000000 · 글자 #2a2a2a(밝은 흰 픽셀 금지).
+ *  - position:fixed · 전체 화면 · 배경 #000000(유지) · 글자 #8a8a8a(상태) · 배너 #c0c0c0 · 버튼 테두리 #666666·글자 #b8b8b8 (v1.3.3 — 순백 눈부심 없이 읽기 편한 회색).
  *  - 잠금 상태에서는 길게 누르기(1200ms) 로만 해제 — pointerdown/up/cancel/leave 로 타이머를 관리한다.
  *  - 잠금 해제 시에만 `포켓 모드 끄기` / `다시 잠그기` 버튼을 보여 준다.
  */
@@ -474,7 +482,7 @@ export function createDomPocketOverlay(doc: Document, handlers: PocketOverlayHan
     titleEl = doc.createElement('div')
     titleEl.style.cssText = `font-size:14px;letter-spacing:0.08em;color:${POCKET_DIM_TEXT_HEX}`
     bannerEl = doc.createElement('div')
-    bannerEl.style.cssText = 'font-size:16px;font-weight:600;color:#3a3a3a;min-height:22px'
+    bannerEl.style.cssText = `font-size:16px;font-weight:600;color:${POCKET_BANNER_TEXT_HEX};min-height:22px`
     hintEl = doc.createElement('div')
     hintEl.style.cssText = `font-size:12px;color:${POCKET_DIM_TEXT_HEX};min-height:16px`
     noteEl = doc.createElement('div')
@@ -489,7 +497,7 @@ export function createDomPocketOverlay(doc: Document, handlers: PocketOverlayHan
       b.type = 'button'
       b.style.cssText = [
         'min-height:44px', 'min-width:200px', 'padding:10px 16px', 'border-radius:10px',
-        'background:#000', 'border:1px solid #2a2a2a', 'color:#3a3a3a', 'font-size:14px',
+        'background:#000', `border:1px solid ${POCKET_BUTTON_BORDER_HEX}`, `color:${POCKET_BUTTON_TEXT_HEX}`, 'font-size:14px',
       ].join(';')
       return b
     }

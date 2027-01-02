@@ -409,7 +409,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '1.3.2'
+export const APP_VERSION = '1.3.3'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -851,8 +851,11 @@ export const VOICE_TURN_SOON_MAX_M = 30
 // --------------------------------------------------------------------------- P0-1·2 포켓 모드 · Wake Lock
 /** 포켓 모드 오버레이 배경(OLED 순수 검정 — 표시 전력 절감은 OLED 패널 한정, GPS/CPU/BLE 는 별도) */
 export const POCKET_BG_HEX = '#000000'
-/** 포켓 모드 상태 글자색(아주 어두운 회색 — 밝은 흰 픽셀 금지, 번인 완화) */
-export const POCKET_DIM_TEXT_HEX = '#2a2a2a'
+/**
+ * 포켓 모드 상태·안내 글자색 — v1.3.3에서 '#2a2a2a' → 중간 회색 '#8a8a8a' 로 밝힘. 배경 #000000 위 명암비 약 6:1로
+ * 실내·야외에서 읽기 편하고, 순백(#ffffff) 눈부심·번인은 피한다. (배경 POCKET_BG_HEX 는 OLED 순수 검정 유지)
+ */
+export const POCKET_DIM_TEXT_HEX = '#8a8a8a'
 /** 길게 눌러 잠금 해제에 필요한 누름 유지 시간(ms) — 주머니 오터치 방지 */
 export const POCKET_UNLOCK_HOLD_MS = 1200
 /** 포켓 모드 진입/복귀 때 `폰 화면을 켜 두세요` 안내를 보여 주는 시간(ms) — 1회성 */
