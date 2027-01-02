@@ -7,6 +7,14 @@
  *    "이쪽으로 직진"이 아니라 "경로가 있는 쪽 방향"만 말한다(건물을 뚫고 걸으라는 안내 금지).
  *  - 순수 계산만 한다 — 네트워크·저장·상태 없음.
  */
+import {
+  BANNER_ARROW_HOLD_MS,
+  BANNER_ARROW_HYSTERESIS_DEG,
+  BANNER_ARROW_IMMEDIATE_DEG,
+  BANNER_DIST_FAR_THRESHOLD_M,
+  BANNER_DIST_HYSTERESIS_FAR_M,
+  BANNER_DIST_HYSTERESIS_NEAR_M,
+} from '../../config.ts'
 import { bearingDeg, haversineM } from '../geo.ts'
 import { cumulativeDistances, projectOnPolyline, type TrackPoint } from './tracker.ts'
 
@@ -167,4 +175,128 @@ export function computeLocalDetourHint(
   const heading = opts.headingDeg != null && Number.isFinite(opts.headingDeg) ? opts.headingDeg : 0
   const rel = (((roadBearing - heading) % 360) + 360) % 360
   return { ...base, source: 'road', bearingDeg: roadBearing, relDeg: rel, arrow: rejoinArrowGlyph(rel) }
+}
+
+
+// =========================================================================== v1.3.2(sketchStabilityV2 · bannerHysteresis)
+/**
+ * v1.3.2(P0-4) — 이탈 배너 거리 양자화 + 경계 히스테리시스.
+ *  · 표시 단위는 v1.0.0 그대로: 100m 미만 5m · 100m 이상 10m.
+ *  · 5m 구간 경계는 ±2m, 10m 구간 경계는 ±3m 만큼 늦게 넘어간다(경계에서 거리가 오르내려도 문구가 떨지 않는다).
+ *  · 100m 구간 전환도 히스테리시스: 5m→10m 는 100m+3m, 10m→5m 는 100m−2m.
+ *  · 같은 입력을 반복 호출해도 결과가 바뀌지 않는다(멱등 — 배너 문구는 한 fix 에 여러 번 읽힌다).
+ */
+export class BannerDistanceQuantizer {
+  private q: number | null = null
+
+  reset(): void {
+    this.q = null
+  }
+
+  /** 마지막 양자화 값(없으면 null) — 진단·테스트용 */
+  get value(): number | null {
+    return this.q
+  }
+
+  quantize(rawM: number): number {
+    if (!Number.isFinite(rawM) || rawM <= 0) {
+      this.q = 0
+      return 0
+    }
+    const prev = this.q
+    const prevFar = prev != null && prev >= BANNER_DIST_FAR_THRESHOLD_M
+    // 구간(5m ↔ 10m) 전환 히스테리시스: 5m 구간에서 10m 구간으로는 +3m, 되돌아올 때는 −2m
+    const far =
+      prev == null
+        ? rawM >= BANNER_DIST_FAR_THRESHOLD_M
+        : prevFar
+          ? rawM >= BANNER_DIST_FAR_THRESHOLD_M - BANNER_DIST_HYSTERESIS_NEAR_M
+          : rawM >= BANNER_DIST_FAR_THRESHOLD_M + BANNER_DIST_HYSTERESIS_FAR_M
+    if (far) {
+      const step = 10
+      const hy = BANNER_DIST_HYSTERESIS_FAR_M
+      const boundary = step / 2 + hy
+      if (prev != null && prevFar && Math.abs(rawM - prev) <= boundary) return prev
+      const b = Math.max(BANNER_DIST_FAR_THRESHOLD_M, Math.round(rawM / step) * step)
+      this.q = b
+      return b
+    }
+    const step = 5
+    const hy = BANNER_DIST_HYSTERESIS_NEAR_M
+    const boundary = step / 2 + hy
+    if (prev != null && !prevFar && prev > 0 && Math.abs(rawM - prev) <= boundary) return prev
+    const b = Math.min(BANNER_DIST_FAR_THRESHOLD_M - step, Math.max(step, Math.round(rawM / step) * step))
+    this.q = b
+    return b
+  }
+}
+
+/**
+ * v1.3.2(P0-4) — 8방향 복귀 화살표 히스테리시스.
+ *  · 현재 화살표 중심(45° 간격)에서 ±(22.5° + 30°) 안의 흔들림은 화살표를 바꾸지 않는다.
+ *  · 그 밖이라도 60° 넘는 큰 방향 변화·반대 전환은 즉시 반영한다.
+ *  · 52.5~60° 사이의 경계 변화는 같은 후보가 1초 이상 유지돼야 바꾼다.
+ */
+export class RejoinArrowHysteresis {
+  private arrow: string | null = null
+  private centerDeg = 0
+  private candidate: string | null = null
+  private candidateSince: number | null = null
+
+  reset(): void {
+    this.arrow = null
+    this.centerDeg = 0
+    this.candidate = null
+    this.candidateSince = null
+  }
+
+  get current(): string | null {
+    return this.arrow
+  }
+
+  private switchTo(idx: number): string {
+    const glyph = REJOIN_ARROWS[idx]
+    this.arrow = glyph
+    this.centerDeg = idx * 45
+    this.candidate = null
+    this.candidateSince = null
+    return glyph
+  }
+
+  update(relDeg: number, nowMs: number): string {
+    if (!Number.isFinite(relDeg)) return this.arrow ?? REJOIN_ARROWS[0]
+    const norm = ((relDeg % 360) + 360) % 360
+    const idx = Math.round(norm / 45) % 8
+    const desired = REJOIN_ARROWS[idx]
+    if (this.arrow == null) {
+      this.arrow = desired
+      this.centerDeg = idx * 45
+      return desired
+    }
+    if (desired === this.arrow) {
+      this.candidate = null
+      this.candidateSince = null
+      return this.arrow
+    }
+    // 현재 화살표 중심에서 가장 짧은 각도 차이(0..180)
+    const diff = (((norm - this.centerDeg) % 360) + 360) % 360
+    const d = diff > 180 ? 360 - diff : diff
+    const immediate = BANNER_ARROW_IMMEDIATE_DEG
+    const band = 22.5 + BANNER_ARROW_HYSTERESIS_DEG
+    if (d >= immediate) return this.switchTo(idx)
+    if (d <= band) {
+      this.candidate = null
+      this.candidateSince = null
+      return this.arrow
+    }
+    if (this.candidate !== desired) {
+      this.candidate = desired
+      this.candidateSince = nowMs
+      return this.arrow
+    }
+    if (this.candidateSince != null && nowMs - this.candidateSince >= BANNER_ARROW_HOLD_MS) {
+      return this.switchTo(idx)
+    }
+    return this.arrow
+  }
 }

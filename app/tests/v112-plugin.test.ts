@@ -176,7 +176,8 @@ describe('v1.1.2 E-70 plugin — 첫 프레임 가운데 → 신뢰 이동 뒤 �
   })
 
   it('실제로 전송되지 않은(실패·보류) 프레임은 단계를 넘기지 않는다', async () => {
-    const s = await setup()
+    // v1.3.2 — 이 테스트는 v1.1.2 시점(3m 재기준 · 3,000ms 간격) 전송 타이밍을 고정한다(롤백 플래그)
+    const s = await setup({ flags: { sketchStabilityV2: false } })
     await s.toMove()
     await s.routeIt()
     // 5초 이동 — t=5s 에 전방 목표(신뢰 이동 2초·3m·0.6 m/s)가 되지만 아직 전송 전

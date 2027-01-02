@@ -14,6 +14,7 @@ import {
   COMPASS_PROMPT_STORAGE_KEY,
   DEFAULT_FEATURE_FLAGS,
   RENDER_SKETCH_MIN_MS,
+  RENDER_SKETCH_MOVE_M,
   SKETCH_IMAGE_BYTES,
 } from '../src/config.ts'
 import { ToiletGlassesPlugin, type GlassesBridgeLike, type PageSpec } from '../src/glasses/plugin.ts'
@@ -151,7 +152,7 @@ describe('v1.0.0 ① 롤백 플래그 — 끄면 v0.9.6 동작으로 돌아간�
   it('기본값 — 약도 3,000ms · 공통 예산 ON · 빠른 폴링(1,500ms) · 변위 헤딩 ON · 자동 재탐색 기본 ON', async () => {
     const s = await setup()
     expect(s.p.scheduler.intervals.sketchMs).toBe(RENDER_SKETCH_MIN_MS)
-    expect(s.p.scheduler.intervals.sketchMoveM).toBe(3)
+    expect(s.p.scheduler.intervals.sketchMoveM).toBe(RENDER_SKETCH_MOVE_M) // v1.3.2 — 기본 5m
     expect(s.p.scheduler.intervals.sketchMaxWaitMs).toBe(6000)
     expect(s.p.scheduler.sharedImageOk(10 * 1024 * 1024, s.nowMs())).toBe(false)
     expect(s.p.moveLocationPollMs).toBe(1500)

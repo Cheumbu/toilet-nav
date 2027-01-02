@@ -10,18 +10,20 @@
  *      PRECISION 진입 다음 회전 ≤30m / 복잡한 골목(밀도 ≥8/100m) / 빠른 걸음 ≥1.9 m/s (진입 즉시)
  *      PRECISION 해제 다음 회전 >40m · 골목 밀도 ≤6/100m · <1.6 m/s 5초 (모두 충족 + 최소 체류)
  *      RUN 진입 ≥2.5 m/s 2초 · 해제 <2.1 m/s 5초
- *      최소 체류 3초 — 단, RUN·PRECISION 진입은 즉시(다른 상태보다 우선).
+ *      최소 체류 — v1.3.2(flowDepthHysteresis) 8초 비대칭(RUN·PRECISION 진입은 즉시 · 해제는 기존 조건 + 8초 · 이탈 배너 해제 뒤 정상 상태 5초 유예). 롤백은 3초(v1.2.0).
  *  - 속도 표본이 없거나 저신뢰(null)면 속도 타이머를 동결한다(거짓 전환 금지 · 회전 거리 조건은 계속 평가).
  *  - v1.2.0 롤백: `flowDepthAdaptive=false` → 항상 FALLBACK. `automaticModeSwitch=false` → 항상 WALK(F2).
  */
 import {
   FLOW_DEPTH_ALLEY_DENSITY_ENTER,
   FLOW_DEPTH_ALLEY_DENSITY_EXIT,
+  FLOW_DEPTH_BANNER_RELEASE_GRACE_MS,
   FLOW_DEPTH_FAST_ENTER_MPS,
   FLOW_DEPTH_FAST_RELEASE_HOLD_MS,
   FLOW_DEPTH_FAST_RELEASE_MPS,
   FLOW_DEPTH_MIN_DWELL_MS,
   FLOW_DEPTH_PRECISION_TURN_M,
+  LEGACY_FLOW_DEPTH_MIN_DWELL_MS,
   FLOW_DEPTH_PRECISION_TURN_RELEASE_M,
   FLOW_DEPTH_RUN_ENTER_HOLD_MS,
   FLOW_DEPTH_RUN_ENTER_MPS,
@@ -53,6 +55,8 @@ export interface FlowDepthInput {
   distanceToNextTurnM?: number | null
   /** 도로·골목 밀도(100m 당 개수) — alleyDensityPer100m() */
   alleyDensity?: number | null
+  /** v1.3.2(flowDepthHysteresis) — 경로 이탈 배너가 떠 있는가(배너 중 E 강제 · 해제 뒤 정상 상태 5초 유예) */
+  banner?: boolean
 }
 
 type ModelDensity = Pick<SketchModel, 'mode' | 'spanM' | 'lines'> & {
@@ -97,6 +101,12 @@ function advance(since: number | null, cond: boolean, now: number): number | nul
 export interface FlowDepthMachineOpts {
   enabled?: boolean
   initialMode?: Exclude<FlowDepthMode, 'FALLBACK'>
+  /** v1.3.2(flowDepthHysteresis · sketchStabilityV2) — 비대칭 최소 체류 8초 + 이탈 배너 해제 5초 유예. false(기본) → v1.3.1(3초 · 유예 없음) */
+  hysteresisV2?: boolean
+  /** 최소 체류(ms) — 미지정 시 hysteresisV2 ? FLOW_DEPTH_MIN_DWELL_MS(8,000) : LEGACY(3,000) */
+  minDwellMs?: number
+  /** 이탈 배너 해제 뒤 정상 상태 연속 유예(ms) — 기본 FLOW_DEPTH_BANNER_RELEASE_GRACE_MS(5,000) */
+  bannerGraceMs?: number
 }
 
 export class FlowDepthModeMachine {
@@ -109,11 +119,29 @@ export class FlowDepthModeMachine {
   private fastBelowSince: number | null = null
   private runSince: number | null = null
   private runBelowSince: number | null = null
+  /** v1.3.2(flowDepthHysteresis) */
+  private readonly hysteresisV2: boolean
+  private readonly minDwellMs: number
+  private readonly bannerGraceMs: number
+  private bannerActive = false
+  private bannerClearedAt: number | null = null
+  private normalSince: number | null = null
 
   constructor(opts: FlowDepthMachineOpts = {}) {
     const on = opts.enabled !== false
     this.enabled = on
     this._mode = on ? opts.initialMode ?? 'WALK' : 'FALLBACK'
+    this.hysteresisV2 = opts.hysteresisV2 === true
+    this.minDwellMs =
+      typeof opts.minDwellMs === 'number' && Number.isFinite(opts.minDwellMs) && opts.minDwellMs >= 0
+        ? opts.minDwellMs
+        : this.hysteresisV2
+          ? FLOW_DEPTH_MIN_DWELL_MS
+          : LEGACY_FLOW_DEPTH_MIN_DWELL_MS
+    this.bannerGraceMs =
+      typeof opts.bannerGraceMs === 'number' && Number.isFinite(opts.bannerGraceMs) && opts.bannerGraceMs >= 0
+        ? opts.bannerGraceMs
+        : FLOW_DEPTH_BANNER_RELEASE_GRACE_MS
   }
 
   get mode(): FlowDepthMode {
@@ -141,6 +169,9 @@ export class FlowDepthModeMachine {
   reset(): void {
     this._mode = this.enabled ? 'WALK' : 'FALLBACK'
     this.lastChangeAt = Number.NEGATIVE_INFINITY
+    this.bannerActive = false
+    this.bannerClearedAt = null
+    this.normalSince = null
     this.resetTimers()
   }
 
@@ -192,7 +223,7 @@ export class FlowDepthModeMachine {
       this.runBelowSince = advance(this.runBelowSince, speed < FLOW_DEPTH_RUN_RELEASE_MPS, now)
     }
 
-    const dwellOk = now - this.lastChangeAt >= FLOW_DEPTH_MIN_DWELL_MS
+    const dwellOk = now - this.lastChangeAt >= this.minDwellMs
     const turn =
       typeof inp.distanceToNextTurnM === 'number' && Number.isFinite(inp.distanceToNextTurnM)
         ? inp.distanceToNextTurnM
@@ -211,6 +242,21 @@ export class FlowDepthModeMachine {
     const stopNow = speed != null && this.stopSince != null && now - this.stopSince >= FLOW_DEPTH_STOP_HOLD_MS
     const moveNow = speed != null && this.moveSince != null && now - this.moveSince >= FLOW_DEPTH_STOP_RELEASE_HOLD_MS
 
+    // v1.3.2(flowDepthHysteresis) — 이탈 배너 중에는 E(PRECISION) 강제 · 해제 뒤에는 정상 상태 연속 5초 뒤에만 F2 복귀
+    if (this.hysteresisV2) {
+      if (inp.banner === true) {
+        this.bannerActive = true
+        this.bannerClearedAt = null
+        this.normalSince = null
+        return this.setMode('PRECISION', now)
+      }
+      if (this.bannerActive) {
+        this.bannerActive = false
+        this.bannerClearedAt = now
+        this.normalSince = null
+      }
+    }
+
     // RUN — 최우선. 해제 조건(<2.1 m/s 5초)을 충족했을 때만 내려온다.
     if (this._mode === 'RUN') {
       const runHeld =
@@ -225,8 +271,21 @@ export class FlowDepthModeMachine {
     }
 
     if (this._mode === 'PRECISION') {
-      const released = dwellOk && turnFar && alleyCalm && fastReleased
+      const normalCond = turnFar && alleyCalm && fastReleased
+      let bannerGraceOk = true
+      if (this.hysteresisV2 && this.bannerClearedAt != null) {
+        this.normalSince = advance(this.normalSince, normalCond, now)
+        bannerGraceOk =
+          now - this.bannerClearedAt >= this.bannerGraceMs &&
+          this.normalSince != null &&
+          now - this.normalSince >= this.bannerGraceMs
+      }
+      const released = dwellOk && normalCond && bannerGraceOk
       if (!released) return this._mode
+      if (this.hysteresisV2) {
+        this.bannerClearedAt = null
+        this.normalSince = null
+      }
       return this.setMode(stopNow ? 'OVERVIEW' : 'WALK', now)
     }
 

@@ -14,6 +14,9 @@ import {
   BLE_TURN_SUPPRESS_HOLD_MS,
   DIAL_DIRECTION_STEP_DEG,
   DIAL_IMAGE_BYTES,
+  HEARTBEAT_SKETCH_BUDGET,
+  HEARTBEAT_SKETCH_BURST,
+  LEGACY_SKETCH_HEARTBEAT_MS,
   RENDER_DIAL_MIN_MS,
   RENDER_FAST_MIN_MS,
   RENDER_SKETCH_MAX_WAIT_MS,
@@ -21,6 +24,14 @@ import {
   RENDER_SKETCH_MOVE_M,
   RENDER_SKETCH_ROTATE_DEG,
   SHARED_IMAGE_BUDGET_PER_MIN_BYTES,
+  SKETCH_ADAPTIVE_AFTER_STOP_MS,
+  SKETCH_ADAPTIVE_FAST_MS,
+  SKETCH_ADAPTIVE_FAST_MPS,
+  SKETCH_ADAPTIVE_SLOW_MS,
+  SKETCH_ADAPTIVE_SLOW_MPS,
+  SKETCH_ADAPTIVE_STOP_MPS,
+  SKETCH_ADAPTIVE_TTC_FAST_SEC,
+  SKETCH_ADAPTIVE_WALK_MS,
   SKETCH_HEARTBEAT_MS,
   SKETCH_SCALE_HYSTERESIS,
   SKETCH_SCALE_STEPS_M,
@@ -123,6 +134,43 @@ export const DEFAULT_RENDER_INTERVALS: RenderTierIntervals = {
   sketchMaxWaitMs: RENDER_SKETCH_MAX_WAIT_MS,
   urgentSketchMs: URGENT_SKETCH_MIN_MS,
   congestedSketchMs: URGENT_SKETCH_CONGESTED_INTERVAL_MS,
+}
+
+/**
+ * v1.3.2(sketchStabilityV2) — 깜빡임 완화 P0 항목별 롤백 플래그(스케줄러가 쓰는 것만).
+ *  기본값은 모두 false = v1.3.1 동작(직접 생성하는 단위 테스트·레거시 경로 보존).
+ *  플러그인은 feature flag(마스터 sketchStabilityV2 + 개별 플래그)를 반영해 넘긴다.
+ */
+export interface SketchStabilityFlags {
+  /** 마스터 — false 면 개별 플래그와 무관하게 전부 v1.3.1 동작 */
+  master: boolean
+  /** P0-2 하트비트 2초 → 4초(조건부) */
+  heartbeatDecoupled: boolean
+  /** P0-2 긴급 토큰버킷 보존 — 하트비트는 별도 heartbeatSketchBudget 사용 */
+  urgentBudgetReserved: boolean
+  /** P0-5 속도·상황 적응형 약도 간격(정지 생략 · 5s/4s/3s) + 재기준 5m */
+  adaptiveSketchInterval: boolean
+}
+
+export const DEFAULT_SKETCH_STABILITY_FLAGS: SketchStabilityFlags = {
+  master: false,
+  heartbeatDecoupled: false,
+  urgentBudgetReserved: false,
+  adaptiveSketchInterval: false,
+}
+
+/** v1.3.2 — 약도 간격 페이스(정지 · 저속 · 일반 도보 · 빠른 걸음/회전 임박) */
+export type SketchPace = 'stop' | 'slow' | 'walk' | 'fast'
+
+export interface SketchAdaptiveContext {
+  nowMs: number
+  /** 추정기 stationary(paused) — 위치 변화 없음 */
+  paused: boolean
+  /** 신뢰 속도(m/s) — null 이면 속도 표본 없음 */
+  speedMps: number | null
+  speedReliable: boolean
+  /** 다음 회전까지 남은 시간(초) — TTC ≤5초면 3,000ms */
+  ttcSec: number | null
 }
 
 /**
@@ -334,11 +382,28 @@ export class RenderScheduler {
   private criticalStatus: CriticalStatusKind | null = null
   /** v1.3.0(continuousSketchV2) — OFF_ROUTE 를 약도 억제 대상에서 제외하고 최대 2초 하트비트를 보장한다 */
   private continuousSketch = false
+  /** v1.3.2(sketchStabilityV2) — 항목별 롤백 플래그 */
+  private stability: SketchStabilityFlags = { ...DEFAULT_SKETCH_STABILITY_FLAGS }
+  /** v1.3.2(urgentBudgetReserved) — 하트비트 전용 예산(긴급 토큰버킷과 완전 분리) */
+  private heartbeatBudget = new UrgentImageBudget(HEARTBEAT_SKETCH_BURST, HEARTBEAT_SKETCH_BUDGET)
+  /** v1.3.2(adaptiveSketchInterval) — 적응형 간격 상태 */
+  private pace: SketchPace = 'walk'
+  private afterStopUntil = -Infinity
+  private contentDirty = false
 
-  constructor(opts: Partial<RenderTierIntervals> = {}, flags: { sharedBudget?: boolean; continuousSketch?: boolean } = {}) {
+  constructor(
+    opts: Partial<RenderTierIntervals> = {},
+    flags: { sharedBudget?: boolean; continuousSketch?: boolean; stability?: Partial<SketchStabilityFlags> } = {},
+  ) {
     this.intervals = { ...DEFAULT_RENDER_INTERVALS, ...opts }
     this.sharedBudgetEnabled = flags.sharedBudget !== false
     this.continuousSketch = flags.continuousSketch === true
+    this.stability = { ...DEFAULT_SKETCH_STABILITY_FLAGS, ...(flags.stability ?? {}) }
+  }
+
+  /** v1.3.2 — 마스터 AND 개별 플래그 */
+  private stableOn(key: 'heartbeatDecoupled' | 'urgentBudgetReserved' | 'adaptiveSketchInterval'): boolean {
+    return this.stability.master === true && this.stability[key] === true
   }
 
   reset(): void {
@@ -354,6 +419,10 @@ export class RenderScheduler {
     this.sketchSuppressUntil = 0
     this.criticalUntil = 0
     this.criticalStatus = null
+    this.heartbeatBudget.reset()
+    this.pace = 'walk'
+    this.afterStopUntil = -Infinity
+    this.contentDirty = false
   }
 
   // ------------------------------------------------------------------ v1.1.0(blePriorityV1) 우선순위 · 약도 억제
@@ -403,11 +472,88 @@ export class RenderScheduler {
   }
 
   /**
-   * v1.3.0(continuousSketchV2) — 억제 상태(회전 임박·임계 상태)에서도 최대 2초에 1프레임은 보장하는 하트비트.
-   * 마지막 약도 전송에서 SKETCH_HEARTBEAT_MS 가 지났으면 true.
+   * v1.3.0(continuousSketchV2) — 억제 상태(회전 임박·임계 상태)에서도 최대 하트비트 간격마다 1프레임은 보장하는 하트비트.
+   * v1.3.2(heartbeatDecoupled) — 간격 2,000ms → 4,000ms. 롤백이면 LEGACY 2,000ms.
    */
+  sketchHeartbeatIntervalMs(): number {
+    return this.stableOn('heartbeatDecoupled') ? SKETCH_HEARTBEAT_MS : LEGACY_SKETCH_HEARTBEAT_MS
+  }
+
   sketchHeartbeatDue(nowMs: number): boolean {
-    return nowMs - this.lastSketchAt >= SKETCH_HEARTBEAT_MS
+    return nowMs - this.lastSketchAt >= this.sketchHeartbeatIntervalMs()
+  }
+
+  /** v1.3.2(urgentBudgetReserved) — 하트비트가 긴급 토큰버킷과 분리돼 있는가 */
+  heartbeatSeparate(): boolean {
+    return this.stableOn('urgentBudgetReserved')
+  }
+
+  /**
+   * v1.3.2 — 억제 상태 하트비트 전송 가능 판정.
+   *  · urgentBudgetReserved ON  → 별도 heartbeatSketchBudget + 공통 이미지 예산 + 4,000ms 간격(긴급 버킷 소비 0회)
+   *  · OFF(또는 마스터 OFF)     → v1.3.1 그대로 sketchUrgentReady(긴급 토큰버킷 경유)
+   */
+  sketchHeartbeatReady(nowMs: number): boolean {
+    if (this.congested) return false
+    if (!this.heartbeatSeparate()) return this.sketchUrgentReady(nowMs)
+    if (!this.sketchHeartbeatDue(nowMs)) return false
+    if (!this.heartbeatBudget.canConsume(SKETCH_IMAGE_BYTES, nowMs)) return false
+    return this.sharedImageOk(SKETCH_IMAGE_BYTES, nowMs)
+  }
+
+  /** v1.3.2 — 하트비트 전용 예산으로 실제 나간 바이트(최근 60초) */
+  heartbeatSketchBytesLastMinute(nowMs: number): number {
+    return this.heartbeatBudget.bytesLastMinute(nowMs)
+  }
+
+  heartbeatSketchBudgetRemaining(nowMs: number): number {
+    return this.heartbeatBudget.remaining(nowMs)
+  }
+
+  // ------------------------------------------------------------------ v1.3.2(adaptiveSketchInterval) 속도·상황 적응형 약도 간격
+  /** 적응형 간격이 켜져 있는가(마스터 AND adaptiveSketchInterval) */
+  adaptiveSketchOn(): boolean {
+    return this.stableOn('adaptiveSketchInterval')
+  }
+
+  /**
+   * v1.3.2 — fix 마다 속도·정지·TTC 를 반영해 약도 페이스를 정한다.
+   *  · 정지(paused 또는 신뢰 속도 ≤0.35 m/s) → stop (위치 기반 재기준 생략)
+   *  · 빠른 걸음 ≥1.9 m/s 또는 회전 임박 TTC ≤5초 → fast (3,000ms)
+   *  · 저속 ≤0.8 m/s 또는 정지 후 5초 유예 → slow (5,000ms)
+   *  · 그 밖 → walk (4,000ms)
+   */
+  setSketchAdaptiveContext(ctx: SketchAdaptiveContext): void {
+    if (!this.adaptiveSketchOn()) return
+    const now = Number.isFinite(ctx.nowMs) ? ctx.nowMs : 0
+    const speed =
+      ctx.speedReliable && typeof ctx.speedMps === 'number' && Number.isFinite(ctx.speedMps) ? ctx.speedMps : null
+    const ttc = typeof ctx.ttcSec === 'number' && Number.isFinite(ctx.ttcSec) ? ctx.ttcSec : null
+    let next: SketchPace
+    if (ctx.paused === true || (speed != null && speed <= SKETCH_ADAPTIVE_STOP_MPS)) next = 'stop'
+    else if ((ttc != null && ttc <= SKETCH_ADAPTIVE_TTC_FAST_SEC) || (speed != null && speed >= SKETCH_ADAPTIVE_FAST_MPS)) next = 'fast'
+    else if ((speed != null && speed <= SKETCH_ADAPTIVE_SLOW_MPS) || now < this.afterStopUntil) next = 'slow'
+    else next = 'walk'
+    this.pace = next
+  }
+
+  sketchPace(): SketchPace {
+    return this.adaptiveSketchOn() ? this.pace : 'walk'
+  }
+
+  /**
+   * v1.3.2 — 출발 감지: 정지 뒤 움직임이 확인되면 첫 프레임을 즉시 보내고(간격 시계 초기화)
+   * 정지 후 저속 간격(5,000ms) 유예 창을 연다.
+   */
+  noteSketchDeparture(nowMs: number): void {
+    this.lastSketchAt = -Infinity
+    this.afterStopUntil = nowMs + SKETCH_ADAPTIVE_AFTER_STOP_MS
+    this.sketchPendingSince = null
+  }
+
+  /** v1.3.2 — 약도 기준점이 바뀌었다(내용 변화). 정지 중에도 실제 내용 변화 프레임은 보낼 수 있게 한다 */
+  noteSketchAnchorChanged(): void {
+    this.contentDirty = true
   }
 
   // ------------------------------------------------------------------ v1.0.0(#2 #3) 긴급 약도 · 적체 · 공통 예산
@@ -420,10 +566,25 @@ export class RenderScheduler {
     return this.congested
   }
 
-  /** 현재 약도 예약 간격(ms) — 적체면 5초(설정값보다 짧지 않게)로 폴백 */
+  /** 현재 약도 예약 간격(ms) — 적체면 5초 폴백 · v1.3.2(adaptiveSketchInterval)면 페이스별 3/4/5초, 정지 시 생략(∞, 내용 변화만 5초) */
   sketchIntervalMs(): number {
-    if (!this.congested) return this.intervals.sketchMs
-    return Math.max(this.intervals.sketchMs, this.intervals.congestedSketchMs ?? URGENT_SKETCH_CONGESTED_INTERVAL_MS)
+    if (this.congested) {
+      return Math.max(this.intervals.sketchMs, this.intervals.congestedSketchMs ?? URGENT_SKETCH_CONGESTED_INTERVAL_MS)
+    }
+    if (!this.adaptiveSketchOn()) return this.intervals.sketchMs
+    if (this.pace === 'fast') return SKETCH_ADAPTIVE_FAST_MS
+    if (this.pace === 'walk') return SKETCH_ADAPTIVE_WALK_MS
+    if (this.pace === 'slow') return SKETCH_ADAPTIVE_SLOW_MS
+    // stop — 위치 변화 없는 재기준은 needsReanchor 가 이미 막는다. 실제 내용 변화가 있을 때만 1장
+    return this.contentDirty ? SKETCH_ADAPTIVE_SLOW_MS : Infinity
+  }
+
+  /** v1.3.2 — 긴급 전송이 예약 티어를 앞질렀는지 판정하는 기준 간격(정지여도 유한값) */
+  private reservedSketchMs(): number {
+    if (!this.adaptiveSketchOn()) return this.intervals.sketchMs
+    if (this.pace === 'fast') return SKETCH_ADAPTIVE_FAST_MS
+    if (this.pace === 'walk') return SKETCH_ADAPTIVE_WALK_MS
+    return SKETCH_ADAPTIVE_SLOW_MS
   }
 
   /** v1.0.0(#2) — 긴급 약도 하한(1,500ms)이 지났는가 */
@@ -558,7 +719,9 @@ export class RenderScheduler {
   }
 
   sketchWaitMs(nowMs: number): number {
-    return Math.max(0, this.sketchIntervalMs() - (nowMs - this.lastSketchAt))
+    const iv = this.sketchIntervalMs()
+    if (!Number.isFinite(iv)) return Infinity
+    return Math.max(0, iv - (nowMs - this.lastSketchAt))
   }
 
   markFastSent(nowMs: number): void {
@@ -589,15 +752,17 @@ export class RenderScheduler {
    *  · kind 'urgent' = v1.0.0 긴급 약도 예산(큰 회전·임박·이탈·재탐색·목적지 변경)
    * 둘 다 예약 간격보다 먼저 나갔을 때만 소모한다(예약 전송은 대체이므로 중복 계산하지 않는다).
    */
-  markSketchSent(nowMs: number, urgent = false, kind: 'switch' | 'urgent' = 'switch'): void {
-    if (urgent && nowMs - this.lastSketchAt < this.intervals.sketchMs) {
+  markSketchSent(nowMs: number, urgent = false, kind: 'switch' | 'urgent' | 'heartbeat' = 'switch'): void {
+    if (urgent && nowMs - this.lastSketchAt < this.reservedSketchMs()) {
       if (kind === 'urgent') this.urgentSketchBudget.consume(SKETCH_IMAGE_BYTES, nowMs)
+      else if (kind === 'heartbeat') this.heartbeatBudget.consume(SKETCH_IMAGE_BYTES, nowMs)
       else this.sketchSwitchBudget.consume(SKETCH_IMAGE_BYTES, nowMs)
     }
     this.sharedBudget.record(SKETCH_IMAGE_BYTES, nowMs)
     this.lastSketchAt = nowMs
     this.sketchPendingSince = null
     this.lastSentTier = 'sketch'
+    this.contentDirty = false
   }
 
   noteSketchPending(nowMs: number): void {
@@ -624,6 +789,8 @@ export class RenderScheduler {
     if (cur.modal === 'route' && prev.nextStepIndex !== cur.nextStepIndex) return true
     if (headingBasisChanged(prev.headingDeg, cur.headingDeg)) return true
     if (angleDelta(prev.headingDeg, cur.headingDeg) >= this.intervals.sketchRotateDeg) return true
+    // v1.3.2(adaptiveSketchInterval) — 정지(위치 변화 없음) 중에는 위치 이동만으로 재기준하지 않는다(생략)
+    if (this.adaptiveSketchOn() && this.pace === 'stop') return false
     if (haversineM(prev.lat, prev.lon, cur.lat, cur.lon) >= this.intervals.sketchMoveM) return true
     return false
   }

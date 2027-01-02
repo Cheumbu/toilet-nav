@@ -73,9 +73,10 @@ void haversineM
 
 // =========================================================================== ① 상수·롤백 플래그
 describe('v1.0.0 ① 상수 · 롤백 플래그 표', () => {
-  it('adaptiveSketch — 약도 3,000ms · 3m · 최대 대기 6,000ms (회전 15° 유지)', () => {
+  it('adaptiveSketch — 약도 3,000ms · 3m(v1.3.2 재기준 5m) · 최대 대기 6,000ms (회전 15° 유지)', () => {
     expect(RENDER_SKETCH_MIN_MS).toBe(3000)
-    expect(RENDER_SKETCH_MOVE_M).toBe(3)
+    // v1.3.2(adaptiveSketchInterval) — 위치 재기준 3m → 5m
+    expect(RENDER_SKETCH_MOVE_M).toBe(5)
     expect(RENDER_SKETCH_MAX_WAIT_MS).toBe(6000)
     expect(RENDER_SKETCH_ROTATE_DEG).toBe(15)
   })
@@ -111,12 +112,12 @@ describe('v1.0.0 ① 상수 · 롤백 플래그 표', () => {
 
 // =========================================================================== ② RenderScheduler
 describe('v1.0.0 ② RenderScheduler — 3초 티어 · 긴급 약도 예산 · 공통 예산 · 적체 폴백', () => {
-  it('기본 간격 — fast 600 · dial 1,500 · sketch 3,000 · move 3m · rotate 15° · maxWait 6,000', () => {
+  it('기본 간격 — fast 600 · dial 1,500 · sketch 3,000 · move 5m · rotate 15° · maxWait 6,000', () => {
     const s = new RenderScheduler()
     expect(s.intervals.fastMs).toBe(600)
     expect(s.intervals.dialMs).toBe(1500)
     expect(s.intervals.sketchMs).toBe(3000)
-    expect(s.intervals.sketchMoveM).toBe(3)
+    expect(s.intervals.sketchMoveM).toBe(5)
     expect(s.intervals.sketchRotateDeg).toBe(15)
     expect(s.intervals.sketchMaxWaitMs).toBe(6000)
     expect(s.intervals.urgentSketchMs).toBe(1500)

@@ -321,6 +321,22 @@ export interface FeatureFlags {
   stableZoomV2: boolean
   /** P0-5 지속 이탈 시 지도 꺼짐 방지(OFF_ROUTE 약도 억제 제외 · 최대 2초 하트비트 · blankFrame 미전송·마지막 정상 프레임 유지). false → v1.2.0 OFF_ROUTE 5초 억제 그대로 */
   continuousSketchV2: boolean
+
+  // ------------------------------------------------------------------ v1.3.2 Beta — G2 지도 깜빡임 완화 P0 5종(4인 회의 2027-01-02 18:05) — 마스터 + 항목별 롤백 플래그
+  /** v1.3.2 최상위 마스터 플래그. false → 아래 6개 항목 전부 v1.3.1 동작으로 롤백 */
+  sketchStabilityV2: boolean
+  /** P0-1 dialLabel 폭 고정(5개 국어 최대 실측 폭 기준 x/w 고정 · 도착 '' 포함) → 문구 변화로 layoutSignature 가 바뀌지 않아 rebuildPageContainer 0회. false → v1.3.1 동적 폭 */
+  fixedDialLayout: boolean
+  /** P0-5 속도·상황 적응형 약도 간격(정지 생략 · 저속/정지 후 5,000ms · 도보 4,000ms · 빠른 걸음/TTC≤5초 3,000ms) + 위치 재기준 3m → 5m + 출발 감지 첫 프레임 즉시. false → v1.3.1(3,000ms 고정 · 3m) */
+  adaptiveSketchInterval: boolean
+  /** P0-2 하트비트 2,000ms → 4,000ms + 조건부(변화 있을 때만) · 자체 하트비트 예산 사용. false → v1.3.1(2,000ms · 긴급 예산 경유) */
+  heartbeatDecoupled: boolean
+  /** P0-2 긴급 토큰버킷 보존 — urgentSketchBudget 은 이탈 전이·임박 회전·큰 회전(≥45°)·재탐색 전용(하트비트가 소비 0회 · 별도 heartbeatSketchBudget). false → v1.3.1(하트비트가 긴급 예산 소모) */
+  urgentBudgetReserved: boolean
+  /** P0-3 F2↔E 비대칭 최소 유지 3,000ms → 8,000ms(PRECISION 진입 즉시 · 해제는 기존 조건 + 최소 8초) + 이탈 배너 해제 뒤 정상 상태 연속 5초 유예. false → v1.3.1(3초 · 유예 없음) */
+  flowDepthHysteresis: boolean
+  /** P0-4 배너 거리 5m/10m 양자화 유지 + 경계 2m/3m 히스테리시스 · 복귀 화살표 ±30°·1초 히스테리시스(60°↑ 큰 변화 즉시). false → v1.3.1(무히스테리시스) */
+  bannerHysteresis: boolean
 }
 export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   largeArrow: true,
@@ -374,6 +390,14 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   estimatorSoftHold: true,
   stableZoomV2: true,
   continuousSketchV2: true,
+  // v1.3.2 지도 깜빡임 완화 P0 5종 — 기본 ON(마스터 + 항목별 롤백 플래그)
+  sketchStabilityV2: true,
+  fixedDialLayout: true,
+  adaptiveSketchInterval: true,
+  heartbeatDecoupled: true,
+  urgentBudgetReserved: true,
+  flowDepthHysteresis: true,
+  bannerHysteresis: true,
 }
 
 /** Arrival thresholds — never claims "at the entrance"; shows "Arrived · look around" */
@@ -385,7 +409,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '1.3.1'
+export const APP_VERSION = '1.3.2'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -751,8 +775,9 @@ export const SKETCH_IMAGE_BYTES = 20_736
  */
 export const SKETCH_SWITCH_BUDGET_CAPACITY_BYTES = SKETCH_IMAGE_BYTES * 2
 export const SKETCH_SWITCH_BUDGET_PER_MIN_BYTES = SKETCH_IMAGE_BYTES * 12
-/** Slow 약도 이동 기준(m) — v1.0.0 3m (롤백 10m) */
-export const RENDER_SKETCH_MOVE_M = 3
+/** Slow 약도 이동 기준(m) — v1.3.2(sketchStabilityV2 · adaptiveSketchInterval) 5m · 롤백은 V131 3m(v1.0.0 원값) · adaptiveSketch=false 롤백은 10m */
+export const RENDER_SKETCH_MOVE_M = 5
+export const V131_RENDER_SKETCH_MOVE_M = 3
 export const LEGACY_RENDER_SKETCH_MOVE_M = 10
 /** Slow 약도 회전 기준(도) — 15~20 */
 export const RENDER_SKETCH_ROTATE_DEG = 15
@@ -1008,8 +1033,11 @@ export const FLOW_DEPTH_RUN_ENTER_MPS = 2.5
 export const FLOW_DEPTH_RUN_ENTER_HOLD_MS = 2000
 export const FLOW_DEPTH_RUN_RELEASE_MPS = 2.1
 export const FLOW_DEPTH_RUN_RELEASE_HOLD_MS = 5000
-/** 일반 모드 최소 체류(ms) — 상위 우선순위(RUN·PRECISION) 진입은 즉시 */
-export const FLOW_DEPTH_MIN_DWELL_MS = 3000
+/** 일반 모드 최소 체류(ms) — v1.3.2(flowDepthHysteresis) 8,000ms 비대칭(PRECISION 진입 즉시 · 해제·복귀는 최소 8초 유지). 롤백은 LEGACY 3,000ms(v1.2.0 원값) */
+export const FLOW_DEPTH_MIN_DWELL_MS = 8000
+export const LEGACY_FLOW_DEPTH_MIN_DWELL_MS = 3000
+/** v1.3.2(flowDepthHysteresis) — 이탈 배너 해제 뒤 F2 복귀 유예: 정상 상태 연속 5초(배너 중 E 강제 유지) */
+export const FLOW_DEPTH_BANNER_RELEASE_GRACE_MS = 5000
 /** 폰 설정 토글 저장 키 — '0' 이면 OFF(v1.1.3 평면 E-70 복귀), 없거나 그 밖이면 기본 ON */
 export const FLOW_DEPTH_ENABLED_STORAGE_KEY = 'tn.flowDepthAdaptive.v1'
 
@@ -1075,5 +1103,42 @@ export const ROUTE_V2_SPAN_TOP_PX = 12
 export const ROUTE_V2_OVERVIEW_MIN_M = 600
 
 // --------------------------------------------------------------------------- P0-5 지속 이탈 시 지도 꺼짐 방지 (continuousSketchV2)
-/** 억제 상태(회전 임박·임계 상태)에서도 보장하는 최대 약도 갱신 간격(ms) */
-export const SKETCH_HEARTBEAT_MS = 2000
+/** 억제 상태(회전 임박·임계 상태)에서도 보장하는 최대 약도 갱신 간격(ms) — v1.3.2(heartbeatDecoupled) 4,000ms · 롤백은 LEGACY 2,000ms */
+export const SKETCH_HEARTBEAT_MS = 4000
+export const LEGACY_SKETCH_HEARTBEAT_MS = 2000
+/** v1.3.2(urgentBudgetReserved) — 하트비트 전용 예산(긴급 토큰버킷과 완전 분리: 버스트 1장 · 분당 2장) */
+export const HEARTBEAT_SKETCH_BURST = 20_736
+export const HEARTBEAT_SKETCH_BUDGET = 41_472
+
+// =========================================================================== v1.3.2 Beta — G2 지도 깜빡임 완화 P0 5종 (4인 회의 2027-01-02 18:05)
+// --------------------------------------------------------------------------- P0-5 속도·상황 적응형 약도 간격 (adaptiveSketchInterval)
+/** 빠른 걸음(≥1.9 m/s) · 회전 임박(TTC ≤5초) · 긴급 — 약도 간격 3,000ms 유지 */
+export const SKETCH_ADAPTIVE_FAST_MPS = 1.9
+export const SKETCH_ADAPTIVE_TTC_FAST_SEC = 5
+export const SKETCH_ADAPTIVE_FAST_MS = 3000
+/** 일반 도보 — 4,000ms */
+export const SKETCH_ADAPTIVE_WALK_MS = 4000
+/** 저속(<0.8 m/s) · 정지 후 유예 — 5,000ms */
+export const SKETCH_ADAPTIVE_SLOW_MPS = 0.8
+export const SKETCH_ADAPTIVE_SLOW_MS = 5000
+/** 정지 판정(위치 변화 없음) — ≤0.35 m/s 또는 추정기 stationary(paused) */
+export const SKETCH_ADAPTIVE_STOP_MPS = 0.35
+/** 정지 후 저속 간격 유지 창(ms) — 출발 감지 뒤 이 시간 동안 5,000ms */
+export const SKETCH_ADAPTIVE_AFTER_STOP_MS = 5000
+/** 출발 감지 — 신뢰 이동 2m 또는 신뢰 속도 ≥0.8 m/s 이면 첫 프레임 즉시 */
+export const SKETCH_ADAPTIVE_DEPART_MOVE_M = 2
+export const SKETCH_ADAPTIVE_DEPART_MPS = 0.8
+
+// --------------------------------------------------------------------------- P0-4 배너 거리·복귀 화살표 히스테리시스 (bannerHysteresis)
+/** 100m 미만 5m 양자화 경계 히스테리시스(m) */
+export const BANNER_DIST_HYSTERESIS_NEAR_M = 2
+/** 100m 이상 10m 양자화 경계(및 100m 구간 전환) 히스테리시스(m) */
+export const BANNER_DIST_HYSTERESIS_FAR_M = 3
+/** 배너 거리 구간 경계(m) — 미만 5m · 이상 10m */
+export const BANNER_DIST_FAR_THRESHOLD_M = 100
+/** 8방향 복귀 화살표 경계 여유각(도) — ±30° */
+export const BANNER_ARROW_HYSTERESIS_DEG = 30
+/** 경계 여유각 안에서 방향이 바뀌었을 때 유지되는 시간(ms) */
+export const BANNER_ARROW_HOLD_MS = 1000
+/** 이 각도(도) 이상 큰 방향 변화·반대 전환은 히스테리시스 없이 즉시 반영 */
+export const BANNER_ARROW_IMMEDIATE_DEG = 60

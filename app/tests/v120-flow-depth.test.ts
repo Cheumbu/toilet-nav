@@ -112,7 +112,7 @@ function makeModel(over: Partial<SketchModel> = {}): SketchModel {
 // ============================================================================ 상수·플래그
 describe('v1.2.0 상수·플래그', () => {
   it('버전 1.2.0 · 최상위·하위 롤백 플래그 기본 ON', () => {
-    expect(APP_VERSION).toBe('1.3.1')
+    expect(APP_VERSION).toBe('1.3.2')
     expect(DEFAULT_FEATURE_FLAGS.flowDepthAdaptive).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.perspectiveProjection).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.verticalWCBeacon).toBe(true)
@@ -145,7 +145,8 @@ describe('v1.2.0 상수·플래그', () => {
     expect(FLOW_DEPTH_FAST_RELEASE_MPS).toBe(1.6)
     expect(FLOW_DEPTH_RUN_ENTER_MPS).toBe(2.5)
     expect(FLOW_DEPTH_RUN_RELEASE_MPS).toBe(2.1)
-    expect(FLOW_DEPTH_MIN_DWELL_MS).toBe(3000)
+    // v1.3.2(flowDepthHysteresis) — 최소 체류 3,000ms → 8,000ms 비대칭(롤백 값은 LEGACY 3,000ms)
+    expect(FLOW_DEPTH_MIN_DWELL_MS).toBe(8000)
     expect(FLOW_DEPTH_ALLEY_DENSITY_ENTER).toBe(8)
     expect(FLOW_DEPTH_ALLEY_DENSITY_EXIT).toBe(6)
   })

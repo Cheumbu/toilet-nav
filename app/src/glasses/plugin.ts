@@ -88,12 +88,16 @@ import {
   RENDER_FAST_MIN_MS,
   RENDER_RETRY_DELAY_MS,
   RENDER_SKETCH_MIN_MS,
+  RENDER_SKETCH_MOVE_M,
   ROUTE_CAMERA_ANCHOR_CENTER_RATIO,
   ROUTE_NOTICE_MS,
   ROUTE_V2_DAILY_AUTO_CAP,
   ROUTE_V2_DAILY_CAP,
   BLE_CONGESTION_HOLD_MS,
   BLE_CONGESTION_SEND_MS,
+  SKETCH_ADAPTIVE_DEPART_MOVE_M,
+  SKETCH_ADAPTIVE_DEPART_MPS,
+  SKETCH_ADAPTIVE_STOP_MPS,
   SKETCH_HEIGHT,
   SKETCH_IMAGE_BYTES,
   SKETCH_MIN_ROTATE_DEG,
@@ -103,6 +107,7 @@ import {
   STALE_RETRY_REQUEST_MS,
   URGENT_SKETCH_MIN_MS,
   URGENT_SKETCH_TURN_DEG,
+  V131_RENDER_SKETCH_MOVE_M,
   VOICE_TURN_SOON_MAX_M,
   VOICE_TURN_SOON_MIN_M,
   type FeatureFlags,
@@ -116,7 +121,12 @@ import { buildRouteSketchModel, buildSketchModel, detailCoverageCovers, routeSke
 import { StableZoomController } from '../core/navigation/stable-zoom.ts'
 import { RoutingManager } from '../core/routing/manager.ts'
 import { AutoRerouteGuard } from '../core/routing/auto-reroute.ts'
-import { computeLocalDetourHint, computeRejoinHint } from '../core/routing/rejoin.ts'
+import {
+  BannerDistanceQuantizer,
+  RejoinArrowHysteresis,
+  computeLocalDetourHint,
+  computeRejoinHint,
+} from '../core/routing/rejoin.ts'
 import { rankQuickSwitchCandidates, type QuickSwitchCandidate } from '../core/navigation/quick-switch.ts'
 import { isAbsoluteCompassSupported, shouldShowCompassPrompt } from './compass-prompt.ts'
 import { freshnessStatusText, freshnessLevel, freshnessThresholds } from './freshness.ts'
@@ -135,8 +145,14 @@ import { HeadingEngine } from '../core/heading/engine.ts'
 import { CompassFusion, type CompassFusionResult } from '../core/heading/compass-fusion.ts'
 import type { HeadingMode } from '../core/heading/types.ts'
 import type { CompassSample, CompassSensorState, CompassSensorStats } from '../companion/compass-sensor.ts'
-import { RenderScheduler, type RenderTierIntervals, type RoadCoverage, type SketchAnchor } from './render-scheduler.ts'
-import { glassesLanguage, resolveLanguage, t, type MessageKey } from '../i18n/index.ts'
+import {
+  RenderScheduler,
+  type RenderTierIntervals,
+  type RoadCoverage,
+  type SketchAnchor,
+  type SketchStabilityFlags,
+} from './render-scheduler.ts'
+import { SUPPORTED_LANGUAGES, glassesLanguage, resolveLanguage, t, type MessageKey } from '../i18n/index.ts'
 import { isKorea } from '../data/loader.ts'
 import type { DetailLoadResult, DetailTileCoverage } from '../data/ofm-detail.ts'
 import { dialModelKey, dialRawBytes, renderDialGray4, type DialModel } from './dial.ts'
@@ -422,6 +438,29 @@ export interface PageSpec {
 /** v0.7.1 F-09 — 다이얼 큰 숫자 아래 라벨 컨테이너(y=117..144) — 다이얼 이미지(132×144)의 숫자 바로 아래·시설 이름 바로 위 */
 export const MOVE_DIAL_LABEL_Y = 117
 
+// --------------------------------------------------------------------------- v1.3.2(P0-1 fixedDialLayout) — 다이얼 라벨 폭 고정
+/** 다이얼 라벨로 쓰이는 5개 국어 문구 키(도착 '' 포함) */
+export const DIAL_LABEL_TEXT_KEYS = ['dialLabelTurn', 'dialHere', 'dialLabelDest'] as const
+
+/**
+ * v1.3.2 — 다이얼 라벨 컨테이너의 고정 x/w.
+ *  5개 국어(ko/en/ja/zh-Hans/zh-Hant) 라벨 문구의 최대 실측 폭(textWidthPx)을 기준으로 한 번만 정하고,
+ *  문구가 '회전까지' ↔ '여기서' ↔ '' 로 바뀌어도 x/w 가 그대로라 layoutSignature 가 바뀌지 않는다(rebuildPageContainer 0회).
+ *  폭은 DIAL_WIDTH 를 넘지 않고, 실측 최대 폭 + 8px 여유 ≥ 어느 문구의 폭 → 어떤 국어도 잘리지 않는다.
+ */
+export function fixedDialLabelGeometry(): { x: number; w: number } {
+  let maxW = 0
+  for (const lang of SUPPORTED_LANGUAGES) {
+    for (const key of DIAL_LABEL_TEXT_KEYS) {
+      const s = t(lang, key)
+      if (typeof s === 'string' && s.length > 0) maxW = Math.max(maxW, textWidthPx(s))
+    }
+  }
+  const w = Math.min(DIAL_WIDTH, maxW + 8)
+  const x = Math.max(0, Math.min(DIAL_WIDTH - w, Math.floor((DIAL_WIDTH - Math.min(DIAL_WIDTH, maxW)) / 2)))
+  return { x, w }
+}
+
 export const CID = {
   // 목록
   listHeader: 1, listSep: 2, list: 3, listHint: 4,
@@ -614,8 +653,8 @@ interface ImageTask {
   urgent?: boolean
   /** v0.9.3 — 탭 보기 전환(지도↔방향) 직후의 스케치 1회 긴급 전송(하한 300ms · 전환 전용 예산) */
   urgentSketch?: boolean
-  /** v1.0.0(#2) — 긴급 스케치 종류: 'switch' = 탭 전환 전용 예산 · 'urgent' = 긴급 약도 예산(1,500ms · 41,472B/min) */
-  urgentSketchKind?: 'switch' | 'urgent'
+  /** v1.0.0(#2) — 긴급 스케치 종류: 'switch' = 탭 전환 전용 예산 · 'urgent' = 긴급 약도 예산(1,500ms · 41,472B/min) · v1.3.2 'heartbeat' = 하트비트 전용 예산(긴급 예산 소비 0회) */
+  urgentSketchKind?: 'switch' | 'urgent' | 'heartbeat'
   /** v1.0.0(#3) — 이 이미지 작업이 속한 이동 세션(tripEpoch). 현재와 다르면 버린다(이전 여정 화면 재등장 금지) */
   journeyId?: number
   /** v1.1.2 (E-70) — 실제 경로 약도 모델 프레임인가(방향 보기 카드·직선 약도는 false). 전송 성공 뒤 카메라 앵커 단계를 한 단계 진행한다 */
@@ -742,6 +781,14 @@ export class ToiletGlassesPlugin {
   private lastValidSketchRaw: number[] | null = null
   private lastValidSketchSize = ''
   private mapDelayedSince = 0
+  /** v1.3.2(bannerHysteresis · P0-4) — 이탈 배너 거리 양자화 히스테리시스 · 복귀 화살표 히스테리시스 상태 */
+  private bannerDistQuantizer = new BannerDistanceQuantizer()
+  private bannerArrowHysteresis = new RejoinArrowHysteresis()
+  /** v1.3.2(adaptiveSketchInterval · P0-5) — 출발 감지용 정지 상태·정지 시점 위치 */
+  private sketchWasStopped = false
+  private sketchStopLoc: { lat: number; lon: number } | null = null
+  /** v1.3.2 — 적응형 간격·5m 재기준 유효 여부(명시적 간격 override 가 있으면 레거시 경로 유지) */
+  private adaptiveSketchIntervalEffective = false
   /** v1.3.0(continuousSketchV2) — 억제가 이어진 시간 누적 시작(0 = 억제 아님) */
   private suppressSince = 0
   /** v1.3.0(rerouteV2 · P0-1) — 자동 재탐색 요청 시작 시각(지연 계측) */
@@ -949,7 +996,11 @@ export class ToiletGlassesPlugin {
     this.staleProbeTimeoutMs = Math.max(1, lf.probeTimeoutMs ?? STALE_PROBE_TIMEOUT_MS)
     this.flags = { ...DEFAULT_FEATURE_FLAGS, ...(deps.flags ?? {}) }
     // v1.2.0 — 적응형 2.5D 상태 머신 초기 활성 상태(최상위 플래그 · 폰 토글)
-    this.flowDepthMachine.setEnabled(this.flowDepthActive())
+    // v1.3.2(flowDepthHysteresis) — 비대칭 최소 체류 8초 + 이탈 배너 해제 5초 유예(롤백이면 v1.3.1 3초 · 유예 없음)
+    this.flowDepthMachine = new FlowDepthModeMachine({
+      hysteresisV2: this.sketchStable('flowDepthHysteresis'),
+      enabled: this.flowDepthActive(),
+    })
     this.flowDepthMode = this.flowDepthActive() ? 'WALK' : 'FALLBACK'
     // v1.0.0(#5 autoHeadingFusion) — 변위 벡터 헤딩 기본 ON. 롤백 플래그(autoHeadingFusion=false)면 v0.8.1 처럼 OFF
     this.heading = new HeadingEngine({
@@ -983,12 +1034,26 @@ export class ToiletGlassesPlugin {
     // v1.0.0(#1 adaptiveSketch) — 약도 3초·3m·최대 대기 6초. 롤백이면 v0.9.6(5초·10m·15초)
     const adaptiveSketch = this.flags.adaptiveSketch !== false
     const sketchMs = deps.renderTiers?.sketchMs ?? imageOverride ?? (adaptiveSketch ? RENDER_SKETCH_MIN_MS : LEGACY_RENDER_SKETCH_MIN_MS)
+    // v1.3.2(sketchStabilityV2 · adaptiveSketchInterval) — 위치 재기준 3m → 5m(롤백이면 v1.3.1 3m)
+    //  · 간격을 명시적으로 덮어쓴 경로(imageMinIntervalMs·renderTiers.sketchMs — 단위 테스트·레거시)에서는 적응형 간격을 켜지 않는다
+    const intervalOverride = imageOverride !== undefined || deps.renderTiers?.sketchMs !== undefined
+    const adaptiveSketchInterval = adaptiveSketch && this.sketchStable('adaptiveSketchInterval') && !intervalOverride
+    this.adaptiveSketchIntervalEffective = adaptiveSketchInterval
+    const sketchMoveM = adaptiveSketch
+      ? adaptiveSketchInterval
+        ? RENDER_SKETCH_MOVE_M
+        : V131_RENDER_SKETCH_MOVE_M
+      : LEGACY_RENDER_SKETCH_MOVE_M
     const legacySketchTiers = adaptiveSketch
-      ? {}
-      : { sketchMoveM: LEGACY_RENDER_SKETCH_MOVE_M, sketchMaxWaitMs: LEGACY_RENDER_SKETCH_MAX_WAIT_MS }
+      ? { sketchMoveM }
+      : { sketchMoveM, sketchMaxWaitMs: LEGACY_RENDER_SKETCH_MAX_WAIT_MS }
     this.scheduler = new RenderScheduler(
       { fastMs, dialMs, sketchMs, ...legacySketchTiers, ...(deps.renderTiers ?? {}) },
-      { sharedBudget: this.flags.unifiedScheduler !== false, continuousSketch: this.flags.continuousSketchV2 !== false },
+      {
+        sharedBudget: this.flags.unifiedScheduler !== false,
+        continuousSketch: this.flags.continuousSketchV2 !== false,
+        stability: this.sketchStabilityFlags(),
+      },
     )
     // 표시값 갱신 간격을 다이얼 간격과 같게 두어 글자·다이얼 숫자가 어긋나지 않게 한다
     // (레거시 imageMinIntervalMs 테스트에서는 0 — 글자는 바로, 다이얼만 간격 제한)
@@ -1208,6 +1273,11 @@ export class ToiletGlassesPlugin {
       autoRerouteFailureCount: this.autoGuard.failureCount,
       autoRerouteQuotaResetAt: this.autoGuard.quotaResetAt,
       routeOverview: this.routeOverview,
+      // v1.3.2 — 깜빡임 완화 P0 관찰용(로컬만)
+      heartbeatSketchCount: this.diag.heartbeatSketchCount ?? 0,
+      sketchPace: this.scheduler.sketchPace(),
+      sketchIntervalMs: this.scheduler.sketchIntervalMs(),
+      sketchHeartbeatIntervalMs: this.scheduler.sketchHeartbeatIntervalMs(),
     }
   }
 
@@ -2322,6 +2392,22 @@ export class ToiletGlassesPlugin {
     this.estimator.setSpeedProfile(this.speedTracker.profile)
   }
 
+  // ------------------------------------------------------------------------- v1.3.2 지도 깜빡임 완화 P0 5종 (sketchStabilityV2)
+  /** v1.3.2 — 마스터(sketchStabilityV2) AND 항목별 롤백 플래그. 항목 OFF → 그 항목만 v1.3.1 동작 */
+  private sketchStable(key: keyof Omit<FeatureFlags, never> & string): boolean {
+    return this.flags.sketchStabilityV2 !== false && (this.flags as unknown as Record<string, boolean>)[key] !== false
+  }
+
+  /** v1.3.2 — 스케줄러에 넘기는 항목별 롤백 플래그 묶음 */
+  private sketchStabilityFlags(): Partial<SketchStabilityFlags> {
+    return {
+      master: this.flags.sketchStabilityV2 !== false,
+      heartbeatDecoupled: this.flags.heartbeatDecoupled !== false,
+      urgentBudgetReserved: this.flags.urgentBudgetReserved !== false,
+      adaptiveSketchInterval: this.adaptiveSketchIntervalEffective,
+    }
+  }
+
   // ------------------------------------------------------------------------- v1.2.0 G2 FlowDepth Adaptive (F2, k=0.40)
   /** v1.2.0 — 적응형 2.5D 사용 가능(최상위 플래그 AND 폰 토글) */
   private flowDepthActive(): boolean {
@@ -2376,6 +2462,47 @@ export class ToiletGlassesPlugin {
       speedMps: speed,
       distanceToNextTurnM: dist,
       alleyDensity: alleyDensityPer100m(this.sketch),
+      // v1.3.2(flowDepthHysteresis) — 이탈 배너 중 E 강제 · 해제 뒤 정상 상태 5초 유예
+      banner: isRoute && this.routeState?.offRoute === true,
+    })
+  }
+
+  /**
+   * v1.3.2(adaptiveSketchInterval · P0-5) — fix 마다 약도 간격용 페이스(정지·저속·도보·빠른 걸음/TTC≤5초)를 갱신하고
+   * 정지 뒤 출발이 확인되면 첫 프레임을 즉시 보내도록 알린다.
+   *  · 정지 = 추정기 stationary(paused) 또는 신뢰 속도 ≤0.35 m/s
+   *  · 출발 = 신뢰 속도 ≥0.8 m/s 또는 정지 시점 위치에서 2m 이상 이동(신뢰 이동)
+   */
+  private updateSketchAdaptive(nowMs: number, snap: NavigationSnapshot): void {
+    if (!this.adaptiveSketchIntervalEffective) return
+    const speed = this.speedReliable && this.speedMps != null && Number.isFinite(this.speedMps) ? this.speedMps : null
+    const stationary = snap.paused === true || (speed != null && speed <= SKETCH_ADAPTIVE_STOP_MPS)
+    const loc = this.location
+    let departed = false
+    if (this.sketchWasStopped) {
+      const moved =
+        this.sketchStopLoc && loc
+          ? haversineM(this.sketchStopLoc.lat, this.sketchStopLoc.lon, loc.latitude, loc.longitude)
+          : 0
+      // 출발 감지 — 신뢰 속도 ≥0.8 m/s 또는 정지 시점 위치에서 2m 이상 이동(추정기 stationary 확인을 기다리지 않는다)
+      departed = (speed != null && speed >= SKETCH_ADAPTIVE_DEPART_MPS) || moved >= SKETCH_ADAPTIVE_DEPART_MOVE_M
+      if (departed) {
+        this.scheduler.noteSketchDeparture(nowMs)
+        this.sketchWasStopped = false
+        this.sketchStopLoc = null
+      } else if (stationary && loc) {
+        this.sketchStopLoc = { lat: loc.latitude, lon: loc.longitude }
+      }
+    } else if (stationary) {
+      this.sketchWasStopped = true
+      if (loc) this.sketchStopLoc = { lat: loc.latitude, lon: loc.longitude }
+    }
+    this.scheduler.setSketchAdaptiveContext({
+      nowMs,
+      paused: stationary && !departed,
+      speedMps: speed,
+      speedReliable: this.speedReliable === true,
+      ttcSec: snap.ttcSec ?? null,
     })
   }
 
@@ -2654,6 +2781,8 @@ export class ToiletGlassesPlugin {
       this.navSnapshot = snap
       // v1.1.2 (E-70) — 카메라 앵커 상태 머신: 신뢰 이동·정지 타이머만 갱신한다(화면 단계는 실제 전송 뒤에만 오른다)
       this.updateRouteCameraAnchor(snap, nowMs)
+      // v1.3.2(adaptiveSketchInterval) — 적응형 약도 간격 페이스·출발 감지(재기준 전에 반영)
+      this.updateSketchAdaptive(nowMs, snap)
       this.updateSketchForSnapshot(snap, opts)
       this.updateFlowDepthMode(nowMs)
       // v0.8.1 — 중요 회전 이벤트(다음 회전 변경 · `곧→여기서` · 이탈/재탐색 상태 변경)는 긴급 다이얼 갱신
@@ -2690,6 +2819,8 @@ export class ToiletGlassesPlugin {
     }
     snap = this.engine.updateStraight({ est, directDistanceM: direct, headingDeg: heading, headingMode, headingConfidence, nowMs })
     this.navSnapshot = snap
+    // v1.3.2(adaptiveSketchInterval) — 적응형 약도 간격 페이스·출발 감지(재기준 전에 반영)
+    this.updateSketchAdaptive(nowMs, snap)
     this.updateSketchForSnapshot(snap, opts)
     this.updateFlowDepthMode(nowMs)
     if (this.flags.urgentSketch !== false) this.noteSketchHeadingTurn(nowMs)
@@ -2767,29 +2898,49 @@ export class ToiletGlassesPlugin {
   private offRouteBannerText(): string | null {
     if (this.view !== 'move') return null
     const key = this.moveInteraction().bannerKey
-    if (!key) return null
+    if (!key) {
+      // v1.3.2(bannerHysteresis) — 배너가 사라지면 양자화·화살표 히스테리시스 상태를 초기화한다
+      if (this.bannerDistQuantizer.value != null || this.bannerArrowHysteresis.current != null) {
+        this.bannerDistQuantizer.reset()
+        this.bannerArrowHysteresis.reset()
+      }
+      return null
+    }
     const l = this.langOf()
     if (key === 'routeBannerLimit') return t(l, key)
     const raw = this.routeState?.offRouteDistanceM ?? 0
-    const q = !Number.isFinite(raw) || raw <= 0 ? 0 : raw < 100 ? Math.max(5, Math.round(raw / 5) * 5) : Math.round(raw / 10) * 10
+    // v1.3.2(P0-4) — 거리 5m/10m 양자화 유지 + 경계 2m/3m 히스테리시스 · 화살표 ±30°·1초(60°↑ 즉시)
+    const bannerHyst = this.sketchStable('bannerHysteresis')
+    const q = bannerHyst
+      ? this.bannerDistQuantizer.quantize(raw)
+      : !Number.isFinite(raw) || raw <= 0
+        ? 0
+        : raw < 100
+          ? Math.max(5, Math.round(raw / 5) * 5)
+          : Math.round(raw / 10) * 10
     const dist = formatDistance(q, { accuracyM: 0, imperial: this.deps.imperial === true })
     if (this.flags.localRejoinHint !== false) {
       const hint = this.localRejoinHint()
-      if (hint) return t(l, 'routeBannerRejoin', { dist, arrow: hint.arrow })
+      if (hint) {
+        const arrow = bannerHyst
+          ? this.bannerArrowHysteresis.update(hint.relDeg, this.now().getTime())
+          : hint.arrow
+        return t(l, 'routeBannerRejoin', { dist, arrow })
+      }
     }
     return t(l, 'routeBanner', { dist })
   }
 
   /** v1.0.0(#11) — 이탈 중 현재 위치 → 최근 경로 구간 복귀점 방향(로컬 계산 · API 0회)
    *  v1.3.0(rerouteV2) — 3단(로컬 간이 우회)에서는 캐시 도로선 방향까지 반영한 computeLocalDetourHint 를 쓴다 */
-  private localRejoinHint(): { arrow: string; bearingDeg: number; distanceM: number } | null {
+  private localRejoinHint(): { arrow: string; bearingDeg: number; distanceM: number; relDeg: number } | null {
     const loc = this.location
     const tracker = this.routeTracker
     if (!loc || !tracker) return null
     const opts = { anchorAlongM: this.routeState?.alongM ?? null, headingDeg: this.currentHeading() }
     if (this.flags.rerouteV2 !== false && this.routeFallbackStage === 3) {
       const detour = computeLocalDetourHint({ lat: loc.latitude, lon: loc.longitude }, tracker.points, tracker.cum, this.roadLines, opts)
-      if (detour) return { arrow: detour.arrow, bearingDeg: detour.bearingDeg, distanceM: detour.distanceM }
+      if (detour) return { arrow: detour.arrow, bearingDeg: detour.bearingDeg, distanceM: detour.distanceM, relDeg: detour.relDeg }
     }
     return computeRejoinHint(
       { lat: loc.latitude, lon: loc.longitude },
@@ -3263,6 +3414,8 @@ export class ToiletGlassesPlugin {
     if (anchorChanged) {
       this.sketchAnchor = candidate
       this.rebuildSketchModel(lines)
+      // v1.3.2(adaptiveSketchInterval) — 내용 변화로 기준점이 바뀜(정지 중에도 실제 변화 프레임은 보낼 수 있게)
+      if (!opts.forceAnchor) this.scheduler.noteSketchAnchorChanged()
     }
     if (!covered) this.requestRoadLines({ lat: loc.latitude, lon: loc.longitude }, span)
     // 상세는 기본 간선을 먼저 그린 뒤 나중에 합성한다 — 실패해도 기존 약도가 그대로 남는다
@@ -3613,6 +3766,9 @@ export class ToiletGlassesPlugin {
     this.routeFallbackAt = 0
     this.pendingRequest = null
     this.prevRouteOffRoute = false
+    // v1.3.2(bannerHysteresis) — 경로가 바뀌면 배너 거리·화살표 히스테리시스 상태 초기화
+    this.bannerDistQuantizer.reset()
+    this.bannerArrowHysteresis.reset()
     this.clearRouteNotice()
   }
 
@@ -3658,6 +3814,9 @@ export class ToiletGlassesPlugin {
     this.flowDepthMode = this.flowDepthActive() ? 'WALK' : 'FALLBACK'
     // v1.1.2 (E-70) — 세션 종료 — 카메라 앵커 초기화
     this.routeCameraAnchor.reset()
+    // v1.3.2(adaptiveSketchInterval) — 정지·출발 감지 상태 초기화
+    this.sketchWasStopped = false
+    this.sketchStopLoc = null
     // v1.3.0 — 자동 줌·수동 전체 보기·4단 폴백 단계 초기화
     this.stableZoom.reset()
     this.routeOverview = false
@@ -4732,13 +4891,25 @@ export class ToiletGlassesPlugin {
     // v0.9.0 — 나침반 단독(정지·손에 든 폰)일 때만 방향 기준을 `폰 나침반` 한 단어로 알린다(새 배지 없음)
     if (this.compassBasisActive(this.now().getTime())) dirBasis = fitLinePx(t(l, 'basisCompass'), 156)
     // v0.7.1 F-09 — 다이얼 라벨(132px 폭)을 다이얼 아래(y=117)에 가운데 정렬로 놓는다
-    const labelW = dialLabel ? Math.min(DIAL_WIDTH, textWidthPx(dialLabel)) : 0
-    const labelSpec: TextSpec = {
-      id: CID.dialLabel, name: 'dialLabel',
-      x: dialLabel ? Math.max(0, Math.floor((DIAL_WIDTH - labelW) / 2)) : 0,
-      y: MOVE_DIAL_LABEL_Y,
-      w: dialLabel ? Math.min(DIAL_WIDTH, labelW + 8) : DIAL_WIDTH,
-      h: 27, content: dialLabel, textColor: 2, zOrderIndex: 9,
+    // v1.3.2(P0-1 fixedDialLayout) — 5개 국어 최대 실측 폭 기준으로 x/w 를 고정한다(도착 '' 포함).
+    //  문구가 '회전까지' ↔ '여기서' ↔ '' 로 바뀌어도 layoutSignature 가 그대로라 rebuildPageContainer 0회.
+    let labelSpec: TextSpec
+    if (this.sketchStable('fixedDialLayout')) {
+      const g = fixedDialLabelGeometry()
+      labelSpec = {
+        id: CID.dialLabel, name: 'dialLabel',
+        x: g.x, y: MOVE_DIAL_LABEL_Y, w: g.w, h: 27,
+        content: dialLabel, textColor: 2, zOrderIndex: 9,
+      }
+    } else {
+      const labelW = dialLabel ? Math.min(DIAL_WIDTH, textWidthPx(dialLabel)) : 0
+      labelSpec = {
+        id: CID.dialLabel, name: 'dialLabel',
+        x: dialLabel ? Math.max(0, Math.floor((DIAL_WIDTH - labelW) / 2)) : 0,
+        y: MOVE_DIAL_LABEL_Y,
+        w: dialLabel ? Math.min(DIAL_WIDTH, labelW + 8) : DIAL_WIDTH,
+        h: 27, content: dialLabel, textColor: 2, zOrderIndex: 9,
+      }
     }
     return {
       kind: 'move',
@@ -4875,6 +5046,8 @@ export class ToiletGlassesPlugin {
   /** 이미지 최소 간격 대기 뒤 실행기를 깨운다 */
   private scheduleWake(ms: number): void {
     if (this.imageTimer) return
+    // v1.3.2(adaptiveSketchInterval) — 정지 중 ∞ 대기는 타이머로 잡지 않는다(다음 fix·렌더가 깨운다)
+    if (!Number.isFinite(ms)) return
     const t = setTimeout(() => {
       this.imageTimer = null
       this.kickDrain()
@@ -4957,6 +5130,8 @@ export class ToiletGlassesPlugin {
     if (urgentOn) this.scheduler.setCongested(nowMs < this.bleCongestedUntil)
     let waitMs: number | null = null
     const bumpWait = (w: number): void => {
+      // v1.3.2(adaptiveSketchInterval) — ∞(정지 생략) 대기는 타이머로 잡지 않는다
+      if (!Number.isFinite(w)) return
       waitMs = waitMs == null ? w : Math.min(waitMs, w)
     }
     const ready: ImageTask[] = []
@@ -5015,11 +5190,21 @@ export class ToiletGlassesPlugin {
       if (this.flags.blePriorityV1 !== false && this.scheduler.sketchSuppressed(nowMs)) {
         if (this.suppressSince === 0) this.suppressSince = nowMs
         this.diag.suppressSkipCount = (this.diag.suppressSkipCount ?? 0) + 1
+        // v1.3.2(heartbeatDecoupled · urgentBudgetReserved) — 4초 하트비트 · 실제 변화가 있을 때만(대기 프레임 존재)
+        //  · 긴급 버킷 분리 ON 이면 하트비트 전용 예산 사용(kind 'heartbeat') → urgentSketchBudget 소비 0회
+        //  · 롤백이면 v1.3.1 그대로(2초 · 긴급 예산 경유 · kind 'urgent')
         const heartbeatOk =
-          continuousSketch && this.scheduler.sketchHeartbeatDue(nowMs) && urgentOn && this.scheduler.sketchUrgentReady(nowMs)
+          continuousSketch &&
+          urgentOn &&
+          this.scheduler.sketchHeartbeatReady(nowMs) &&
+          (!unified || this.scheduler.sharedImageOk(SKETCH_IMAGE_BYTES, nowMs))
         if (heartbeatOk) {
-          // 하트비트 프레임 — 긴급 슬롯으로 내보내고 최신 프레임을 하나만 내보낸다(latest-wins)
-          sketch.urgentSketchKind = 'urgent'
+          if (this.scheduler.heartbeatSeparate()) {
+            sketch.urgentSketchKind = 'heartbeat'
+            this.diag.heartbeatSketchCount = (this.diag.heartbeatSketchCount ?? 0) + 1
+          } else {
+            sketch.urgentSketchKind = 'urgent'
+          }
           sketch.urgentSketch = true
           sketchDueNow = true
         } else {
@@ -5131,7 +5316,9 @@ export class ToiletGlassesPlugin {
         if (task.urgent === true) this.dialUrgentPending = false
       } else if (task.id === CID.sketch) {
         // v0.9.3 — 긴급 스케치 예산은 전송 성공 시에만 소모하고, 플래그는 그 한 번의 전송으로 해제한다
-        const kind = task.urgentSketchKind === 'urgent' ? 'urgent' : 'switch'
+        // v1.3.2 — 하트비트는 전용 예산('heartbeat')만 쓴다(긴급 토큰버킷 소비 0회)
+        const kind =
+          task.urgentSketchKind === 'urgent' ? 'urgent' : task.urgentSketchKind === 'heartbeat' ? 'heartbeat' : 'switch'
         this.scheduler.markSketchSent(nowMs, task.urgentSketchKind != null || task.urgentSketch === true, kind)
         if (task.urgentSketchKind === 'switch' || (task.urgentSketchKind == null && task.urgentSketch === true)) this.viewSwitchUrgent = false
         if (task.urgentSketchKind === 'urgent') this.urgentSketchPending = false

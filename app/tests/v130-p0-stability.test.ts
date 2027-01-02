@@ -47,7 +47,7 @@ import type { RouteResult } from '../src/core/routing/types.ts'
 // =========================================================================== 상수·플래그
 describe('v1.3.0 상수·롤백 플래그', () => {
   it('버전 1.3.0 · P0 5종 롤백 플래그 기본 ON', () => {
-    expect(APP_VERSION).toBe('1.3.1')
+    expect(APP_VERSION).toBe('1.3.2')
     expect(DEFAULT_FEATURE_FLAGS.rerouteV2).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.positionTrackingV2).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.estimatorSoftHold).toBe(true)
@@ -71,7 +71,8 @@ describe('v1.3.0 상수·롤백 플래그', () => {
     expect(ROUTE_V2_SPAN_CHANGE_RATIO).toBe(0.2)
     expect(ROUTE_V2_SPAN_MIN_DWELL_MS).toBe(5000)
     expect(ROUTE_V2_MODE_SWITCH_DEBOUNCE_MS).toBe(3000)
-    expect(SKETCH_HEARTBEAT_MS).toBe(2000)
+    // v1.3.2(heartbeatDecoupled) — 하트비트 2,000ms → 4,000ms(롤백 값은 LEGACY 2,000ms)
+    expect(SKETCH_HEARTBEAT_MS).toBe(4000)
     expect(ROUTE_V2_OFFROUTE_FREEZE_MS).toBe(20_000)
     expect(EST_EMA_ALPHA_SOFT_POOR).toBe(0.35)
     expect(EST_EMA_ALPHA_SOFT_HOLD).toBe(0.15)

@@ -78,6 +78,8 @@ export interface PluginDiag {
   blankFramePreventedCount?: number
   sketchSuppressedMs?: number
   suppressSkipCount?: number
+  /** v1.3.2 — 억제 상태 하트비트로 보낸 약도 수(긴급 토큰버킷 소비 0회 확인용) */
+  heartbeatSketchCount?: number
   lastSuccessfulSketchAt?: number | null
   lastRenderFailReason?: string | null
   mapDelayed?: boolean
@@ -139,6 +141,7 @@ export function createPluginDiag(): PluginDiag {
     blankFramePreventedCount: 0,
     sketchSuppressedMs: 0,
     suppressSkipCount: 0,
+    heartbeatSketchCount: 0,
     lastSuccessfulSketchAt: null,
     lastRenderFailReason: null,
     mapDelayed: false,

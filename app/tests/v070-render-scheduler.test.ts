@@ -58,14 +58,19 @@ describe('v0.7.0 RenderScheduler — 3-tier 간격', () => {
 })
 
 describe('v0.7.0 RenderScheduler — Slow 약도 기준점 정책', () => {
-  it('3m 이동 전에는 다시 잡지 않고, 3m 이상이면 다시 잡는다(v1.0.0)', () => {
+  it('위치 재기준 — v1.3.2 기본 5m(3m 롤백은 명시 시) · 5m 이상이면 다시 잡는다', () => {
     const s = new RenderScheduler()
     const prev = anchor()
     expect(s.needsReanchor(prev, anchor())).toBe(false)
     // 약 2m 이동 — 그대로
     expect(s.needsReanchor(prev, anchor({ lon: prev.lon + 2 / 91064 }))).toBe(false)
-    // 약 4m 이동 — 다시 기준
-    expect(s.needsReanchor(prev, anchor({ lon: prev.lon + 4 / 91064 }))).toBe(true)
+    // 약 4m 이동 — 5m 미만이라 그대로(v1.0.0 3m 에서 상향)
+    expect(s.needsReanchor(prev, anchor({ lon: prev.lon + 4 / 91064 }))).toBe(false)
+    // 약 5.5m 이동 — 다시 기준
+    expect(s.needsReanchor(prev, anchor({ lon: prev.lon + 5.5 / 91064 }))).toBe(true)
+    // 롤백 경로 — 3m 로 되돌리면 4m 에서 다시 잡는다
+    const legacy = new RenderScheduler({ sketchMoveM: 3 })
+    expect(legacy.needsReanchor(prev, anchor({ lon: prev.lon + 4 / 91064 }))).toBe(true)
   })
 
   it('회전 15° 이상 · 방향 기준(north↔heading) 전환 · 경로 버전/다음 회전 변경에서만 다시 잡는다', () => {
