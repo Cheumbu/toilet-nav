@@ -140,7 +140,7 @@ async function setup(opts: { flags?: Record<string, boolean>; flowDepthEnabled?:
 }
 
 describe('v1.2.0 FlowDepth Adaptive plugin 통합', () => {
-  it('일반 보행(1.3 m/s · 다음 회전 40m) → WALK/F2 · 30m 안으로 들어오면 PRECISION/E 자동 전환', async () => {
+  it('일반 보행(1.3 m/s · 다음 회전 40m) → WALK/F2 · 20m 안으로 들어오면 PRECISION/E 자동 전환(v1.4.0 진입 기준 20m)', async () => {
     const s = await setup()
     await s.toMove()
     await s.routeIt()
@@ -148,15 +148,15 @@ describe('v1.2.0 FlowDepth Adaptive plugin 통합', () => {
     // 1.3 m/s 로 5초(6.5m) — 다음 회전 ≈33.5m → 일반 보행 WALK → F2
     let along = await s.move(5, 0, 1.3)
     let snap = s.plugin.snapshot() as any
-    expect(snap.routeDistanceToNextM).toBeGreaterThan(30)
+    expect(snap.routeDistanceToNextM).toBeGreaterThan(20)
     expect(snap.flowDepthMode).toBe('WALK')
     expect(snap.flowDepthRenderer).toBe('F2')
     expect(snap.flowDepthEnabled).toBe(true)
 
-    // 9.1m 더 걸어 다음 회전 ≤30m → PRECISION → E
-    along = await s.move(7, along, 1.3)
+    // 14.3m 더 걸어(11초) 다음 회전 ≤20m → PRECISION → E (v1.3.3 의 30m 기준보다 늦게 전환)
+    along = await s.move(11, along, 1.3)
     snap = s.plugin.snapshot() as any
-    expect(snap.routeDistanceToNextM).toBeLessThanOrEqual(30)
+    expect(snap.routeDistanceToNextM).toBeLessThanOrEqual(20)
     expect(snap.flowDepthMode).toBe('PRECISION')
     expect(snap.flowDepthRenderer).toBe('E')
 

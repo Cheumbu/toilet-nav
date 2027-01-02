@@ -242,6 +242,10 @@ export const zhHans: Record<MessageKey, string> = {
   pocketKeepScreenOn: '请保持手机屏幕开启',
   pocketScreenOffDelay: '息屏中，指引延迟',
   mapDelayedLine: '地图暂时延迟 · {n}秒',
+  // v1.4.0 FlowDepth Adaptive 2.0 — 首屏准备状态 · 简短模式徽标
+  mapPreparing: '地图准备中…',
+  modeBadge3d: '2.5D',
+  modeBadgeFlat: '平面',
   pocketResyncing: '正在重新定位',
   pocketHoldToUnlock: '长按解锁',
   pocketExit: '关闭口袋模式',

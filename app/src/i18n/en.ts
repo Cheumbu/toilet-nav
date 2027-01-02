@@ -240,6 +240,10 @@ export const en = {
   pocketKeepScreenOn: 'Keep phone screen on',
   pocketScreenOffDelay: 'Screen off · guidance delayed',
   mapDelayedLine: 'Map delayed · {n}s',
+  // v1.4.0 FlowDepth Adaptive 2.0 — 첫 화면 준비 상태 · 짧은 모드 배지(실제 렌더러 기준)
+  mapPreparing: 'Preparing map…',
+  modeBadge3d: '2.5D',
+  modeBadgeFlat: 'Flat',
   pocketResyncing: 'Resyncing location',
   pocketHoldToUnlock: 'Hold to unlock',
   pocketExit: 'Turn off pocket mode',

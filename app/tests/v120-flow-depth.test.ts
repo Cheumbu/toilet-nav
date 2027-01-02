@@ -19,8 +19,18 @@ import {
   DEFAULT_FEATURE_FLAGS,
   FLOW_DEPTH_ALLEY_DENSITY_ENTER,
   FLOW_DEPTH_ALLEY_DENSITY_EXIT,
+  FLOW_DEPTH_ALLEY_ENTER_HOLD_MS,
+  FLOW_DEPTH_BLOCK_TOP_MIN_V,
+  FLOW_DEPTH_FAST_ENTER_HOLD_MS,
   FLOW_DEPTH_FAST_ENTER_MPS,
   FLOW_DEPTH_FAST_RELEASE_MPS,
+  FLOW_DEPTH_PRECISION_TTC_SEC,
+  LEGACY_FLOW_DEPTH_ALLEY_DENSITY_ENTER,
+  LEGACY_FLOW_DEPTH_ALLEY_DENSITY_EXIT,
+  LEGACY_FLOW_DEPTH_BLOCK_TOP_MIN_V,
+  LEGACY_FLOW_DEPTH_PRECISION_TURN_M,
+  LEGACY_FLOW_DEPTH_PRECISION_TURN_RELEASE_M,
+  LEGACY_FLOW_DEPTH_TILT,
   FLOW_DEPTH_MAX_BLOCKS,
   FLOW_DEPTH_MIN_DWELL_MS,
   FLOW_DEPTH_PRECISION_TURN_M,
@@ -111,18 +121,28 @@ function makeModel(over: Partial<SketchModel> = {}): SketchModel {
 
 // ============================================================================ 상수·플래그
 describe('v1.2.0 상수·플래그', () => {
-  it('버전 1.2.0 · 최상위·하위 롤백 플래그 기본 ON', () => {
-    expect(APP_VERSION).toBe('1.3.3')
+  it('버전 1.4.0 · 최상위·하위 롤백 플래그 기본 ON', () => {
+    expect(APP_VERSION).toBe('1.4.0')
     expect(DEFAULT_FEATURE_FLAGS.flowDepthAdaptive).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.perspectiveProjection).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.verticalWCBeacon).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.selectiveExtrusion).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.automaticModeSwitch).toBe(true)
+    // v1.4.0 FlowDepth Adaptive 2.0 — 마스터 + 항목별 롤백 플래그 기본 ON
+    expect(DEFAULT_FEATURE_FLAGS.flowDepthV2).toBe(true)
+    expect(DEFAULT_FEATURE_FLAGS.flowDepthTiltV2).toBe(true)
+    expect(DEFAULT_FEATURE_FLAGS.flowDepthBlockV2).toBe(true)
+    expect(DEFAULT_FEATURE_FLAGS.flowDepthPrecisionEntryV2).toBe(true)
+    expect(DEFAULT_FEATURE_FLAGS.flowDepthInitialReadyV2).toBe(true)
+    expect(DEFAULT_FEATURE_FLAGS.flowDepthModeBadgeV2).toBe(true)
   })
 
-  it('F2 투영 파라미터 — k=0.40 · s0=1.10 · ty=12 · yBot=132 (야간 핀 상단 여백 확보를 위한 ty=12)', () => {
-    expect(FLOW_DEPTH_TILT).toEqual({ yBot: 132, ty: 12, k: 0.4, s0: 1.1 })
-    expect(FLOW_DEPTH_TILT_PARAMS).toEqual({ yBot: 132, ty: 12, k: 0.4, s0: 1.1 })
+  it('F2 투영 파라미터 — v1.4.0 후보 A(k=0.50 · ty=8 · s0=1.10 · yBot=132) · 롤백은 v1.3.3(k=0.40 · ty=12)', () => {
+    expect(FLOW_DEPTH_TILT).toEqual({ yBot: 132, ty: 8, k: 0.5, s0: 1.1 })
+    expect(FLOW_DEPTH_TILT_PARAMS).toEqual({ yBot: 132, ty: 8, k: 0.5, s0: 1.1 })
+    expect(LEGACY_FLOW_DEPTH_TILT).toEqual({ yBot: 132, ty: 12, k: 0.4, s0: 1.1 })
+    expect(FLOW_DEPTH_BLOCK_TOP_MIN_V).toBe(0.8)
+    expect(LEGACY_FLOW_DEPTH_BLOCK_TOP_MIN_V).toBe(0.85)
     expect(FLOW_DEPTH_SAFE_TOP_PX).toBe(6)
     expect(FD_SAFE_TOP).toBe(6)
     expect(FD_POLE_MIN).toBe(6)
@@ -130,25 +150,34 @@ describe('v1.2.0 상수·플래그', () => {
     expect(FD_MAX_BLOCKS).toBe(3)
     expect(FLOW_DEPTH_MAX_BLOCKS).toBe(3)
     expect(FD_PACKED_BYTES).toBe(20736)
-    // 소실점 y = ty − (H−ty)/k = 12 − 132/0.4 = −318 (화면 위 외부)
+    // 소실점 y = ty − (H−ty)/k = 8 − 136/0.5 = −264 (화면 위 외부)
     const ch = new TiltCanvas(FLOW_DEPTH_TILT_PARAMS)
     const p = ch.project(144, 0)
-    expect(p[1]).toBeCloseTo(12, 6)
+    expect(p[1]).toBeCloseTo(8, 6)
   })
 
   it('상태 머신 임계값이 계획 값과 일치한다', () => {
     expect(FLOW_DEPTH_STOP_MPS).toBe(0.35)
     expect(FLOW_DEPTH_STOP_RELEASE_MPS).toBe(0.65)
-    expect(FLOW_DEPTH_PRECISION_TURN_M).toBe(30)
-    expect(FLOW_DEPTH_PRECISION_TURN_RELEASE_M).toBe(40)
+    // v1.4.0 진입 완화 — 회전 20m/TTC 8초 · 골목 12+3초 · 빠른 걸음 2초 · 해제 회전 >30m · 골목 ≤9
+    expect(FLOW_DEPTH_PRECISION_TURN_M).toBe(20)
+    expect(FLOW_DEPTH_PRECISION_TURN_RELEASE_M).toBe(30)
+    expect(FLOW_DEPTH_PRECISION_TTC_SEC).toBe(8)
     expect(FLOW_DEPTH_FAST_ENTER_MPS).toBe(1.9)
+    expect(FLOW_DEPTH_FAST_ENTER_HOLD_MS).toBe(2000)
     expect(FLOW_DEPTH_FAST_RELEASE_MPS).toBe(1.6)
     expect(FLOW_DEPTH_RUN_ENTER_MPS).toBe(2.5)
     expect(FLOW_DEPTH_RUN_RELEASE_MPS).toBe(2.1)
     // v1.3.2(flowDepthHysteresis) — 최소 체류 3,000ms → 8,000ms 비대칭(롤백 값은 LEGACY 3,000ms)
     expect(FLOW_DEPTH_MIN_DWELL_MS).toBe(8000)
-    expect(FLOW_DEPTH_ALLEY_DENSITY_ENTER).toBe(8)
-    expect(FLOW_DEPTH_ALLEY_DENSITY_EXIT).toBe(6)
+    expect(FLOW_DEPTH_ALLEY_DENSITY_ENTER).toBe(12)
+    expect(FLOW_DEPTH_ALLEY_DENSITY_EXIT).toBe(9)
+    expect(FLOW_DEPTH_ALLEY_ENTER_HOLD_MS).toBe(3000)
+    // 롤백(v1.3.3) 값
+    expect(LEGACY_FLOW_DEPTH_PRECISION_TURN_M).toBe(30)
+    expect(LEGACY_FLOW_DEPTH_PRECISION_TURN_RELEASE_M).toBe(40)
+    expect(LEGACY_FLOW_DEPTH_ALLEY_DENSITY_ENTER).toBe(8)
+    expect(LEGACY_FLOW_DEPTH_ALLEY_DENSITY_EXIT).toBe(6)
   })
 })
 
@@ -253,12 +282,12 @@ describe('v1.2.0 FlowDepthModeMachine — 전이·히스테리시스', () => {
     expect(step(m, 8000, 0.7, 100)).toBe('WALK')
   })
 
-  it('복잡한 골목(밀도 ≥8/100m) 진입 즉시 · 해제는 ≤6/100m + 최소 체류', () => {
+  it('복잡한 골목(v1.3.3 기준 밀도 ≥8/100m) 진입 즉시 · 해제는 ≤6/100m + 최소 체류 — 직접 생성한 machine 은 롤백(v1.3.3) 기준', () => {
     const m = new FlowDepthModeMachine()
     expect(step(m, 0, 1.3, 100, 7)).toBe('WALK')
-    expect(step(m, 1000, 1.3, 100, FLOW_DEPTH_ALLEY_DENSITY_ENTER)).toBe('PRECISION')
+    expect(step(m, 1000, 1.3, 100, LEGACY_FLOW_DEPTH_ALLEY_DENSITY_ENTER)).toBe('PRECISION')
     expect(step(m, 2000, 1.3, 100, 7)).toBe('PRECISION') // 해제 임계 6 초과 → 유지
-    expect(step(m, 4000, null, 100, FLOW_DEPTH_ALLEY_DENSITY_EXIT)).toBe('WALK')
+    expect(step(m, 4000, null, 100, LEGACY_FLOW_DEPTH_ALLEY_DENSITY_EXIT)).toBe('WALK')
   })
 
   it('최소 체류 3초 — PRECISION 진입 직후 조건이 풀려도 3초 전에는 내려오지 않는다', () => {
@@ -474,8 +503,8 @@ describe('v1.2.0 렌더 프레임 — 20,736 B · 0..15 · 폴백 · 플래그',
     const f2 = renderF2(model)
     expect(f2.meta.ticks.length).toBeGreaterThanOrEqual(1)
     expect((f2.meta.ticks[0] as { m: number }).m).toBe(25)
-    // 상단 지평선 여백 ty=12 행 — y=11 은 밝기 3, y<6 은 0
-    expect(f2.px[11 * 288 + 144]).toBe(3)
+    // 상단 지평선 여백 ty=8 행(v1.4.0 후보 A) — y=7 은 밝기 3, y=0 은 0
+    expect(f2.px[7 * 288 + 144]).toBe(3)
     expect(f2.px[0]).toBe(0)
 
     // E 는 A(평면) 와 달리 수직 [WC] 핀을 그린다 — 목표(y≈52) 위쪽 기둥 픽셀(밝기 12)이 생긴다
@@ -535,14 +564,15 @@ describe('v1.2.0 렌더 프레임 — 20,736 B · 0..15 · 폴백 · 플래그',
     expect(pixelsValid(f.px)).toBe(true)
   })
 
-  it('self 앵커 — ty=12 투영에서 self 화면 y 는 104 안팎(기존 100.8 대비 +3px 이내), 모드 전환 전후 목표 접지점 일치', () => {
+  it('self 앵커 — v1.4.0 후보 A(k=0.50·ty=8) 투영에서 self 화면 y 는 약 104.88, 모드 전환 전후 목표 접지점 일치', () => {
     const model = makeModel()
     const f2 = renderF2(model)
     expect(f2.meta.selfScreen![0]).toBeCloseTo(144, 5)
-    // ty=12 투영: 지도 y=104 → 화면 y≈107.87 (지도 y=100.8 인 E-70 전방 앵커에서는 104.09)
+    // k=0.50·ty=8 투영: 지도 y=104 → 화면 y≈104.88 (v1.3.3 k=0.40·ty=12 에서는 107.87)
     const expected = new TiltCanvas(FLOW_DEPTH_TILT_PARAMS).project(144, 104)[1]
     expect(f2.meta.selfScreen![1]).toBeCloseTo(expected, 1)
-    expect(expected).toBeCloseTo(107.87, 1)
+    expect(expected).toBeCloseTo(104.88, 1)
+    expect(new TiltCanvas({ yBot: 132, ty: 12, k: 0.4, s0: 1.1 }).project(144, 104)[1]).toBeCloseTo(107.87, 1)
     const e = renderFlowDepthFrame(model, 'PRECISION')
     expect(e.kind).toBe('E')
     // E 는 2D 좌표 그대로 — self 는 모델 좌표 (144,104)
@@ -644,7 +674,8 @@ describe('v1.2.0 폰 설정 — 입체 지도(2.5D) 토글 저장소 · 5개 국
 describe('v1.2.0 배선 — 플러그인·폰 UI·원출력 경로', () => {
   it('plugin.ts — renderFlowDepthFrame 으로 약도를 그린다 · FLAG OFF 는 원출력 경로 그대로', () => {
     const p = readSrc('glasses/plugin.ts')
-    expect(p).toContain("import { isBlankPixels, renderFlowDepthFrame, renderMinimalFrame, type FlowDepthFrame } from './flow-depth.ts'")
+    expect(p).toContain('renderFlowDepthFrame, renderMinimalFrame, type FlowDepthFrame } from \'./flow-depth.ts\'')
+    expect(p).toContain("import { effectiveFlowDepthRendererKind, isBlankPixels, renderFlowDepthFrame, renderMinimalFrame, type FlowDepthFrame } from './flow-depth.ts'")
     expect(p).toContain('renderFlowDepthFrame(model, mode, flags, w, h)')
     expect(p).toContain('this.nextSketchRaw(model, im.w, im.h, fdMode, fdFlags)')
     expect(p).toContain('this.updateFlowDepthMode(nowMs)')

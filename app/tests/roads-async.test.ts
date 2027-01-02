@@ -101,7 +101,7 @@ async function openMove(plugin: ToiletGlassesPlugin) {
 const textOf = (plugin: ToiletGlassesPlugin, name: string) => plugin.buildSpec().texts.find((x) => x.name === name)?.content ?? ''
 
 describe('v0.5.2 도로 약도 비동기 — 점 약도 먼저 → 도로 약도 교체', () => {
-  it('도로선 응답이 오기 전에는 점 약도 + `도로 약도 없음 · 직선 안내`, 도착하면 도로 약도 + `약도 · 안내 아님`', async () => {
+  it('v1.4.0 — 도로선 응답 전(INITIALIZING)에는 dots 빈 프레임 대신 `지도 준비 중…` + 전송 보류, 도착하면 도로 약도 1장 + `약도 · 안내 아님`', async () => {
     const fb = fakeBridge()
     const d = deferred<RoadLine[] | null>()
     let calls = 0
@@ -113,19 +113,22 @@ describe('v0.5.2 도로 약도 비동기 — 점 약도 먼저 → 도로 약도
     })
     await plugin.start()
     await openMove(plugin)
-    // 즉시(응답 전) — 점 약도
+    // 즉시(응답 전) — 준비 상태(INITIALIZING): 점 약도 모델이지만 dots 프레임은 보내지 않는다
     expect(plugin.snapshot().sketchMode).toBe('dots')
-    expect(textOf(plugin, 'bodyInfo')).toContain('도로 약도 없음 · 직선 안내')
+    expect(plugin.snapshot().flowDepthMapState).toBe('INITIALIZING')
+    expect(textOf(plugin, 'bodyInfo')).toContain('지도 준비 중…')
     expect(calls).toBe(1)
-    // 응답 도착 → 도로 약도로 교체
+    expect(fb.calls.image.filter((x: any) => x.containerID === CID.sketch).length).toBe(0)
+    // 응답 도착 → 도로 약도로 교체(다음 예약 프레임 F2 1장)
     d.resolve(null)
     await sleep(10)
     expect(plugin.snapshot().sketchMode).toBe('roads')
+    expect(plugin.snapshot().flowDepthMapState).toBe('READY')
     expect(textOf(plugin, 'bodyInfo')).toContain('약도 · 안내 아님')
     expect(textOf(plugin, 'bodyInfo')).not.toContain('도로 약도 없음')
-    // 스케치 이미지가 2번 전송(점 약도 → 도로 약도)
+    await sleep(20)
     const sketches = fb.calls.image.filter((x: any) => x.containerID === CID.sketch)
-    expect(sketches.length).toBe(2)
+    expect(sketches.length).toBe(1)
     expect(calls).toBe(1)
   })
 

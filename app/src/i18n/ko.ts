@@ -243,6 +243,10 @@ export const ko: Record<MessageKey, string> = {
   pocketKeepScreenOn: '폰 화면을 켜 두세요',
   pocketScreenOffDelay: '화면이 꺼져 안내 지연',
   mapDelayedLine: '지도 일시 지연 · {n}초',
+  // v1.4.0 FlowDepth Adaptive 2.0 — 첫 화면 준비 상태 · 짧은 모드 배지(실제 렌더러 기준)
+  mapPreparing: '지도 준비 중…',
+  modeBadge3d: '2.5D',
+  modeBadgeFlat: '평면',
   pocketResyncing: '위치 다시 맞추는 중',
   pocketHoldToUnlock: '길게 눌러 잠금 해제',
   pocketExit: '포켓 모드 끄기',

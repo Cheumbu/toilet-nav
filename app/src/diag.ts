@@ -73,6 +73,9 @@ export interface PluginDiag {
   flowDepthEffectiveMode?: string
   flowDepthRenderer?: string
   flowDepthEnabled?: boolean
+  /** v1.4.0 — 첫 화면 준비 상태(INITIALIZING/READY) · 실제 렌더러 기준 모드 배지 문구(진단 전용 카피) */
+  flowDepthMapState?: string
+  flowDepthBadge?: string | null
   /** v1.3.0(P0-5) — 약도 렌더·억제·재탐색 진단 카운터(로컬만 · 위치 원본·API 키 미기록) */
   renderFailureCount?: number
   blankFramePreventedCount?: number

@@ -337,6 +337,20 @@ export interface FeatureFlags {
   flowDepthHysteresis: boolean
   /** P0-4 배너 거리 5m/10m 양자화 유지 + 경계 2m/3m 히스테리시스 · 복귀 화살표 ±30°·1초 히스테리시스(60°↑ 큰 변화 즉시). false → v1.3.1(무히스테리시스) */
   bannerHysteresis: boolean
+
+  // ------------------------------------------------------------------ v1.4.0 Beta — FlowDepth Adaptive 2.0(4인 회의 2027-01-02 결론 · 후보 A) — 마스터 + 항목별 롤백 플래그
+  /** v1.4.0 최상위 마스터 플래그. false → 아래 5개 항목 전부 v1.3.3 동작으로 롤백(k=0.40·ty=12·V≥0.85 · 진입 30m/8 즉시 · 첫 프레임 dots · 모드 배지 없음) */
+  flowDepthV2: boolean
+  /** 후보 A 투영 — k=0.50 · ty=8 (false → v1.3.3 k=0.40 · ty=12) */
+  flowDepthTiltV2: boolean
+  /** 블록 채택 상단 압축 하한 V 0.85 → 0.80 (false → v1.3.3 0.85) */
+  flowDepthBlockV2: boolean
+  /** PRECISION 진입 기준 완화(회전 20m/TTC 8초 · 골목 12+3초 지속 · 빠른 걸음 2초 지속 · 해제 회전 >30m·골목 ≤9). false → v1.3.3(30m/40m · 8/6 즉시 · 1.9 즉시) */
+  flowDepthPrecisionEntryV2: boolean
+  /** 첫 화면 준비 상태 분리(INITIALIZING · `지도 준비 중` · 직전 정상 프레임 유지 · dots 빈 프레임 미노출). false → v1.3.3 첫 프레임 dots */
+  flowDepthInitialReadyV2: boolean
+  /** 실제 렌더러 기준 짧은 모드 배지(`2.5D`/`평면`) + 폰 설정 토글 명칭 `적응형 입체 지도`. false → v1.3.3 배지 없음 · 옛 토글 이름 */
+  flowDepthModeBadgeV2: boolean
 }
 export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   largeArrow: true,
@@ -398,6 +412,13 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   urgentBudgetReserved: true,
   flowDepthHysteresis: true,
   bannerHysteresis: true,
+  // v1.4.0 FlowDepth Adaptive 2.0 — 기본 ON(마스터 + 항목별 롤백 플래그)
+  flowDepthV2: true,
+  flowDepthTiltV2: true,
+  flowDepthBlockV2: true,
+  flowDepthPrecisionEntryV2: true,
+  flowDepthInitialReadyV2: true,
+  flowDepthModeBadgeV2: true,
 }
 
 /** Arrival thresholds — never claims "at the entrance"; shows "Arrived · look around" */
@@ -409,7 +430,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '1.3.3'
+export const APP_VERSION = '1.4.0'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -983,11 +1004,14 @@ export const ROUTE_SKETCH_ANCHOR_SPAN_STEP_M = 50
 
 // =========================================================================== v1.2.0 G2 FlowDepth Adaptive (F2, k=0.40)
 /**
- * F2 완만 원근 투영 파라미터 — 4인 회의 확정값(k=0.40 · s0=1.10 · yBot=132)에
- * ty=12 를 적용해 야간 목적지 핀이 상단 y=6 한계선에 붙던 문제를 해결한다(상단 안전 여백 확보).
- * 소실점 y = ty − (H−ty)/k = 12 − 132/0.4 = −318 (화면 위 외부).
+ * v1.4.0 FlowDepth Adaptive 2.0 — 후보 A 투영 파라미터(k=0.50 · ty=8 · s0=1.10 · yBot=132).
+ *  · 2027-01-02 4인 회의 합의: k=0.40 유지 반대 → k=0.50 우선 검증 · ty=8 에서 도보 씬 블록 3/3 채택 · 가림 0px.
+ *  · 야간 복잡 골목 씬의 상단 [WC] 핀 여유는 planWcPin 의 안전 클램프(topY ≥ FLOW_DEPTH_SAFE_TOP_PX = 6)로 보장한다.
+ *  · 소실점 y = ty − (H−ty)/k = 8 − 136/0.5 = −264 (화면 위 외부).
  */
-export const FLOW_DEPTH_TILT = { yBot: 132, ty: 12, k: 0.4, s0: 1.1 } as const
+export const FLOW_DEPTH_TILT = { yBot: 132, ty: 8, k: 0.5, s0: 1.1 } as const
+/** v1.4.0 롤백(flowDepthV2=false 또는 flowDepthTiltV2=false) — v1.3.3 값(k=0.40 · ty=12 · s0=1.10 · yBot=132) */
+export const LEGACY_FLOW_DEPTH_TILT = { yBot: 132, ty: 12, k: 0.4, s0: 1.1 } as const
 /** 수직 [WC] 비콘 꼭대기 뱃지의 상단 최소 안전 여백(px) */
 export const FLOW_DEPTH_SAFE_TOP_PX = 6
 export const FLOW_DEPTH_POLE_MIN_PX = 6
@@ -997,6 +1021,9 @@ export const FLOW_DEPTH_PIN_BADGE_W = 19
 export const FLOW_DEPTH_PIN_BADGE_H = 12
 /** 선택 솔리드 블록 — 최대 3개, 높이 3~4px (면적→높이 환산 금지) */
 export const FLOW_DEPTH_MAX_BLOCKS = 3
+/** v1.4.0 — 블록 채택 상단 압축 하한 V 0.85 → 0.80(도보 씬 3/3 채택 · 보호 마스크는 완화하지 않는다) · 롤백은 v1.3.3 0.85 */
+export const FLOW_DEPTH_BLOCK_TOP_MIN_V = 0.8
+export const LEGACY_FLOW_DEPTH_BLOCK_TOP_MIN_V = 0.85
 export const FLOW_DEPTH_BLOCK_H_MIN = 3
 export const FLOW_DEPTH_BLOCK_H_MAX = 4
 /** 보호 반경(px) — self 8 · 회전 지점 6 · 목적지 접지점 7 */
@@ -1021,16 +1048,24 @@ export const FLOW_DEPTH_STOP_HOLD_MS = 5000
 /** OVERVIEW 해제 — >0.65 m/s 가 2초 유지 */
 export const FLOW_DEPTH_STOP_RELEASE_MPS = 0.65
 export const FLOW_DEPTH_STOP_RELEASE_HOLD_MS = 2000
-/** PRECISION — 다음 회전 ≤30m 진입 · >40m 해제 */
-export const FLOW_DEPTH_PRECISION_TURN_M = 30
-export const FLOW_DEPTH_PRECISION_TURN_RELEASE_M = 40
-/** PRECISION — 빠른 걸음 ≥1.9 m/s 진입 즉시 · <1.6 m/s 5초 해제 */
+/** PRECISION — v1.4.0 다음 회전 ≤20m 진입 · >30m 해제(또는 다음 회전 없음) · 롤백은 v1.3.3 30m/40m */
+export const FLOW_DEPTH_PRECISION_TURN_M = 20
+export const FLOW_DEPTH_PRECISION_TURN_RELEASE_M = 30
+export const LEGACY_FLOW_DEPTH_PRECISION_TURN_M = 30
+export const LEGACY_FLOW_DEPTH_PRECISION_TURN_RELEASE_M = 40
+/** v1.4.0 — 신뢰 가능한 TTC(다음 회전 도달 예상 시간) ≤8초 병행 진입(거리 기준 20m와 함께) */
+export const FLOW_DEPTH_PRECISION_TTC_SEC = 8
+/** PRECISION — v1.4.0 빠른 걸음 ≥1.9 m/s 가 2초 지속돼야 진입 · <1.6 m/s 5초 해제(유지) */
 export const FLOW_DEPTH_FAST_ENTER_MPS = 1.9
+export const FLOW_DEPTH_FAST_ENTER_HOLD_MS = 2000
 export const FLOW_DEPTH_FAST_RELEASE_MPS = 1.6
 export const FLOW_DEPTH_FAST_RELEASE_HOLD_MS = 5000
-/** PRECISION — 복잡한 골목(도로/골목 밀도 · 100m 당 개수) 진입/해제 히스테리시스 */
-export const FLOW_DEPTH_ALLEY_DENSITY_ENTER = 8
-export const FLOW_DEPTH_ALLEY_DENSITY_EXIT = 6
+/** PRECISION — v1.4.0 복잡한 골목(도로/골목 밀도 · 100m 당 개수): 진입 ≥12 가 3초 지속 · 해제 ≤9 · 롤백은 v1.3.3 8/6 즉시 */
+export const FLOW_DEPTH_ALLEY_DENSITY_ENTER = 12
+export const FLOW_DEPTH_ALLEY_DENSITY_EXIT = 9
+export const FLOW_DEPTH_ALLEY_ENTER_HOLD_MS = 3000
+export const LEGACY_FLOW_DEPTH_ALLEY_DENSITY_ENTER = 8
+export const LEGACY_FLOW_DEPTH_ALLEY_DENSITY_EXIT = 6
 /** RUN — ≥2.5 m/s 2초 진입 · <2.1 m/s 5초 해제 */
 export const FLOW_DEPTH_RUN_ENTER_MPS = 2.5
 export const FLOW_DEPTH_RUN_ENTER_HOLD_MS = 2000
@@ -1043,6 +1078,8 @@ export const LEGACY_FLOW_DEPTH_MIN_DWELL_MS = 3000
 export const FLOW_DEPTH_BANNER_RELEASE_GRACE_MS = 5000
 /** 폰 설정 토글 저장 키 — '0' 이면 OFF(v1.1.3 평면 E-70 복귀), 없거나 그 밖이면 기본 ON */
 export const FLOW_DEPTH_ENABLED_STORAGE_KEY = 'tn.flowDepthAdaptive.v1'
+/** v1.4.0 — 첫 화면 준비 상태(INITIALIZING) 문구/판정: 도로 데이터가 아직 없고 요청이 진행 중일 때 dots 프레임을 노출하지 않는다 */
+export const FLOW_DEPTH_MAP_PREPARING_TEXT_KEY = 'mapPreparing' as const
 
 // =========================================================================== v1.3.0 Beta — P0 5종 구조 개선(4인 회의 2027-01-02 결론)
 // --------------------------------------------------------------------------- P0-1 이탈 감지 · 재탐색 게이트 v2 (rerouteV2 · positionTrackingV2)

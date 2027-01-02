@@ -182,7 +182,7 @@ import {
   type RouteNoticeKind,
 } from './route-view.ts'
 import { renderSketchGray4 } from './sketch.ts'
-import { isBlankPixels, renderFlowDepthFrame, renderMinimalFrame, type FlowDepthFrame } from './flow-depth.ts'
+import { effectiveFlowDepthRendererKind, isBlankPixels, renderFlowDepthFrame, renderMinimalFrame, type FlowDepthFrame } from './flow-depth.ts'
 import {
   FlowDepthModeMachine,
   alleyDensityPer100m,
@@ -781,6 +781,7 @@ export class ToiletGlassesPlugin {
   private lastValidSketchRaw: number[] | null = null
   private lastValidSketchSize = ''
   private mapDelayedSince = 0
+  /** v1.4.0(flowDepthInitialReadyV2) — 첫 화면 준비 상태(INITIALIZING) 판정은 flowDepthMapPreparing() 이 스냅샷 없이 계산한다 */
   /** v1.3.2(bannerHysteresis · P0-4) — 이탈 배너 거리 양자화 히스테리시스 · 복귀 화살표 히스테리시스 상태 */
   private bannerDistQuantizer = new BannerDistanceQuantizer()
   private bannerArrowHysteresis = new RejoinArrowHysteresis()
@@ -1000,6 +1001,8 @@ export class ToiletGlassesPlugin {
     this.flowDepthMachine = new FlowDepthModeMachine({
       hysteresisV2: this.sketchStable('flowDepthHysteresis'),
       enabled: this.flowDepthActive(),
+      // v1.4.0(flowDepthPrecisionEntryV2) — PRECISION 진입 완화(20m/TTC 8s · 골목 12+3초 · 빠른 걸음 2초). OFF → v1.3.3
+      flowDepthV2: this.flowDepthV2Flag('flowDepthPrecisionEntryV2'),
     })
     this.flowDepthMode = this.flowDepthActive() ? 'WALK' : 'FALLBACK'
     // v1.0.0(#5 autoHeadingFusion) — 변위 벡터 헤딩 기본 ON. 롤백 플래그(autoHeadingFusion=false)면 v0.8.1 처럼 OFF
@@ -1262,6 +1265,10 @@ export class ToiletGlassesPlugin {
       flowDepthEffectiveMode: this.flowDepthEffectiveMode(),
       flowDepthRenderer: flowDepthRendererKind(this.flowDepthEffectiveMode(), this.flowDepthFlags()),
       flowDepthEnabled: this.flowDepthActive(),
+      // v1.4.0 — 첫 화면 준비 상태(INITIALIZING/READY) · 실제 렌더러 기준 모드 배지(진단과 분리된 표시 문구)
+      flowDepthMapState: this.flowDepthMapPreparing() ? 'INITIALIZING' : 'READY',
+      flowDepthBadge: this.flowDepthBadgeText(),
+      flowDepthV2: this.flowDepthV2On(),
       // v1.3.0 — P0 5종 안정화 관찰용
       routeFallbackStage: this.routeFallbackStage,
       mapDelayed: this.mapDelayedSince !== 0,
@@ -1533,6 +1540,9 @@ export class ToiletGlassesPlugin {
     this.diag.flowDepthEffectiveMode = fdMode
     this.diag.flowDepthRenderer = flowDepthRendererKind(fdMode, this.flowDepthFlags())
     this.diag.flowDepthEnabled = this.flowDepthActive()
+    // v1.4.0 — 준비 상태·모드 배지 진단(화면 표시는 moveSpec 이 같은 헬퍼로 직접 문구를 만든다)
+    this.diag.flowDepthMapState = this.flowDepthMapPreparing() ? 'INITIALIZING' : 'READY'
+    this.diag.flowDepthBadge = this.flowDepthBadgeText()
     if (!this.deps.onDiag) return
     try {
       this.deps.onDiag({ ...this.diag, errors: [...this.diag.errors] })
@@ -2417,7 +2427,19 @@ export class ToiletGlassesPlugin {
     return true
   }
 
-  /** v1.2.0 — 하위 롤백 플래그 묶음(렌더러 선택용) */
+  /** v1.4.0 — FlowDepth Adaptive 2.0 마스터 플래그(기본 ON) */
+  private flowDepthV2On(): boolean {
+    return this.flags.flowDepthV2 !== false
+  }
+
+  /** v1.4.0 — 항목별 롤백 플래그(마스터 AND 항목, 기본 ON) */
+  private flowDepthV2Flag(
+    name: 'flowDepthTiltV2' | 'flowDepthBlockV2' | 'flowDepthPrecisionEntryV2' | 'flowDepthInitialReadyV2' | 'flowDepthModeBadgeV2',
+  ): boolean {
+    return this.flowDepthV2On() && this.flags[name] !== false
+  }
+
+  /** v1.2.0 — 하위 롤백 플래그 묶음(렌더러 선택용). v1.4.0 — 마스터·항목 플래그 포함 */
   private flowDepthFlags(): FlowDepthFlagSubset {
     return {
       flowDepthAdaptive: this.flowDepthActive(),
@@ -2425,12 +2447,58 @@ export class ToiletGlassesPlugin {
       verticalWCBeacon: this.flags.verticalWCBeacon !== false,
       selectiveExtrusion: this.flags.selectiveExtrusion !== false,
       automaticModeSwitch: this.flags.automaticModeSwitch !== false,
+      flowDepthV2: this.flowDepthV2On(),
+      flowDepthTiltV2: this.flowDepthV2Flag('flowDepthTiltV2'),
+      flowDepthBlockV2: this.flowDepthV2Flag('flowDepthBlockV2'),
+      flowDepthPrecisionEntryV2: this.flowDepthV2Flag('flowDepthPrecisionEntryV2'),
+      flowDepthInitialReadyV2: this.flowDepthV2Flag('flowDepthInitialReadyV2'),
+      flowDepthModeBadgeV2: this.flowDepthV2Flag('flowDepthModeBadgeV2'),
     }
   }
 
   /** v1.2.0 — 이번 약도 프레임에 쓸 실제 모드(자동 전환 롤백 반영) */
   private flowDepthEffectiveMode(): FlowDepthMode {
     return resolveFlowDepthMode(this.flowDepthMode, this.flowDepthFlags())
+  }
+
+  /**
+   * v1.4.0(flowDepthInitialReadyV2) — 이동 화면 첫 프레임 준비 상태(INITIALIZING).
+   *  · 도로 데이터가 아직 없고(스케치 dots) 도로 요청이 진행 중이며 캐시된 도로선도 없을 때만 true.
+   *  · 이 동안 dots 빈 프레임(비검정 6.2%)을 보내지 않고, 직전 정상 프레임이 있으면 유지하며, 없으면 본문에 `지도 준비 중…`을 띄운다.
+   *  · 도로 도착(roadPendingKey 해제 → 스케치 roads 모델) 뒤 다음 예약 프레임에서 F2(안전 조건 시 E)를 그린다.
+   */
+  private flowDepthMapPreparing(): boolean {
+    if (this.view !== 'move') return false
+    if (!this.flowDepthActive()) return false
+    if (!this.flowDepthV2Flag('flowDepthInitialReadyV2')) return false
+    if (!this.sketch || this.sketch.mode === 'roads') return false
+    if (this.roadPendingKey === '') return false
+    if (this.roadLines && this.roadLines.length > 0) return false
+    return true
+  }
+
+  /** v1.4.0 — 실제 렌더러 기준의 아주 짧은 모드 배지 문구(`2.5D` / `평면` 등). 플래그 OFF 면 null */
+  private flowDepthBadgeText(): string | null {
+    if (!this.flowDepthActive()) return null
+    if (!this.flowDepthV2Flag('flowDepthModeBadgeV2')) return null
+    if (this.view !== 'move') return null
+    const kind = effectiveFlowDepthRendererKind(this.sketch, this.flowDepthEffectiveMode(), this.flowDepthFlags())
+    return t(this.langOf(), kind === 'F2' ? 'modeBadge3d' : 'modeBadgeFlat')
+  }
+
+  /**
+   * v1.4.0 — 기존 정보 줄 끝에 모드 배지 한 토큰을 붙인다(고정 폭 572px 예산).
+   *  · 기본은 ` · 배지`, 예산을 넘으면 좌우 공백을 뺄 `·배지` 로 줄여 배지가 잘리지 않게 보존한다(일본어 경로 범례 579→569px).
+   *  · 배지가 없거나(플래그 OFF) 둘 다 넘치면 원래 줄을 fitLinePx 대로 돌려준다.
+   */
+  private appendModeBadge(line: string, maxPx = 572): string {
+    const badge = this.flowDepthBadgeText()
+    if (!badge) return fitLinePx(line, maxPx)
+    const spaced = `${line} · ${badge}`
+    if (textWidthPx(spaced) <= maxPx) return spaced
+    const tight = `${line}·${badge}`
+    if (textWidthPx(tight) <= maxPx) return tight
+    return fitLinePx(line, maxPx)
   }
 
   /** v1.2.0 — 폰 설정 토글(1탭 OFF → v1.1.3 평면 E-70 복귀). 즉시 반영하고 이동 중이면 다음 예약 약도를 다시 잡는다 */
@@ -2464,6 +2532,8 @@ export class ToiletGlassesPlugin {
       alleyDensity: alleyDensityPer100m(this.sketch),
       // v1.3.2(flowDepthHysteresis) — 이탈 배너 중 E 강제 · 해제 뒤 정상 상태 5초 유예
       banner: isRoute && this.routeState?.offRoute === true,
+      // v1.4.0 — 신뢰 가능한 TTC ≤8초 병행(스냅샷 ttcSec 은 신뢰 신호일 때만 값이 있다 · 속도 없으면 machine 이 무시)
+      ttcSec: isRoute ? this.navSnapshot?.ttcSec ?? null : null,
     })
   }
 
@@ -3178,9 +3248,20 @@ export class ToiletGlassesPlugin {
       }
       const sketchIm = spec.images?.find((im) => im.name === 'sketch')
       if (sketchIm) {
-        const sk = this.sketchImageKey(sketchIm)
-        const pending = this.pendingImages.get(CID.sketch)
-        if (this.pushedImageKeys.get(CID.sketch) !== sk && pending?.key !== sk) dirty = true
+        if (this.flowDepthMapPreparing() && !(this.directionViewActive() && this.dialModel)) {
+          // v1.4.0 — 준비 중에는 직전 정상 프레임이 있을 때만 약도 키를 비교한다(없으면 보낼 프레임이 없다)
+          const sizeKey = `${sketchIm.w}x${sketchIm.h}`
+          const hasLast = !!this.lastValidSketchRaw && this.lastValidSketchRaw.length > 0 && this.lastValidSketchSize === sizeKey
+          if (hasLast) {
+            const sk = this.preparingSketchImageKey(sketchIm)
+            const pending = this.pendingImages.get(CID.sketch)
+            if (this.pushedImageKeys.get(CID.sketch) !== sk && pending?.key !== sk) dirty = true
+          }
+        } else {
+          const sk = this.sketchImageKey(sketchIm)
+          const pending = this.pendingImages.get(CID.sketch)
+          if (this.pushedImageKeys.get(CID.sketch) !== sk && pending?.key !== sk) dirty = true
+        }
       }
     }
     if (!dirty) return false
@@ -4798,9 +4879,10 @@ export class ToiletGlassesPlugin {
       }
       dialLabel = rt.arrived ? '' : fitLinePx(t(l, rt.hereNow ? 'dialHere' : 'dialLabelTurn'), DIAL_WIDTH)
       // v0.7.1 #55093 — 약도 하단 1줄 범례(실제 그려진 기호: heading-up 이면 ▲, north-up 이면 ◎)
-      const legend = fitLinePx(mapLegendText(this.lang, { arrow: this.sketch?.headingDeg != null, route: true }), 572)
-      if (infoLines.length >= 2) infoLines[1] = fitLinePx(`${infoLines[1]} · ${legend}`, 572)
-      else infoLines.push(legend)
+      // v1.4.0 — 기존 범례文案 끝에 실제 렌더러 기준의 아주 짧은 모드 배지(2.5D/평면)를 한 토큰으로 붙인다(기존 bodyInfo 컨테이너 • 고정 배치 • 지도 가림 없음)
+      const legendBase = mapLegendText(this.lang, { arrow: this.sketch?.headingDeg != null, route: true })
+      if (infoLines.length >= 2) infoLines[1] = this.appendModeBadge(`${infoLines[1]} · ${legendBase}`)
+      else infoLines.push(this.appendModeBadge(legendBase))
       // v0.5.4 UX-08·09 — 재탐색 거절·안내 한 줄을 bodyInfo 3번째 줄에 표시
       const notice = this.currentRouteNoticeLine()
       if (notice) infoLines = [infoLines[0] ?? '', infoLines[1] ?? '', notice]
@@ -4823,15 +4905,16 @@ export class ToiletGlassesPlugin {
       dirBasis = fitLinePx(header.basis, 156)
       infoLines = [body.status, ...(body.progress ? [body.progress] : []), body.disclaimer]
       // v0.7.1 #55093 — 약도 하단 안내 줄에 1줄 범례(직선 모드: ▲/◎ 나 · [WC] 화장실)
-      const legend = mapLegendText(this.lang, { arrow: this.sketch?.headingDeg != null, route: false })
-      infoLines[infoLines.length - 1] = fitLinePx(`${body.disclaimer} · ${legend}`, 572)
+      // v1.4.0 — 범례 끝에 모드 배지 한 토큰(기존 bodyInfo 컨테이너 • 고정 배치)
+      const legendBase = mapLegendText(this.lang, { arrow: this.sketch?.headingDeg != null, route: false })
+      infoLines[infoLines.length - 1] = this.appendModeBadge(`${body.disclaimer} · ${legendBase}`)
       hint = body.hint // 직선 기본 — 키 없음: `탭: 키 안내`
       dialLabel = header.arrived ? '' : fitLinePx(t(l, 'dialLabelDest'), DIAL_WIDTH)
       if (this.routeStatus === 'requesting') {
         // 첫 호출 — 직선 화면 위에 `경로 서비스로 좌표 전송 중…` 한 줄 안내
         dirDist = ''
         stateLines = straightRequestingStateLines(this.lang)
-        infoLines = [fitLinePx(t(l, 'routeSendingCoords'), 572), fitLinePx(t(l, attributionKey(this.routingSettings.provider)), 572), fitLinePx(legend, 572)]
+        infoLines = [fitLinePx(t(l, 'routeSendingCoords'), 572), fitLinePx(t(l, attributionKey(this.routingSettings.provider)), 572), this.appendModeBadge(legendBase)]
         hint = fitLinePx(t(l, 'hintMoveRequesting'), 572)
       } else if (this.routeStatus === 'fallback' && this.routeFallbackKind) {
         dirDist = ''
@@ -4863,6 +4946,11 @@ export class ToiletGlassesPlugin {
       const sec = Math.max(1, Math.floor((this.now().getTime() - this.mapDelayedSince) / 1000))
       const delayLine = fitLinePx(t(l, 'mapDelayedLine', { n: sec }), 572)
       infoLines = [delayLine, ...infoLines.slice(0, 2)]
+    }
+    // v1.4.0(flowDepthInitialReadyV2) — 첫 화면 도로 데이터 대기 중: dots 빈 화면 대신 `지도 준비 중…` 안내(방향·거리·다이얼은 그대로 즉시 출력)
+    if (this.flowDepthMapPreparing()) {
+      const prepareLine = fitLinePx(t(l, 'mapPreparing'), 572)
+      infoLines = [prepareLine, ...infoLines.slice(0, 2)]
     }
     // v0.9.1 — 힌트는 MoveInteractionModel 단일 출처(상태·보기 모드·실오 유형을 모두 모델이 판단):
     //  더블탭은 항상 `뒤로` · 경로 보행 중 탭은 보기 전환(지도↔방향)으로 고정이다.
@@ -5479,8 +5567,13 @@ export class ToiletGlassesPlugin {
     // v1.2.0 — 적응형 2.5D 모드·렌더러도 키에 넣는다(같은 기준점에서도 모드가 바뀌면 다음 예약 프레임이 새 모드를 그린다)
     const fdFlags = this.flowDepthFlags()
     const fdMode = resolveFlowDepthMode(this.flowDepthMode, fdFlags)
-    const fdTok = `|fd:${fdMode}:${flowDepthRendererKind(fdMode, fdFlags)}${fdFlags.verticalWCBeacon === false ? ':g' : ''}${fdFlags.selectiveExtrusion === false ? ':nb' : ''}`
+    const fdTok = `|fd:${fdMode}:${flowDepthRendererKind(fdMode, fdFlags)}${fdFlags.verticalWCBeacon === false ? ':g' : ''}${fdFlags.selectiveExtrusion === false ? ':nb' : ''}${fdFlags.flowDepthV2 === false ? ':v133' : ':v2'}${fdFlags.flowDepthTiltV2 === false ? ':t0' : ''}${fdFlags.flowDepthBlockV2 === false ? ':b85' : ''}`
     return `${this.sketchKey}|${im.x},${im.y},${im.w},${im.h}${fdTok}`
+  }
+
+  /** v1.4.0 — 준비 상태(INITIALIZING)에서 직전 정상 프레임을 유지할 때의 약도 이미지 키 */
+  private preparingSketchImageKey(im: { x: number; y: number; w: number; h: number }): string {
+    return `${this.sketchKey}|${im.x},${im.y},${im.w},${im.h}|prep-last`
   }
 
   /** Fast 티어 보류 뒤 실행기 깨우기 */
@@ -5538,6 +5631,18 @@ export class ToiletGlassesPlugin {
             id: im.id, name: im.name, key, raw: () => directionCardRawBytes(dial, im.w, im.h, banner), epoch,
             urgentSketch: urgentKind != null, urgentSketchKind: urgentKind, journeyId,
           })
+        } else if (this.flowDepthMapPreparing()) {
+          // v1.4.0(flowDepthInitialReadyV2) — 도로 대기 중(INITIALIZING): dots 빈 프레임을 보내지 않는다.
+          //  직전 정상 프레임이 있으면 유지하고, 없으면 전송을 보류한다(본문에 `지도 준비 중…`, 다이얼·글자는 그대로 즉시 출력).
+          const sizeKey = `${im.w}x${im.h}`
+          const hasLast = !!this.lastValidSketchRaw && this.lastValidSketchRaw.length > 0 && this.lastValidSketchSize === sizeKey
+          if (hasLast) {
+            const last = this.lastValidSketchRaw
+            this.queueImage({
+              id: im.id, name: im.name, key: this.preparingSketchImageKey(im),
+              raw: () => last, epoch, journeyId,
+            })
+          }
         } else {
           const model = this.sketch
           // v1.2.0 — 적응형 2.5D: 대기 시점의 모드·플래그를 캡처한다

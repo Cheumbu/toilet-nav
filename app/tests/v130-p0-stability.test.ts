@@ -47,7 +47,7 @@ import type { RouteResult } from '../src/core/routing/types.ts'
 // =========================================================================== 상수·플래그
 describe('v1.3.0 상수·롤백 플래그', () => {
   it('버전 1.3.0 · P0 5종 롤백 플래그 기본 ON', () => {
-    expect(APP_VERSION).toBe('1.3.3')
+    expect(APP_VERSION).toBe('1.4.0')
     expect(DEFAULT_FEATURE_FLAGS.rerouteV2).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.positionTrackingV2).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.estimatorSoftHold).toBe(true)

@@ -242,6 +242,10 @@ export const zhHant: Record<MessageKey, string> = {
   pocketKeepScreenOn: '請保持手機螢幕開啟',
   pocketScreenOffDelay: '關螢幕中，指引延遲',
   mapDelayedLine: '地圖暫時延遲 · {n}秒',
+  // v1.4.0 FlowDepth Adaptive 2.0 — 首屏準備狀態 · 簡短模式徽標
+  mapPreparing: '地圖準備中…',
+  modeBadge3d: '2.5D',
+  modeBadgeFlat: '平面',
   pocketResyncing: '正在重新定位',
   pocketHoldToUnlock: '長按解鎖',
   pocketExit: '關閉口袋模式',

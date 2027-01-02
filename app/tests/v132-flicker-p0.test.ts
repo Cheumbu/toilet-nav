@@ -370,7 +370,8 @@ describe('v1.3.2 P0-2 heartbeatDecoupled · urgentBudgetReserved — 하트비�
   })
 
   it('plugin — 억제 상태에서 4초 뒤 실제 변화 프레임 1장 하트비트 · 긴급 토큰 0 소비 · 이후 긴급 약도가 먼저 나간다', async () => {
-    const s = await setup()
+    // v1.4.0 — 이 시나리오는 빠른 걸음 첫 fix 즉시 PRECISION(v1.3.3 진입 기준)으로 키가 바뀌는 것을 전제한다 → 항목 롤백 플래그로 그 기준을 고정
+    const s = await setup({ flags: { flowDepthPrecisionEntryV2: false } })
     await s.toMove()
     const before = sketchImages(s.fb).length
     expect(before).toBeGreaterThan(0)

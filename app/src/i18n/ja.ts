@@ -242,6 +242,10 @@ export const ja: Record<MessageKey, string> = {
   pocketKeepScreenOn: 'スマホの画面をオンに',
   pocketScreenOffDelay: '画面オフで案内遅延',
   mapDelayedLine: '地図が一時的に遅延 · {n}秒',
+  // v1.4.0 FlowDepth Adaptive 2.0 — 初期準備状態・短いモードバッジ
+  mapPreparing: '地図を準備中…',
+  modeBadge3d: '2.5D',
+  modeBadgeFlat: '平面',
   pocketResyncing: '位置を再確認中',
   pocketHoldToUnlock: '長押しでロック解除',
   pocketExit: 'ポケットモードをオフ',

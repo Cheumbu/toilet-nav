@@ -1,29 +1,37 @@
 /**
- * v1.2.0 — G2 FlowDepth Adaptive (F2, k=0.40) 상태 머신 · 약도 밀도 계산 (순수 모듈).
+ * v1.2.0 → v1.4.0 — G2 FlowDepth Adaptive 상태 머신 · 약도 밀도 계산 (순수 모듈).
  *
  *  - 상태: OVERVIEW(정지 둘러보기) · WALK(일반 보행) · PRECISION(정확한 평면 E) · RUN(달리기) · FALLBACK(원출력).
- *  - 렌더링: OVERVIEW·WALK → F2(k=0.40 완만한 원근 + 수직 [WC] 핀 + 블록 ≤3) · PRECISION → E(평면 E-70 + 수직 핀 + 테이퍼 리본)
+ *  - 렌더링: OVERVIEW·WALK → F2(원근 + 수직 [WC] 핀 + 블록 ≤3) · PRECISION → E(평면 E-70 + 수직 핀 + 테이퍼 리본)
  *    · RUN → 평면 E-70(기존 렌더러 원출력 · 큰 방향 화살표는 v1.1.0 runUiV1 다이얼) · FALLBACK → v1.1.3 renderSketchGray4 원출력.
  *  - 전환 애니메이션 금지 · 추가 BLE 프레임 0 — 다음 예약 약도 프레임이 새 모드를 그린다.
- *  - 히스테리시스:
+ *  - 히스테리시스(v1.4.0 FlowDepth Adaptive 2.0 · flowDepthPrecisionEntryV2):
  *      OVERVIEW 진입 ≤0.35 m/s 5초 · 해제 >0.65 m/s 2초
- *      PRECISION 진입 다음 회전 ≤30m / 복잡한 골목(밀도 ≥8/100m) / 빠른 걸음 ≥1.9 m/s (진입 즉시)
- *      PRECISION 해제 다음 회전 >40m · 골목 밀도 ≤6/100m · <1.6 m/s 5초 (모두 충족 + 최소 체류)
- *      RUN 진입 ≥2.5 m/s 2초 · 해제 <2.1 m/s 5초
- *      최소 체류 — v1.3.2(flowDepthHysteresis) 8초 비대칭(RUN·PRECISION 진입은 즉시 · 해제는 기존 조건 + 8초 · 이탈 배너 해제 뒤 정상 상태 5초 유예). 롤백은 3초(v1.2.0).
+ *      PRECISION 진입 다음 회전 ≤20m 또는 신뢰 가능한 TTC ≤8초 / 복잡한 골목(밀도 ≥12/100m 가 3초 지속) / 빠른 걸음 ≥1.9 m/s 가 2초 지속
+ *      PRECISION 해제 다음 회전 >30m(또는 없음) · 골목 밀도 ≤9/100m · <1.6 m/s 5초 (모두 충족 + 최소 체류)
+ *      RUN 진입 ≥2.5 m/s 2초 · 해제 <2.1 m/s 5초 (유지)
+ *      최소 체류 — v1.3.2(flowDepthHysteresis) 8초 비대칭 · 이탈 배너 해제 뒤 정상 상태 5초 유예 유지. 롤백은 3초(v1.2.0).
+ *  - 롤백: `flowDepthV2=false`(마스터) 또는 `flowDepthPrecisionEntryV2=false` → v1.3.3 기준(회전 ≤30m/>40m · 골목 ≥8/≤6 즉시 · 빠른 걸음 ≥1.9 즉시).
  *  - 속도 표본이 없거나 저신뢰(null)면 속도 타이머를 동결한다(거짓 전환 금지 · 회전 거리 조건은 계속 평가).
  *  - v1.2.0 롤백: `flowDepthAdaptive=false` → 항상 FALLBACK. `automaticModeSwitch=false` → 항상 WALK(F2).
  */
 import {
   FLOW_DEPTH_ALLEY_DENSITY_ENTER,
   FLOW_DEPTH_ALLEY_DENSITY_EXIT,
+  FLOW_DEPTH_ALLEY_ENTER_HOLD_MS,
   FLOW_DEPTH_BANNER_RELEASE_GRACE_MS,
+  FLOW_DEPTH_FAST_ENTER_HOLD_MS,
   FLOW_DEPTH_FAST_ENTER_MPS,
   FLOW_DEPTH_FAST_RELEASE_HOLD_MS,
   FLOW_DEPTH_FAST_RELEASE_MPS,
   FLOW_DEPTH_MIN_DWELL_MS,
+  FLOW_DEPTH_PRECISION_TTC_SEC,
   FLOW_DEPTH_PRECISION_TURN_M,
+  LEGACY_FLOW_DEPTH_ALLEY_DENSITY_ENTER,
+  LEGACY_FLOW_DEPTH_ALLEY_DENSITY_EXIT,
   LEGACY_FLOW_DEPTH_MIN_DWELL_MS,
+  LEGACY_FLOW_DEPTH_PRECISION_TURN_M,
+  LEGACY_FLOW_DEPTH_PRECISION_TURN_RELEASE_M,
   FLOW_DEPTH_PRECISION_TURN_RELEASE_M,
   FLOW_DEPTH_RUN_ENTER_HOLD_MS,
   FLOW_DEPTH_RUN_ENTER_MPS,
@@ -45,6 +53,43 @@ export interface FlowDepthFlagSubset {
   verticalWCBeacon?: boolean
   selectiveExtrusion?: boolean
   automaticModeSwitch?: boolean
+  /** v1.4.0 최상위 마스터 — false 면 아래 항목 전부 v1.3.3 값/동작으로 롤백 */
+  flowDepthV2?: boolean
+  /** v1.4.0 후보 A 투영(k=0.50·ty=8) — false 면 v1.3.3(k=0.40·ty=12) */
+  flowDepthTiltV2?: boolean
+  /** v1.4.0 블록 상단 압축 하한 V≥0.80 — false 면 v1.3.3 V≥0.85 */
+  flowDepthBlockV2?: boolean
+  /** v1.4.0 PRECISION 진입 완화(20m/TTC 8s · 골목 12+3초 · 빠른 걸음 2초) — false 면 v1.3.3(30m/8/즉시) */
+  flowDepthPrecisionEntryV2?: boolean
+  /** v1.4.0 첫 화면 INITIALIZING 준비 상태 — false 면 v1.3.3 첫 프레임 dots */
+  flowDepthInitialReadyV2?: boolean
+  /** v1.4.0 짧은 모드 배지 + 폰 토글 명칭 — false 면 v1.3.3 배지 없음 */
+  flowDepthModeBadgeV2?: boolean
+}
+
+/** v1.4.0 — 마스터 스위치(기본 ON: 플래그 미지정은 DEFAULT_FEATURE_FLAGS 와 같은 기본값으로 본다) */
+export function flowDepthV2Enabled(flags: FlowDepthFlagSubset = {}): boolean {
+  return flags.flowDepthV2 !== false
+}
+/** v1.4.0 후보 A 투영(k=0.50·ty=8) 활성 */
+export function flowDepthTiltV2Enabled(flags: FlowDepthFlagSubset = {}): boolean {
+  return flowDepthV2Enabled(flags) && flags.flowDepthTiltV2 !== false
+}
+/** v1.4.0 블록 상단 압축 하한 V≥0.80 활성 */
+export function flowDepthBlockV2Enabled(flags: FlowDepthFlagSubset = {}): boolean {
+  return flowDepthV2Enabled(flags) && flags.flowDepthBlockV2 !== false
+}
+/** v1.4.0 PRECISION 진입 완화 활성 */
+export function flowDepthPrecisionEntryV2Enabled(flags: FlowDepthFlagSubset = {}): boolean {
+  return flowDepthV2Enabled(flags) && flags.flowDepthPrecisionEntryV2 !== false
+}
+/** v1.4.0 첫 화면 준비 상태(INITIALIZING) 활성 */
+export function flowDepthInitialReadyV2Enabled(flags: FlowDepthFlagSubset = {}): boolean {
+  return flowDepthV2Enabled(flags) && flags.flowDepthInitialReadyV2 !== false
+}
+/** v1.4.0 짧은 모드 배지 활성 */
+export function flowDepthModeBadgeV2Enabled(flags: FlowDepthFlagSubset = {}): boolean {
+  return flowDepthV2Enabled(flags) && flags.flowDepthModeBadgeV2 !== false
 }
 
 export interface FlowDepthInput {
@@ -57,6 +102,8 @@ export interface FlowDepthInput {
   alleyDensity?: number | null
   /** v1.3.2(flowDepthHysteresis) — 경로 이탈 배너가 떠 있는가(배너 중 E 강제 · 해제 뒤 정상 상태 5초 유예) */
   banner?: boolean
+  /** v1.4.0 — 다음 회전까지 신뢰 가능한 TTC(초). speedMps 가 null 이면 무시한다 */
+  ttcSec?: number | null
 }
 
 type ModelDensity = Pick<SketchModel, 'mode' | 'spanM' | 'lines'> & {
@@ -107,6 +154,8 @@ export interface FlowDepthMachineOpts {
   minDwellMs?: number
   /** 이탈 배너 해제 뒤 정상 상태 연속 유예(ms) — 기본 FLOW_DEPTH_BANNER_RELEASE_GRACE_MS(5,000) */
   bannerGraceMs?: number
+  /** v1.4.0 — PRECISION 진입 완화(회전 20m/TTC 8s · 골목 12+3초 지속 · 빠른 걸음 2초 지속). 기본 false(직접 생성은 v1.3.3 기준 유지 — 플러그인은 flowDepthPrecisionEntryV2 를 넘긴다) */
+  flowDepthV2?: boolean
 }
 
 export class FlowDepthModeMachine {
@@ -119,6 +168,9 @@ export class FlowDepthModeMachine {
   private fastBelowSince: number | null = null
   private runSince: number | null = null
   private runBelowSince: number | null = null
+  /** v1.4.0 — 골목 밀도 ≥12 가 3초 지속되는지 재는 타이머 */
+  private alleySince: number | null = null
+  private readonly v2: boolean
   /** v1.3.2(flowDepthHysteresis) */
   private readonly hysteresisV2: boolean
   private readonly minDwellMs: number
@@ -132,6 +184,7 @@ export class FlowDepthModeMachine {
     this.enabled = on
     this._mode = on ? opts.initialMode ?? 'WALK' : 'FALLBACK'
     this.hysteresisV2 = opts.hysteresisV2 === true
+    this.v2 = opts.flowDepthV2 === true
     this.minDwellMs =
       typeof opts.minDwellMs === 'number' && Number.isFinite(opts.minDwellMs) && opts.minDwellMs >= 0
         ? opts.minDwellMs
@@ -182,6 +235,7 @@ export class FlowDepthModeMachine {
     this.fastBelowSince = null
     this.runSince = null
     this.runBelowSince = null
+    this.alleySince = null
   }
 
   private setMode(next: FlowDepthMode, now: number): FlowDepthMode {
@@ -230,11 +284,26 @@ export class FlowDepthModeMachine {
         : null
     const density =
       typeof inp.alleyDensity === 'number' && Number.isFinite(inp.alleyDensity) ? inp.alleyDensity : 0
-    const turnNear = turn != null && turn <= FLOW_DEPTH_PRECISION_TURN_M
-    const turnFar = turn == null || turn > FLOW_DEPTH_PRECISION_TURN_RELEASE_M
-    const alleyComplex = density >= FLOW_DEPTH_ALLEY_DENSITY_ENTER
-    const alleyCalm = density <= FLOW_DEPTH_ALLEY_DENSITY_EXIT
-    const fastNow = speed != null && this.fastSince != null
+    // v1.4.0(flowDepthPrecisionEntryV2) — 진입 기준 완화 · 롤백(v2=false)은 v1.3.3 값 그대로
+    const turnEnterM = this.v2 ? FLOW_DEPTH_PRECISION_TURN_M : LEGACY_FLOW_DEPTH_PRECISION_TURN_M
+    const turnReleaseM = this.v2 ? FLOW_DEPTH_PRECISION_TURN_RELEASE_M : LEGACY_FLOW_DEPTH_PRECISION_TURN_RELEASE_M
+    const alleyEnter = this.v2 ? FLOW_DEPTH_ALLEY_DENSITY_ENTER : LEGACY_FLOW_DEPTH_ALLEY_DENSITY_ENTER
+    const alleyExit = this.v2 ? FLOW_DEPTH_ALLEY_DENSITY_EXIT : LEGACY_FLOW_DEPTH_ALLEY_DENSITY_EXIT
+    // v1.4.0 — 신뢰 가능한 TTC ≤8초 병행(속도 표본이 있을 때만) · 골목 밀도 12 가 3초 지속돼야 진입
+    const ttc =
+      typeof inp.ttcSec === 'number' && Number.isFinite(inp.ttcSec) && inp.ttcSec > 0 ? inp.ttcSec : null
+    const ttcNear = this.v2 && speed != null && ttc != null && ttc <= FLOW_DEPTH_PRECISION_TTC_SEC
+    const alleyAbove = density >= alleyEnter
+    this.alleySince = this.v2 ? advance(this.alleySince, alleyAbove, now) : null
+    const turnNear = (turn != null && turn <= turnEnterM) || ttcNear
+    const turnFar = (turn == null || turn > turnReleaseM) && !ttcNear
+    const alleyComplex = this.v2
+      ? alleyAbove && this.alleySince != null && now - this.alleySince >= FLOW_DEPTH_ALLEY_ENTER_HOLD_MS
+      : alleyAbove
+    const alleyCalm = density <= alleyExit
+    const fastNow = this.v2
+      ? speed != null && this.fastSince != null && now - this.fastSince >= FLOW_DEPTH_FAST_ENTER_HOLD_MS
+      : speed != null && this.fastSince != null
     const fastReleased =
       speed == null ||
       (this.fastBelowSince != null && now - this.fastBelowSince >= FLOW_DEPTH_FAST_RELEASE_HOLD_MS)

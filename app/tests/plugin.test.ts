@@ -200,7 +200,7 @@ describe('안경 Plugin — 목록 → 상세 → 이동(다이얼+약도) → �
     const info = textOf(spec, 'bodyInfo').split('\n')
     expect(info[0]).toBe('운영시간상 열림')
     expect(info[1]).toMatch(/^도착까지 [█▁]{20}$/)
-    expect(info[2]).toBe('약도 · 안내 아님 · ▲ 나 · [WC] 화장실') // v0.7.1 #55093 — 약도 1줄 범례
+    expect(info[2]).toBe('약도 · 안내 아님 · ▲ 나 · [WC] 화장실 · 2.5D') // v0.7.1 #55093 — 약도 1줄 범례 · v1.4.0 모드 배지
     expect(textOf(spec, 'hintMove')).toBe('탭: 키 안내 · 더블탭: 뒤로')
     // 밝기 위계 4/3/2/1
     expect(spec.texts.find((x) => x.name === 'dirWord')!.textColor).toBe(4)
@@ -727,9 +727,9 @@ describe('buildSpec 계약 — G2 한도(★)', () => {
     expect(textOf(spec, 'moveTop').split('\n')[0]).toBe('→ 100m · 진행 방향')
     expect(textOf(spec, 'moveBottom')).toContain('약도 · 안내 아님')
     await sleep(10)
-    // v0.5.2 — 점 약도 먼저 → 도로 약도로 교체(같은 스케치 컨테이너에 2장) · v0.5.3 로딩 핀 아트 1장 포함 총 3장
-    expect(fb.calls.image).toHaveLength(3)
-    expect(fb.calls.image.filter((x) => x.containerID !== CID.loadingArt)).toHaveLength(2)
+    // v1.4.0 — 첫 화면 준비 상태(INITIALIZING): dots 빈 프레임은 보내지 않고 도로 도착 뒤 F2 1장만 전송 · v0.5.3 로딩 핀 아트 포함 총 2장
+    expect(fb.calls.image).toHaveLength(2)
+    expect(fb.calls.image.filter((x) => x.containerID !== CID.loadingArt)).toHaveLength(1)
   })
 
   it('롤백 플래그: headingUp=false → heading 이 있어도 항상 north-up·절대 방위', async () => {

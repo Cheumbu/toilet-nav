@@ -1,8 +1,9 @@
 /**
- * v1.2.0 — G2 FlowDepth Adaptive (F2, k=0.40) 적응형 2.5D 약도 렌더러.
+ * v1.2.0 → v1.4.0 — G2 FlowDepth Adaptive 2.0 적응형 2.5D 약도 렌더러.
  *
- *  · F2 — 완만한 원근(k=0.40 · s0=1.10 · ty=12 · yBot=132) + 수직 [WC] 비콘 핀 + 테이퍼 경로 리본
- *         + 보호 마스크를 통과한 선택 솔리드 블록(최대 3개 · 높이 3~4px) + 25/50m 거리 틱(축척바 대신).
+ *  · F2 — 원근(k=0.50 · s0=1.10 · ty=8 · yBot=132 — v1.4.0 후보 A) + 수직 [WC] 비콘 핀 + 테이퍼 경로 리본
+ *         + 보호 마스크를 통과한 선택 솔리드 블록(최대 3개 · 높이 3~4px · 상단 압축 하한 V≥0.80) + 25/50m 거리 틱(축척바 대신).
+ *         롤백(flowDepthV2=false 또는 flowDepthTiltV2=false) → v1.3.3(k=0.40 · ty=12 · V≥0.85).
  *  · E  — 평면 E-70(2D 좌표 그대로) + 수직 [WC] 핀 + 테이퍼 리본 + 기존 축척바.
  *  · ORIGINAL — v1.1.3 `renderSketchGray4()` 원출력(run·fallback·플래그 OFF) — 바이트 동일.
  *  · 모든 프레임 288×144 · 4-bit packed 정확히 20,736 B · 픽셀 0..15 정수.
@@ -12,6 +13,7 @@
 import {
   FLOW_DEPTH_BLOCK_H_MAX,
   FLOW_DEPTH_BLOCK_H_MIN,
+  FLOW_DEPTH_BLOCK_TOP_MIN_V,
   FLOW_DEPTH_E_CHEVRON_FIRST_PX,
   FLOW_DEPTH_E_CHEVRON_SPACING_PX,
   FLOW_DEPTH_F2_CHEVRON_FIRST_PX,
@@ -30,12 +32,16 @@ import {
   FLOW_DEPTH_SAFE_TOP_PX,
   FLOW_DEPTH_TICK_METERS,
   FLOW_DEPTH_TILT,
+  LEGACY_FLOW_DEPTH_BLOCK_TOP_MIN_V,
+  LEGACY_FLOW_DEPTH_TILT,
   SKETCH_HEIGHT,
   SKETCH_WIDTH,
 } from '../config.ts'
 import type { SketchModel } from '../core/roads.ts'
 import {
+  flowDepthBlockV2Enabled,
   flowDepthRendererKind,
+  flowDepthTiltV2Enabled,
   type FlowDepthFlagSubset,
   type FlowDepthMode,
   type FlowDepthRendererKind,
@@ -81,8 +87,10 @@ import {
   renderSketchGray4,
 } from './sketch.ts'
 
-/** F2 확정 파라미터 — ty=12 로 야간 목적지 핀 상단 여백 확보(y=8) */
+/** F2 확정 파라미터(v1.4.0 후보 A — k=0.50 · ty=8 · s0=1.10 · yBot=132) */
 export const FLOW_DEPTH_TILT_PARAMS: TiltParams = { ...FLOW_DEPTH_TILT }
+/** v1.4.0 롤백 파라미터 — v1.3.3 값(k=0.40 · ty=12 · s0=1.10 · yBot=132) */
+export const LEGACY_FLOW_DEPTH_TILT_PARAMS: TiltParams = { ...LEGACY_FLOW_DEPTH_TILT }
 export const FD_MAX_BLOCKS = FLOW_DEPTH_MAX_BLOCKS
 export const FD_SAFE_TOP = FLOW_DEPTH_SAFE_TOP_PX
 export const FD_POLE_MIN = FLOW_DEPTH_POLE_MIN_PX
@@ -491,6 +499,7 @@ export function selectF2Blocks(
   prot: F2Protection,
   basePx: Uint8Array,
   maxBlocks = FD_MAX_BLOCKS,
+  topMinV: number = FLOW_DEPTH_BLOCK_TOP_MIN_V,
 ): F2BlockSelection {
   const d = model.detail
   const accepted: F2Block[] = []
@@ -523,9 +532,9 @@ export function selectF2Blocks(
       considered.push(rec)
       continue
     }
-    // 상단 압축 구간(세로 배율 < 0.85) — 지붕·측면 구분 곤란 → 제외
-    if (vScale < 0.85) {
-      rec.reject = `top-compressed (V=${vScale.toFixed(3)}<0.85)`
+    // 상단 압축 구간(세로 배율 < V 하한) — 지붕·측면 구분 곤란 → 제외(v1.4.0: 0.80 · 롤백 0.85)
+    if (vScale < topMinV) {
+      rec.reject = `top-compressed (V=${vScale.toFixed(3)}<${topMinV.toFixed(2)})`
       considered.push(rec)
       continue
     }
@@ -724,6 +733,10 @@ export interface F2Opts {
   markers?: boolean
   ticks?: boolean
   vertical?: boolean
+  /** v1.4.0 — 투영 파라미터 재정의(롤백·검증 하네스용). 기본 FLOW_DEPTH_TILT_PARAMS(후보 A) */
+  tilt?: TiltParams
+  /** v1.4.0 — 블록 상단 압축 하한 V 재정의. 기본 FLOW_DEPTH_BLOCK_TOP_MIN_V(0.80) · 롤백 0.85 */
+  topMinV?: number
 }
 
 export interface F2Meta {
@@ -741,14 +754,15 @@ export interface F2Meta {
   ribbon: { samples: number; wNear: number | null; wFar: number | null; totalM: number | null }
 }
 
-/** F2 — 완만한 기울임 k=0.40 · s0=1.10 · ty=12 + 수직 [WC] 핀 + 보호 마스크 통과 블록 ≤3 + 25/50m 거리 틱 */
+/** F2 — v1.4.0 후보 A(k=0.50 · s0=1.10 · ty=8) + 수직 [WC] 핀 + 보호 마스크 통과 블록 ≤3(V≥0.80) + 25/50m 거리 틱 */
 export function renderF2(model: SketchModel, opts: F2Opts = {}): { px: Uint8Array; meta: F2Meta } {
   const withBlocks = opts.blocks !== false
   const withRibbon = opts.ribbon !== false
   const withMarkers = opts.markers !== false
   const withTicks = opts.ticks !== false
   const vertical = opts.vertical !== false
-  const tilt = FLOW_DEPTH_TILT_PARAMS
+  const tilt = opts.tilt ?? FLOW_DEPTH_TILT_PARAMS
+  const topMinV = opts.topMinV ?? FLOW_DEPTH_BLOCK_TOP_MIN_V
   const ch = new TiltCanvas(tilt)
   const px = new Uint8Array(FD_W * FD_H)
 
@@ -811,7 +825,7 @@ export function renderF2(model: SketchModel, opts: F2Opts = {}): { px: Uint8Arra
   let selection: F2BlockSelection = {
     accepted: [], considered: [], drawOrder: [], px, occlusion: { changedPx: 0, changedProtected: 0, changedRoad: 0, changedAlley: 0 },
   }
-  if (d && withBlocks) selection = selectF2Blocks(model, ch, prot, beforeBlocks, FD_MAX_BLOCKS)
+  if (d && withBlocks) selection = selectF2Blocks(model, ch, prot, beforeBlocks, FD_MAX_BLOCKS, topMinV)
   if (withBlocks) px.set(selection.px)
 
   // 8) 지나온 경로 → 테이퍼 리본
@@ -998,8 +1012,25 @@ function safeOriginal(model: SketchModel, w: number, h: number, reason?: string)
 }
 
 /**
+ * 실제 프레임에 그려지는 렌더러 종류 — 모드·플래그·배너 강제 E 까지 반영했다.
+ *  · v1.4.0 모드 배지는 진단 필드(flowDepthMode)가 아니라 이 값 기준으로 표시한다(F2 → `2.5D`, 그 밖 → `평면`).
+ */
+export function effectiveFlowDepthRendererKind(
+  model: Pick<SketchModel, 'banner'> | null | undefined,
+  mode: FlowDepthMode,
+  flags: FlowDepthFlagSubset = {},
+): FlowDepthRendererKind {
+  const kind = flowDepthRendererKind(mode, flags)
+  if (kind === 'ORIGINAL') return 'ORIGINAL'
+  const hasBanner = typeof model?.banner === 'string' && model!.banner!.trim().length > 0
+  if (kind === 'E' || hasBanner) return 'E'
+  return 'F2'
+}
+
+/**
  * 최종 프레임 — 모드·플래그에 따라 F2 / E / ORIGINAL(v1.1.3 원출력)을 고르고,
  * 예외·비유한 좌표·크기 불일치·픽셀 예산 위반이면 자동으로 ORIGINAL 폴백한다.
+ * v1.4.0: flowDepthV2(마스터) · flowDepthTiltV2 · flowDepthBlockV2 에 따라 후보 A 또는 v1.3.3 값을 고른다.
  */
 export function renderFlowDepthFrame(
   model: SketchModel,
@@ -1034,6 +1065,8 @@ export function renderFlowDepthFrame(
     const res = renderF2(model, {
       blocks: flags.selectiveExtrusion !== false,
       vertical: flags.verticalWCBeacon !== false,
+      tilt: flowDepthTiltV2Enabled(flags) ? FLOW_DEPTH_TILT_PARAMS : LEGACY_FLOW_DEPTH_TILT_PARAMS,
+      topMinV: flowDepthBlockV2Enabled(flags) ? FLOW_DEPTH_BLOCK_TOP_MIN_V : LEGACY_FLOW_DEPTH_BLOCK_TOP_MIN_V,
     })
     if (!pixelsValid(res.px, w, h)) return safeOriginal(model, w, h, 'invalid-pixel')
     const packed = packGray4(res.px)
