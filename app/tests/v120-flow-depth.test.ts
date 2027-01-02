@@ -112,7 +112,7 @@ function makeModel(over: Partial<SketchModel> = {}): SketchModel {
 // ============================================================================ 상수·플래그
 describe('v1.2.0 상수·플래그', () => {
   it('버전 1.2.0 · 최상위·하위 롤백 플래그 기본 ON', () => {
-    expect(APP_VERSION).toBe('1.3.0')
+    expect(APP_VERSION).toBe('1.3.1')
     expect(DEFAULT_FEATURE_FLAGS.flowDepthAdaptive).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.perspectiveProjection).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.verticalWCBeacon).toBe(true)

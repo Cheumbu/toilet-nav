@@ -71,6 +71,7 @@ import {
   WC_BADGE_W,
   clampToView,
   computeTurnIndicator,
+  drawBannerBand,
   drawCompassBadge,
   drawMapLabel,
   drawScaleBar,
@@ -333,8 +334,15 @@ export function renderE(model: SketchModel, flags: FlowDepthFlagSubset = {}): Ui
     })
   }
   drawCompassBadge(px, FD_W, FD_H, COMPASS_CX, bannerText ? COMPASS_CY + 16 : COMPASS_CY, model.northDeg ?? 0)
-  if (model.self) drawSelfMarker(px, model.self[0], model.self[1])
+  if (model.self) {
+    // v1.3.1 — 배너가 떠 있으면 self 표식도 배너 아래로 내려 그린다(sketch.ts drawSketchGray4 와 동일 규칙)
+    const sy = bannerText ? Math.max(model.self[1], BANNER_MARKER_MIN_CY) : model.self[1]
+    drawSelfMarker(px, model.self[0], sy)
+  }
   if (tx != null && ty != null) drawWcPinFinal(px, tx, ty, vertical)
+  // v1.3.1 — 배너 최상단 고정: 리본·회전 링·축척바·라벨·나침반·self·[WC] 핀이 리본을 그리며
+  //  배너 띠(y=0..BANNER_H-1)를 덮었더라도, 마지막에 drawBannerBand 를 다시 호출해 픽셀을 정확히 되돌린다.
+  if (bannerText) drawBannerBand(px, FD_W, FD_H, bannerText)
   return px
 }
 

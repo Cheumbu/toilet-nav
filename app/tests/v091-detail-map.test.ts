@@ -275,7 +275,7 @@ describe('v0.9.1 ② MAP_POLICY — 상세 약도 정책 상수', () => {
     expect(DEFAULT_FEATURE_FLAGS.headingUp).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.detailSketchV1).toBe(true)
     expect(DEFAULT_FEATURE_FLAGS.ofmDetailKoreaV1).toBe(true)
-    expect(APP_VERSION).toBe('1.3.0')
+    expect(APP_VERSION).toBe('1.3.1')
   })
 })
 

@@ -1111,7 +1111,7 @@ describe('v1.1.1 ⑨ 배선 소스 검사 — 자동 OFF 는 확정 기능 부�
   })
 
   it('APP_VERSION 1.1.1 · 앱 버전 핀 일치', () => {
-    expect(APP_VERSION).toBe('1.3.0')
+    expect(APP_VERSION).toBe('1.3.1')
   })
 })
 
