@@ -159,7 +159,7 @@ function ribbonFarMinPx(model: SketchModel, tilt: typeof FLOW_DEPTH_TILT_PARAMS)
 // ============================================================================ 상수 · 후보 A
 describe('v1.4.0 FlowDepth Adaptive 2.0 — 상수·롤백 플래그', () => {
   it('버전 1.4.0 · 마스터 flowDepthV2 + 항목별 롤백 플래그 5종 기본 ON', () => {
-    expect(APP_VERSION).toBe('1.4.1')
+    expect(APP_VERSION).toBe('1.4.2')
     for (const k of [
       'flowDepthV2',
       'flowDepthTiltV2',

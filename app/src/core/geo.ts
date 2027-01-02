@@ -1,5 +1,13 @@
 /** 지오 유틸 — 거리·방위·도착 판정·거리 표기 (Python `toiletnav.geo` 와 같은 공식). */
-import { APPROX_DISTANCE_ACCURACY_M, ARROW_HYSTERESIS_DEG, HEADING_EMA_ALPHA, HEADING_MAX_AGE_MS } from '../config.ts'
+import {
+  APPROX_DISTANCE_ACCURACY_M,
+  ARROW_HYSTERESIS_DEG,
+  HEADING_EMA_ALPHA,
+  HEADING_MAX_AGE_MS,
+  LIST_DIST_MID_M,
+  LIST_DIST_NEAR_M,
+  LIST_DIST_ZONE_HYST_M,
+} from '../config.ts'
 
 export const EARTH_R_M = 6371008.8
 
@@ -108,6 +116,50 @@ export function formatDistance(meters: number, opts: { imperial?: boolean; accur
 export interface LatLon {
   lat: number
   lon: number
+}
+
+/**
+ * v1.4.2(listStabilityV1) — 목록 거리 표시 양자화(표시 문자열 전용 · 실거리 계산·경로 탐색은 반올림 전 원수치).
+ *  · 30m 이내 1m(도착 판단용) · 30~100m 미만 5m · 100~1,000m 미만 10m · 1,000m 이상은 km 표기 그대로.
+ *  · 구간 경계(30m·100m)와 같은 구간 안의 눈금 경계 모두에 히스테리시스를 둔다 — ±14m 흔들림으로 100↔110m 가 반복되지 않는다.
+ *  · 같은 시설 id 로 이전 표시값을 기억한다(세션 메모리 · 저장 0).
+ */
+export class ListDistanceQuantizer {
+  private prev = new Map<string, { value: number; zone: 1 | 5 | 10 }>()
+
+  quantize(id: string, rawM: number): number {
+    const m = Number.isFinite(rawM) ? Math.max(0, rawM) : 0
+    if (m >= 1000) {
+      this.prev.delete(id)
+      return m
+    }
+    const p = this.prev.get(id)
+    const H = LIST_DIST_ZONE_HYST_M
+    let zone: 1 | 5 | 10
+    if (!p) zone = m < LIST_DIST_NEAR_M ? 1 : m < LIST_DIST_MID_M ? 5 : 10
+    else if (p.zone === 1) zone = m >= LIST_DIST_MID_M + H ? 10 : m >= LIST_DIST_NEAR_M + H ? 5 : 1
+    else if (p.zone === 5) zone = m >= LIST_DIST_MID_M + H ? 10 : m < LIST_DIST_NEAR_M - H ? 1 : 5
+    else zone = m < LIST_DIST_NEAR_M - H ? 1 : m < LIST_DIST_MID_M - H ? 5 : 10
+    const step = zone === 1 ? 1 : zone === 5 ? 5 : 10
+    let value = Math.round(m / step) * step
+    if (p && p.zone === zone) {
+      // 같은 구간 — 눈금 절반 + 여유 안에서는 이전 표시값을 유지한다(경계 왕복 방지)
+      const band = step / 2 + (zone === 1 ? 0.4 : zone === 5 ? 1.2 : 2.5)
+      if (Math.abs(m - p.value) <= band) value = p.value
+    }
+    this.prev.set(id, { value, zone })
+    return value
+  }
+
+  /** 현재 목록에 없는 시설의 기억을 지운다(메모리 상한 30여 개 유지) */
+  prune(keepIds: Iterable<string>): void {
+    const keep = new Set(keepIds)
+    for (const id of [...this.prev.keys()]) if (!keep.has(id)) this.prev.delete(id)
+  }
+
+  reset(): void {
+    this.prev.clear()
+  }
 }
 
 export function validLatLon(lat: unknown, lon: unknown): boolean {

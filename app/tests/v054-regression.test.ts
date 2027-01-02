@@ -221,7 +221,7 @@ async function setup(opts: SetupOpts = {}) {
     routingSettings: store,
     routingManager: manager,
     // v1.4.1 — 이 파일은 v1.4.0 잠금·종료 대화상자·탭 스냅샷 계약을 고정한다
-    flags: { inputReliabilityV3: false },
+    flags: { inputReliabilityV3: false, rebuildRecoveryV1: false, listStabilityV1: false, diagCountersV1: false },
   })
   return {
     fb, plugin, store, manager, routeCalls, roadCalls,

@@ -103,6 +103,80 @@ export interface PluginDiag {
   glassesSummary: string | null
   renderCount: number
   errors: string[]
+  /** v1.4.2(diagCountersV1) — 화면 적용·복구 상세 카운터(선택·중첩 객체 · 기존 fixture 호환). 없으면 v1.4.1 표시 그대로 */
+  renderHealth?: RenderHealthDiag
+}
+
+/**
+ * v1.4.2(diagCountersV1) — 화면 적용·복구 진단 카운터(세션 메모리만 · 개인정보 0: 좌표·시설명·ID·검색어·API 키·payload 없음).
+ *  · 입력: eventType 누락 진단(B7 정책은 변경하지 않음) · 복구 때문에 제한한 입력 수
+ *  · 화면 적용: 시작 화면 성공 · rebuild/textContainerUpgrade 결과별 횟수 · Fast 티어 보류
+ *  · 복구·목록: 재시도 횟수 · 연속 실패 · 마지막 실패 화면/종류 · 목록 갱신 억제 · stale 진입/해제 · 복구 상태 · 표시 신뢰도 · 마지막 렌더 사유
+ */
+export interface RenderHealthDiag {
+  // 입력
+  eventTypeMissingCount: number
+  lastRawEventType: number | 'missing' | 'invalid' | null
+  inputIgnoredRecoveryCount: number
+  // 화면 적용
+  startupSuccessCount: number
+  rebuildAttemptCount: number
+  rebuildSuccessCount: number
+  rebuildFalseCount: number
+  rebuildExceptionCount: number
+  rebuildInvalidReturnCount: number
+  rebuildTimeoutCount: number
+  textUpgradeAttemptCount: number
+  textUpgradeSuccessCount: number
+  textUpgradeFalseCount: number
+  textUpgradeExceptionCount: number
+  /** v1.4.2 — textContainerUpgrade 비불리언 반환(안전 불변조건 위반 집계) */
+  textUpgradeInvalidReturnCount: number
+  fastDeferredCount: number
+  // 복구·목록
+  renderRetryCount: number
+  consecutiveRenderFailures: number
+  lastFailedFromKind: string | null
+  lastFailedToKind: string | null
+  lastRenderFailureKind: string | null
+  listUpdateSuppressedCount: number
+  staleEnterCount: number
+  staleExitCount: number
+  recoveryState: string
+  displayConfidence: string
+  lastRenderReason: string | null
+}
+
+export function createRenderHealthDiag(): RenderHealthDiag {
+  return {
+    eventTypeMissingCount: 0,
+    lastRawEventType: null,
+    inputIgnoredRecoveryCount: 0,
+    startupSuccessCount: 0,
+    rebuildAttemptCount: 0,
+    rebuildSuccessCount: 0,
+    rebuildFalseCount: 0,
+    rebuildExceptionCount: 0,
+    rebuildInvalidReturnCount: 0,
+    rebuildTimeoutCount: 0,
+    textUpgradeAttemptCount: 0,
+    textUpgradeSuccessCount: 0,
+    textUpgradeFalseCount: 0,
+    textUpgradeExceptionCount: 0,
+    textUpgradeInvalidReturnCount: 0,
+    fastDeferredCount: 0,
+    renderRetryCount: 0,
+    consecutiveRenderFailures: 0,
+    lastFailedFromKind: null,
+    lastFailedToKind: null,
+    lastRenderFailureKind: null,
+    listUpdateSuppressedCount: 0,
+    staleEnterCount: 0,
+    staleExitCount: 0,
+    recoveryState: 'idle',
+    displayConfidence: 'unavailable',
+    lastRenderReason: null,
+  }
 }
 
 export function createPluginDiag(): PluginDiag {
@@ -317,8 +391,32 @@ function glassesStep(p: PluginDiag, lang?: string | null): DiagStep {
     key: 'glasses',
     label: T.glassesLabel,
     status: p.startup === 'ok' ? 'ok' : 'pending',
-    text: T.glassesOk(T.viewLabel(p.view), summary, p.renderCount),
+    // v1.4.2(diagCountersV1) — 실제 전송과 보류를 함께 세는 renderCount 는 `화면 적용 집계`로 정정
+    text: p.renderHealth ? T.glassesOkApplied(T.viewLabel(p.view), summary, p.renderCount) : T.glassesOk(T.viewLabel(p.view), summary, p.renderCount),
   }
+}
+
+/** v1.4.2(diagCountersV1) — 6단계 아래 하단 상세: 화면 적용·복구 카운터 */
+function renderHealthStep(p: PluginDiag, lang?: string | null): DiagStep {
+  const T = diagText(lang)
+  const h = p.renderHealth!
+  const lines = [
+    T.rhApplyLine(
+      h.startupSuccessCount, h.rebuildAttemptCount, h.rebuildSuccessCount, h.rebuildFalseCount,
+      h.rebuildExceptionCount, h.rebuildInvalidReturnCount, h.rebuildTimeoutCount,
+    ),
+    T.rhTextLine(h.textUpgradeAttemptCount, h.textUpgradeSuccessCount, h.textUpgradeFalseCount, h.textUpgradeExceptionCount),
+    T.rhOtherLine(h.fastDeferredCount, h.listUpdateSuppressedCount, h.staleEnterCount, h.staleExitCount),
+    T.rhRecoveryLine(h.renderRetryCount, h.consecutiveRenderFailures, T.recoveryPhaseLabel(h.recoveryState), T.confidenceLabel(h.displayConfidence)),
+    T.rhLastFailLine(
+      h.lastFailedFromKind ? T.viewLabel(h.lastFailedFromKind) : '-',
+      h.lastFailedToKind ? T.viewLabel(h.lastFailedToKind) : '-',
+      T.failureKindLabel(h.lastRenderFailureKind),
+      T.renderReasonLabel(h.lastRenderReason),
+    ),
+  ]
+  const status: DiagStatus = h.recoveryState === 'suspended' || h.consecutiveRenderFailures > 0 ? 'warn' : 'ok'
+  return { key: 'renderHealth', label: T.runtimeLabel, status, text: lines.join('\n') }
 }
 
 function eventsStep(p: PluginDiag, lang?: string | null): DiagStep {
@@ -343,6 +441,8 @@ export function buildDiagSteps(s: DiagSnapshot, lang?: string | null): DiagStep[
     return steps
   }
   steps.push(startupStep(p, lang), locationStep(p, lang), dataStep(p, lang), glassesStep(p, lang), eventsStep(p, lang))
+  // v1.4.2(diagCountersV1) — 기존 6단계 틀 유지 + 하단 상세(renderHealth 가 있을 때만 · 기존 fixture 는 6단계 그대로)
+  if (p.renderHealth) steps.push(renderHealthStep(p, lang))
   return steps
 }
 

@@ -160,7 +160,7 @@ afterEach(() => {
 // ============================================================================ 상수 · 플래그
 describe('v1.4.1 상수 · 마스터·항목별 롤백 플래그', () => {
   it('버전 1.4.1 · inputReliabilityV3 마스터 + 항목별 롤백 플래그 15종 기본 ON', () => {
-    expect(APP_VERSION).toBe('1.4.1')
+    expect(APP_VERSION).toBe('1.4.2')
     for (const k of [
       'inputReliabilityV3',
       'exitLifecycleV2', 'exitWatchdogV1',

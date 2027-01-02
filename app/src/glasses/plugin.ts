@@ -60,6 +60,14 @@ import {
   INPUT_QUEUE_TTL_MS,
   LAST_FIX_MAX_AGE_MS,
   LAST_FIX_STALE_MS,
+  LIST_LARGE_MOVE_M,
+  LIST_MAX_SUPPRESS_MS,
+  LIST_REDRAW_DEFAULT_ACC_M,
+  LIST_REDRAW_MAX_M,
+  LIST_REDRAW_MIN_INTERVAL_MS,
+  LIST_REDRAW_MIN_M,
+  LIST_SORT_HOLD_AFTER_TAP_MS,
+  LIST_SORT_HYSTERESIS_M,
   LEGACY_RENDER_SKETCH_MAX_WAIT_MS,
   LEGACY_RENDER_SKETCH_MIN_MS,
   LEGACY_RENDER_SKETCH_MOVE_M,
@@ -92,11 +100,18 @@ import {
   NEARBY_SEARCH_RADIUS_M,
   NO_NEARBY_RESEARCH_INTERVAL_MS,
   NO_NEARBY_RESEARCH_MOVE_M,
+  RENDER_BACKOFF_MAX_RETRIES,
+  RENDER_BACKOFF_MS,
   RENDER_DIAL_MIN_MS,
   RENDER_FAST_MIN_MS,
+  RENDER_RECOVERY_BUDGET_MS,
   RENDER_RETRY_DELAY_MS,
+  RENDER_RETRY_LEGACY_BUDGET_MS,
+  RENDER_RETRY_LEGACY_DELAY_MS,
+  RENDER_RETRY_LEGACY_MAX_RETRIES,
   RENDER_SKETCH_MIN_MS,
   RENDER_SKETCH_MOVE_M,
+  RENDER_WATCHDOG_TIMEOUT_MS,
   ROAD_FAILURE_TTL_MS,
   ROUTE_CAMERA_ANCHOR_CENTER_RATIO,
   ROUTE_NOTICE_MS,
@@ -121,10 +136,10 @@ import {
   VOICE_TURN_SOON_MIN_M,
   type FeatureFlags,
 } from '../config.ts'
-import { createPluginDiag, errorText, osEventLabel, type PluginDiag } from '../diag.ts'
+import { createPluginDiag, createRenderHealthDiag, errorText, osEventLabel, type PluginDiag, type RenderHealthDiag } from '../diag.ts'
 import { diagText } from '../diag-i18n.ts'
 import type { DisplayFacility } from '../core/dedupe.ts'
-import { arrivalState, bearingDeg, formatDistance, haversineM, headingIsFresh, smoothHeading } from '../core/geo.ts'
+import { arrivalState, bearingDeg, formatDistance, haversineM, headingIsFresh, ListDistanceQuantizer, smoothHeading } from '../core/geo.ts'
 import { sortByDistance, type NearbyFacility } from '../core/pack.ts'
 import { buildRouteSketchModel, buildSketchModel, detailCoverageCovers, routeSketchAnchorSpan, routeSketchSpanForDistance, sketchSpanForDistance, type RoadLine, type SketchDetailSource, type SketchModel } from '../core/roads.ts'
 import { StableZoomController } from '../core/navigation/stable-zoom.ts'
@@ -662,6 +677,12 @@ export interface CommittedScreen {
   entries: ReadonlyArray<NearbyFacility<DisplayFacility>>
 }
 
+// --------------------------------------------------------------------------- v1.4.2 복구 상태 머신 타입
+export type DisplayConfidence = 'confirmed' | 'uncertain' | 'unavailable'
+export type RecoveryState = 'idle' | 'backoff' | 'applying' | 'suspended'
+export type RenderFailureKind = 'false' | 'exception' | 'invalid' | 'textFalse' | 'textException' | 'textInvalid'
+export type RenderReason = 'location' | 'stale' | 'loading' | 'user' | 'resume' | 'retry' | 'imageBadge'
+
 interface ImageTask {
   id: number
   name: string
@@ -858,6 +879,44 @@ export class ToiletGlassesPlugin {
   /** v1.4.1(K3 screenCommitV2) — 실제 SDK 적용에 성공한 화면 스냅샷(단일 원자 커밋) */
   private committedScreen: CommittedScreen | null = null
   private screenSeq = 0
+
+  // ------------------------------------------------------------------------- v1.4.2 rebuild 복구·목록 안정화·진단 확장
+  /** 화면 적용·복구 진단 카운터(diagCountersV1 과 무관하게 세션 메모리에서 항상 집계 · 출구는 diag.renderHealth) */
+  private rh: RenderHealthDiag = createRenderHealthDiag()
+  /** 표시 신뢰도 — confirmed(마지막 커밋이 실제 표시) · uncertain(적용 실패 뒤 보존 스냅샷) · unavailable(표시 스냅샷 없음) */
+  private displayConfidence: DisplayConfidence = 'unavailable'
+  /** 복구 상태 — idle / backoff(타이머 대기) / applying(복구 적용 중) / suspended(자동 재시도 중단) */
+  private recoveryState: RecoveryState = 'idle'
+  /** 실패한 전환 의도(롤백 뒤 재시도 성공 시 다시 적용) — 새 사용자 입력이 오면 폐기 */
+  private pendingIntent: { kind: PageSpec['kind']; facilityId: string | null; at: number } | null = null
+  /** 복구 세대 — stop·종료·resume·성공 커밋마다 올려 이전 타이머·늦은 결과를 무효화 */
+  private recoveryGeneration = 0
+  /** 이번 실패 연속에서 이미 예약한 자동 재시도 횟수(0..상한) */
+  private renderRetryCount = 0
+  /** 이번 실패 연속의 첫 실패 시각(예산 계산용) */
+  private firstFailureAt = 0
+  /** 연속 화면 적용 실패 횟수 */
+  private consecutiveRenderFailures = 0
+  /** 사용자 의도 표시 — 다음 requestRender 가 복구 게이트를 통과 */
+  private userIntentPending = false
+  /** 대기 중인 최신 렌더 요청이 사용자 의도인가 · 재시도 타이머인가 */
+  private pendingRequestUser = false
+  private pendingRequestRetry = false
+  /** 다음 렌더 요청의 사유(location/stale/loading/user/resume/retry/imageBadge) */
+  private renderReason: RenderReason = 'user'
+  private lastRequestReason: RenderReason = 'user'
+  /** 마지막으로 성공 확인된 화면의 논리 상태 — 전환 실패 롤백 기준 */
+  private lastGoodIntent: { view: PluginView; selectedId: string | null; selectedFacility: DisplayFacility | null } | null = null
+  /** SDK rebuild 무응답 감지(워치독) — 원 Promise 가 끝나기 전에는 sdkBusy 유지·새 화면 변경 금지 */
+  private sdkOpTimedOut = false
+  private watchdogTimer: ReturnType<typeof setTimeout> | null = null
+  /** 목록 거리 표시 양자화 히스테리시스(표시 문자열 전용) */
+  private listQuantizer = new ListDistanceQuantizer()
+  /** 목록 행 탭 시각(정렬 유예 500ms) · 마지막 목록 자동 갱신 시각(최소 간격 2s) · 억제 시작 시각(최대 보류 10s) */
+  private listTapAt = 0
+  private listLastAutoRefreshAt = 0
+  private listSuppressSince = 0
+  private listForceRefresh = false
 
   // --------------------------------------------------------------------------- v1.4.1(K2) 종료 전용 상태 머신
   /** 종료 요청 세대 — 늘면 이전 세대의 늦은 이벤트는 무시한다 */
@@ -1619,6 +1678,16 @@ export class ToiletGlassesPlugin {
     this.diag.labelFallbackUnsupported = ls.unsupported
     this.diag.labelFallbackAlt = ls.altUsed
     this.diag.labelFallbackLast = ls.lastUnsupported
+    // v1.4.2(diagCountersV1) — 화면 적용·복구 상세(선택 중첩 객체 · 렌더/추가 BLE 0 · 폰 진단만)
+    if (this.diagCountersOn()) {
+      this.rh.displayConfidence = this.displayConfidence
+      this.rh.recoveryState = this.recoveryState
+      this.rh.consecutiveRenderFailures = this.consecutiveRenderFailures
+      this.rh.renderRetryCount = this.renderRetryCount
+      this.diag.renderHealth = { ...this.rh }
+    } else {
+      this.diag.renderHealth = undefined
+    }
     if (!this.deps.onDiag) return
     try {
       this.deps.onDiag({ ...this.diag, errors: [...this.diag.errors] })
@@ -2068,6 +2137,17 @@ export class ToiletGlassesPlugin {
   async handleResume(): Promise<void> {
     if (!this.created) return
     try {
+      // v1.4.2 — 유효 resume: 이전 복구 세대 무효화 · 자동 재시도 상한(중단) 상태도 다시 연다
+      if (this.v142('rebuildRecoveryV1')) {
+        this.recoveryGeneration++
+        this.cancelRenderRetryTimer()
+        this.renderRetryCount = 0
+        this.firstFailureAt = 0
+        this.pendingIntent = null
+        if (this.recoveryState !== 'applying') this.recoveryState = 'idle'
+        this.userIntentPending = true
+        this.renderReason = 'resume'
+      }
       // v1.1.3(F-05) — 화면을 꺼 둔 동안의 시간 간격을 카메라 앵커 타이머에 합산하지 않는다(복귀 첫 fix dt=0)
       this.routeCameraAnchor.breakContinuity()
       if (this.bridge.startAppLocationUpdates) {
@@ -2186,6 +2266,8 @@ export class ToiletGlassesPlugin {
     this.lastLocationStale = true
     this.startStaleRetryLoop()
     if (!was) {
+      this.rh.staleEnterCount++
+      this.renderReason = 'stale'
       if (this.view === 'list' || this.view === 'detail') await this.renderPage()
       else if (this.view === 'message' && this.locationGuide === 'none') await this.loadAndRenderList()
     }
@@ -2194,6 +2276,7 @@ export class ToiletGlassesPlugin {
   private clearStaleMode(): void {
     if (this.staleRetryTimer) clearTimeout(this.staleRetryTimer)
     this.staleRetryTimer = null
+    if (this.lastLocationStale) this.rh.staleExitCount++
     this.lastLocationStale = false
   }
 
@@ -2244,6 +2327,9 @@ export class ToiletGlassesPlugin {
   /** v0.9.4 — `마지막 위치 기준` 목록에서 상태 줄 탭 · 새로고침: 지금 바로 1회 재확보(실패하면 3초 루프 계속) */
   private async manualStaleRetry(): Promise<PluginEventResult> {
     if (!this.lastLocationStale) return 'ignored'
+    this.markUserIntent()
+    this.listForceRefresh = true
+    this.listTapAt = 0
     if (this.staleRetryTimer) clearTimeout(this.staleRetryTimer)
     this.staleRetryTimer = null
     let loc: AppLocationLike | null = null
@@ -2292,6 +2378,12 @@ export class ToiletGlassesPlugin {
     this.imageTimer = null
     if (this.renderRetryTimer) clearTimeout(this.renderRetryTimer)
     this.renderRetryTimer = null
+    // v1.4.2 — stop: 복구 세대 무효화 · 워치독 정리 · 화면 세션 전체 초기화
+    this.recoveryGeneration++
+    if (this.watchdogTimer) clearTimeout(this.watchdogTimer)
+    this.watchdogTimer = null
+    this.sdkOpTimedOut = false
+    this.resetScreenSession()
     if (this.fastTextWakeTimer) clearTimeout(this.fastTextWakeTimer)
     this.fastTextWakeTimer = null
     if (this.routeNoticeTimer) clearTimeout(this.routeNoticeTimer)
@@ -2498,6 +2590,24 @@ export class ToiletGlassesPlugin {
     return this.flags.inputReliabilityV3 !== false && (this.flags as unknown as Record<string, boolean>)[key] !== false
   }
 
+  // ------------------------------------------------------------------------- v1.4.2 rebuild 복구·목록 안정화·진단 확장
+  /**
+   * v1.4.2 — 마스터 3분할(rebuildRecoveryV1 · listStabilityV1 · diagCountersV1) + 세부 3종.
+   *  · renderBackoffV1 · renderWatchdogV1 은 rebuildRecoveryV1 마스터에, staleLayoutStableV1 은 listStabilityV1 마스터에 속한다.
+   *  · 안전 불변조건(비불리언 반환 거부 · 시설 ID 매핑 · 동시 rebuild 금지 · 무한 재시도 금지 최소 상한)은 OFF 에서도 유지한다.
+   */
+  private v142(key: keyof FeatureFlags & string): boolean {
+    const f = this.flags as unknown as Record<string, boolean>
+    if (key === 'renderBackoffV1' || key === 'renderWatchdogV1') return this.flags.rebuildRecoveryV1 !== false && f[key] !== false
+    if (key === 'staleLayoutStableV1') return this.flags.listStabilityV1 !== false && f[key] !== false
+    return f[key] !== false
+  }
+
+  /** v1.4.2(diagCountersV1) — 진단 확장 표시 여부(하단 상세·`화면 적용 집계` 문구·Fast 보류 glassesSummary 정정) */
+  private diagCountersOn(): boolean {
+    return this.flags.diagCountersV1 !== false
+  }
+
   /** v1.4.1(C10) — 기존 lockFor 타이머 취소 + 세대 토큰 확인(이전 타이머가 새 잠금을 풀지 못한다) */
   private lockFor(delayMs: number = this.unlockDelayMs): void {
     // v1.4.1(B1 lockQueueV1) — 전역 400ms 시간 잠금 폐지: 동작별 실행 잠금(actionLocks)·화면 전환 잠금을 쓴다
@@ -2578,12 +2688,57 @@ export class ToiletGlassesPlugin {
       spec,
       entries,
     }
+    // v1.4.2 — 성공 커밋: 표시 신뢰도 확인됨 · 자동 재시도 타이머 취소 · 복구 세대 갱신 · 의도 보존 해제
+    this.displayConfidence = 'confirmed'
+    this.recoveryState = 'idle'
+    this.cancelRenderRetryTimer()
+    this.recoveryGeneration++
+    this.renderRetryCount = 0
+    this.firstFailureAt = 0
+    this.consecutiveRenderFailures = 0
+    this.pendingRequestRetry = false
+    this.pendingIntent = null
+    this.sdkOpTimedOut = false
+    this.lastGoodIntent = { view: this.view, selectedId: this.selectedId, selectedFacility: this.selectedFacility }
   }
 
-  /** 적용 실패·미상 — 기기 화면과 내부 스냅샷을 끊는다 */
+  /** 적용 실패·미상 — v1.4.2 는 diff 기준(lastSpec)만 무효화하고 마지막 성공 확인 화면(committedScreen)을 보존한다 */
   private clearAppliedScreen(): void {
+    if (this.v142('rebuildRecoveryV1')) {
+      this.invalidateDiffBase()
+      this.markDisplayUncertain()
+      return
+    }
     this.lastSpec = null
     this.committedScreen = null
+    this.displayConfidence = 'unavailable'
+  }
+
+  /** v1.4.2 — 다음 diff 계산 기준(lastSpec)만 무효화한다(다음 적용은 전체 재구축) */
+  private invalidateDiffBase(): void {
+    this.lastSpec = null
+  }
+
+  /** v1.4.2 — 적용 실패 뒤 실제로 무엇이 보이는지 확정할 수 없다 — 보존 스냅샷이 있으면 uncertain, 없으면 unavailable */
+  private markDisplayUncertain(): void {
+    this.displayConfidence = this.committedScreen ? 'uncertain' : 'unavailable'
+    this.rh.displayConfidence = this.displayConfidence
+  }
+
+  /** v1.4.2 — 세션 완전 초기화(stop 등) — lastSpec 과 committedScreen 둘 다 폐기 */
+  private resetScreenSession(): void {
+    this.lastSpec = null
+    this.committedScreen = null
+    this.displayedEntries = []
+    this.displayConfidence = 'unavailable'
+    this.pendingIntent = null
+    this.lastGoodIntent = null
+    this.recoveryState = 'idle'
+    this.pendingRequestUser = false
+    this.pendingRequestRetry = false
+    this.userIntentPending = false
+    this.rh.displayConfidence = 'unavailable'
+    this.rh.recoveryState = 'idle'
   }
 
   /** v1.4.1(K3/B4) — 완성 이미지 캐시를 비운다(여정·목적지·화면 전환 시 이전 약도 잔상 금지). 롤백(둘 다 OFF)이면 v1.4.0 처치 유지 */
@@ -3062,14 +3217,33 @@ export class ToiletGlassesPlugin {
     }
 
     if (this.view === 'list') {
-      if (wasStale || moved >= this.redrawDistanceM) {
-        this.entries = sortByDistance(this.facilities, cur.latitude, cur.longitude, this.searchRadiusM).slice(0, 30)
+      if (!this.v142('listStabilityV1')) {
+        this.renderReason = wasStale ? 'stale' : 'location'
+        if (wasStale || moved >= this.redrawDistanceM) {
+          this.entries = sortByDistance(this.facilities, cur.latitude, cur.longitude, this.searchRadiusM).slice(0, 30)
+          await this.renderPage()
+        }
+        return
+      }
+      // v1.4.2(listStabilityV1) — 목록 전용 정책(이동 화면 8m 정책은 그대로)
+      //  적응형 임계 max(15, min(30, accuracy)) · 최소 간격 2s · 큰 이동·상태 변경 우선 · 최대 보류 10s · 탭 직후 정렬 유예 500ms
+      this.renderReason = wasStale ? 'stale' : 'location'
+      const decision = this.decideListAutoRefresh(moved, wasStale, cur, nowMs)
+      if (decision.refresh) {
+        this.entries = this.computeListEntries(cur.latitude, cur.longitude, { fresh: decision.freshSort })
+        this.listSuppressSince = 0
         await this.renderPage()
+      } else if (decision.suppressed) {
+        // v1.4.1 이라면 갱신했을 움직임(8m 이상)인데 정책상 억제 — 횟수만 세고, 새 유효 fix 억제가 이어지면 최대 10초 뒤 거리만 갱신
+        this.rh.listUpdateSuppressedCount++
+        if (this.listSuppressSince === 0) this.listSuppressSince = nowMs
+        this.publishDiag()
       }
       return
     }
 
     if (this.view === 'detail') {
+      this.renderReason = wasStale ? 'stale' : 'location'
       if (moved < this.redrawDistanceM && !headingChanged && !wasStale) return
       this.entries = sortByDistance(this.facilities, cur.latitude, cur.longitude, this.searchRadiusM).slice(0, 30)
       await this.renderPage()
@@ -3078,11 +3252,96 @@ export class ToiletGlassesPlugin {
 
     if (this.view === 'move') {
       if (!this.selectedFacility) return
+      this.renderReason = 'location'
       // 재정렬은 하되, 선택 대상은 id 로 고정된 selectedFacility 를 그대로 쓴다
       this.entries = sortByDistance(this.facilities, cur.latitude, cur.longitude, this.searchRadiusM).slice(0, 30)
       await this.updateNavigation(nowMs)
       await this.renderIfDue(nowMs)
     }
+  }
+
+  /**
+   * v1.4.2(listStabilityV1) — 목록 자동 갱신 판정(새 유효 fix 마다).
+   *  · 큰 이동(≥100m)·상태 변경(stale 해제)·범위 이탈은 보류보다 우선(간격·정렬 유예 무시).
+   *  · 임계 = max(15, min(30, accuracyM)), accuracy 누락·비유효 시 15m.
+   *  · 이동 임계 미만이면 갱신하지 않는다(위치 변화 없는데 10초마다 강제하는 타이머 금지).
+   *  · 탭 직후 500ms 정렬 유예 · 자동 갱신 최소 간격 2s 동안은 억제.
+   *  · 억제된 새 유효 fix 가 10초 넘게 이어지면 거리만 갱신(freshSort=false → 행 순서는 안정 유지).
+   */
+  private decideListAutoRefresh(
+    moved: number,
+    wasStale: boolean,
+    cur: AppLocationLike,
+    nowMs: number,
+  ): { refresh: boolean; freshSort: boolean; suppressed: boolean } {
+    const accRaw = Number(cur.accuracy)
+    const acc = Number.isFinite(accRaw) && accRaw > 0 ? accRaw : LIST_REDRAW_DEFAULT_ACC_M
+    const threshold = Math.max(LIST_REDRAW_MIN_M, Math.min(LIST_REDRAW_MAX_M, acc))
+    const legacyWould = moved >= this.redrawDistanceM || wasStale
+    if (moved >= LIST_LARGE_MOVE_M) return { refresh: true, freshSort: true, suppressed: false }
+    if (wasStale) return { refresh: true, freshSort: true, suppressed: false }
+    const heldMs = this.listSuppressSince > 0 ? nowMs - this.listSuppressSince : 0
+    const forceByAge = legacyWould && heldMs >= LIST_MAX_SUPPRESS_MS
+    if (moved < threshold) {
+      if (forceByAge) return { refresh: true, freshSort: false, suppressed: false }
+      return { refresh: false, freshSort: false, suppressed: legacyWould }
+    }
+    const sortHold = nowMs - this.listTapAt < LIST_SORT_HOLD_AFTER_TAP_MS
+    const minIntervalOk = nowMs - this.listLastAutoRefreshAt >= LIST_REDRAW_MIN_INTERVAL_MS
+    if (sortHold || (!minIntervalOk && !forceByAge)) return { refresh: false, freshSort: false, suppressed: true }
+    return { refresh: true, freshSort: false, suppressed: false }
+  }
+
+  /**
+   * v1.4.2(listStabilityV1) — 목록 정렬. fresh 면 최신 거리순, 아니면 안정 정렬:
+   *  기존 순서를 유지하되 더 가까운 시설이 LIST_SORT_HYSTERESIS_M(15m) 이상 앞서면 그 앞으로 올린다.
+   */
+  private computeListEntries(lat: number, lon: number, opts: { fresh: boolean }): Array<NearbyFacility<DisplayFacility>> {
+    const freshList = sortByDistance(this.facilities, lat, lon, this.searchRadiusM).slice(0, 30)
+    if (!this.v142('listStabilityV1')) return freshList
+    if (opts.fresh || this.listForceRefresh || this.entries.length === 0) return freshList
+    const byId = new Map<string, NearbyFacility<DisplayFacility>>()
+    const dist = new Map<string, number>()
+    for (const e of freshList) {
+      byId.set(e.facility.id, e)
+      dist.set(e.facility.id, e.distanceM)
+    }
+    const order: string[] = []
+    for (const e of this.entries) {
+      const id = e.facility.id
+      if (byId.has(id) && !order.includes(id)) order.push(id)
+    }
+    for (const e of freshList) {
+      const id = e.facility.id
+      if (!order.includes(id)) order.push(id)
+    }
+    for (let i = 1; i < order.length; i++) {
+      let j = i
+      while (j > 0) {
+        const dCur = dist.get(order[j]) ?? Infinity
+        const dPrev = dist.get(order[j - 1]) ?? Infinity
+        if (dCur + LIST_SORT_HYSTERESIS_M < dPrev) {
+          const tmp = order[j - 1]
+          order[j - 1] = order[j]
+          order[j] = tmp
+          j--
+        } else break
+      }
+    }
+    return order.map((id) => byId.get(id)!).filter(Boolean)
+  }
+
+  /** v1.4.2(listStabilityV1) — 목록 행 거리 표시만 양자화(30m 이내 1m · 30~100m 5m · 100~1,000m 10m + 히스테리시스). 실거리·경로는 원수치 유지 */
+  private quantizeListSnapshot(snapshot: Array<NearbyFacility<DisplayFacility>>): Array<NearbyFacility<DisplayFacility>> {
+    if (this.deps.imperial) return snapshot
+    const ids: string[] = []
+    const out = snapshot.map((e) => {
+      ids.push(e.facility.id)
+      const q = this.listQuantizer.quantize(e.facility.id, e.distanceM)
+      return q === e.distanceM ? e : { ...e, distanceM: q }
+    })
+    this.listQuantizer.prune(ids)
+    return out
   }
 
   /**
@@ -3641,6 +3900,8 @@ export class ToiletGlassesPlugin {
   async expandSearch(): Promise<PluginEventResult> {
     if (this.view !== 'message' && this.view !== 'list') return 'ignored'
     if (this.expanded) return 'ignored'
+    this.markUserIntent()
+    this.listForceRefresh = true
     this.expanded = true
     this.searchRadiusM = this.expandedRadiusM
     if (!(await this.ensureLocation())) {
@@ -3654,6 +3915,7 @@ export class ToiletGlassesPlugin {
   /** 안내·오류 화면 — 반경 확장 없이 위치·데이터만 다시 시도한다(메뉴 `다시 시도`). */
   async retryOnly(): Promise<PluginEventResult> {
     if (this.view !== 'message') return 'ignored'
+    this.markUserIntent()
     // v0.9.4 — 단독 실행 안내 카드면 재시도 루프를 처음부터 다시 시작한다
     if (this.locationGuide !== 'none') {
       await this.restartLocationGuide()
@@ -3669,6 +3931,11 @@ export class ToiletGlassesPlugin {
 
   /** 새로고침 — 목록·로딩·이동 화면에서 현재 위치·반경 그대로 다시 불러온다. */
   async refresh(): Promise<PluginEventResult> {
+    // v1.4.2 — 수동 새로고침: 실패한 의도 폐기 · 복구 게이트 우회 · 목록 디바운스/정렬 유예 무시하고 즉시 반영
+    this.markUserIntent()
+    this.listForceRefresh = true
+    this.listSuppressSince = 0
+    this.listTapAt = 0
     if (this.view === 'message') return this.retryOnly()
     if (this.view === 'move') return this.refreshMove()
     if (this.view !== 'list' && this.view !== 'loading') return 'ignored'
@@ -4779,6 +5046,10 @@ export class ToiletGlassesPlugin {
 
   /** exitPending 해제 뒤 — 대기 중인 이미지·미뤄 둔 렌더를 이어서 보낸다 */
   private resumeAfterExit(): void {
+    if (this.v142('rebuildRecoveryV1')) {
+      // v1.4.2 — 종료 대화상자 취소는 사용자 동작: 복구 게이트를 우회해 밀린 화면을 다시 그린다
+      this.userIntentPending = true
+    }
     if (this.pendingRenderAfterExit) {
       this.pendingRenderAfterExit = false
       void this.requestRender()
@@ -4929,9 +5200,16 @@ export class ToiletGlassesPlugin {
     if (this.v141('lockQueueV1')) {
       if (this.transitionInFlight > 0) return 'ignored'
     }
-    const shown = this.lastSpec?.menu?.find((m) => m.id === itemID)
-    if (!shown) return 'ignored'
-    if (this.lastSpec?.pageEpoch !== this.pageEpoch) return 'ignored'
+    // v1.4.2(rebuildRecoveryV1) — 메뉴도 마지막 유효 메뉴 스냅샷(committedScreen) 기준으로 검증한다(실패 뒤 lastSpec 이 비어도 메뉴가 살아 있다)
+    const recoveryMenu = this.v142('rebuildRecoveryV1') && this.committedScreen != null
+    const menuFrom = recoveryMenu ? this.committedScreen!.spec : this.lastSpec
+    const shown = menuFrom?.menu?.find((m) => m.id === itemID)
+    if (!shown) {
+      if (this.v142('rebuildRecoveryV1') && this.displayConfidence !== 'confirmed') this.rh.inputIgnoredRecoveryCount++
+      return 'ignored'
+    }
+    if (!recoveryMenu && this.lastSpec?.pageEpoch !== this.pageEpoch) return 'ignored'
+    // recoveryMenu: 표시 중인 화면의 메뉴 스냅샷(committedScreen.spec)을 그대로 썼으므로 세대 검사는 그 자체로 일치한다
     const item = this.currentMenu().find((m) => m.id === itemID)
     if (!item) return 'ignored'
     if (t(this.langOf(), item.labelKey) !== shown.name) return 'ignored'
@@ -5049,6 +5327,18 @@ export class ToiletGlassesPlugin {
     const textEvent = event.textEvent
     const sys = event.sysEvent
     const evAny = menuClick ? null : (listEvent ?? textEvent ?? sys)
+    // v1.4.2 — eventType 원시값 진단(B7 정책 유지: 누락=탭 0 해석 그대로 · 이번 버전에서 변경하지 않음)
+    if (evAny && typeof evAny === 'object') {
+      const rawType = (evAny as { eventType?: unknown }).eventType
+      if (rawType === undefined || rawType === null) {
+        this.rh.eventTypeMissingCount++
+        this.rh.lastRawEventType = 'missing'
+      } else if (typeof rawType !== 'number' || !Number.isFinite(rawType)) {
+        this.rh.lastRawEventType = 'invalid'
+      } else {
+        this.rh.lastRawEventType = rawType
+      }
+    }
     const kind: GestureKind | 'menu' = menuClick ? 'menu' : gestureKindOf(eventTypeOf(evAny))
     const evType = menuClick ? null : eventTypeOf(evAny)
     const DT = diagText(this.lang)
@@ -5073,6 +5363,9 @@ export class ToiletGlassesPlugin {
           // 종료확정(7) — OS 가 종료를 수행한다. 복구 워치독을 멈추고 잠금을 유지한다
           this.exitConfirmSeen = true
           this.clearExitTimers()
+          // v1.4.2 — 종료 확정: 복구 세대 무효화(예약된 재시도 타이머를 버린다)
+          this.recoveryGeneration++
+          this.cancelRenderRetryTimer()
         }
       }
       return 'ignored'
@@ -5082,6 +5375,8 @@ export class ToiletGlassesPlugin {
     if (kind === 'menu') {
       const id = (menuClick as { itemID?: unknown } | undefined)?.itemID
       if (typeof id !== 'number') return 'ignored'
+      // v1.4.2 — 새 사용자 입력: 실패한 이전 전환 의도 폐기 · 복구 게이트 우회
+      this.markUserIntent()
       return this.onMenu(id)
     }
 
@@ -5101,10 +5396,14 @@ export class ToiletGlassesPlugin {
     }
 
     // 4) 더블탭 = 한 단계 뒤로(루트는 v1.4.1 gesturePolicyV3 부터 유지/복귀 · 레거시는 종료 확인)
-    if (kind === 'double') return this.handleDoubleTap()
+    if (kind === 'double') {
+      this.markUserIntent()
+      return this.handleDoubleTap()
+    }
 
     // 5) 탭 = 핵심 정방향 행동 1개
     if (kind !== 'tap') return 'ignored'
+    this.markUserIntent()
     if (!this.v141('lockQueueV1') && this.locked) return 'locked'
     // v1.4.1(B1·B8) — 화면 전환 중 탭은 새 화면에 적용하지 않는다. 최대 1건만 화면 세대·TTL 과 함께 보관(화면이 바뀌면 폐기)
     if (this.v141('lockQueueV1') && this.transitionInFlight > 0) {
@@ -5114,16 +5413,22 @@ export class ToiletGlassesPlugin {
     if (listEvent) {
       if (this.view !== 'list') return 'ignored'
       // v1.4.1(K3 screenCommitV2) — 기기에 실제로 그린 커밋된 화면 스냅샷이 목록일 때만, 그 스냅샷에서 시설 ID 로 변환한다
-      const committed = this.v141('screenCommitV2') ? this.committedScreen : null
+      // v1.4.2 — 복구로 스냅샷을 보존한 경우에도 같은 규칙(보이는 화면 = committedScreen 기준 · 인덱스가 아닌 시설 ID 매핑)
+      const committed = this.v141('screenCommitV2') || this.v142('rebuildRecoveryV1') ? this.committedScreen : null
       const shownKind = committed ? committed.kind : this.lastSpec?.kind
-      if (shownKind !== 'list') return 'ignored'
+      if (shownKind !== 'list') {
+        if (this.v142('rebuildRecoveryV1') && this.displayConfidence !== 'confirmed') this.rh.inputIgnoredRecoveryCount++
+        return 'ignored'
+      }
       // v1.4.1(K3 listSnapshotAtomicV1) — 탭 인덱스는 커밋된 스냅샷(displayedEntries) 에서만 푼다(이전 목록·새 목록 섞임 방지)
       const snapEntries: ReadonlyArray<NearbyFacility<DisplayFacility>> =
-        this.v141('listSnapshotAtomicV1') && committed ? committed.entries : this.displayedEntries
+        (this.v141('listSnapshotAtomicV1') || this.v142('rebuildRecoveryV1')) && committed ? committed.entries : this.displayedEntries
       const idx = resolveListEventIndex(listEvent.currentSelectItemIndex, snapEntries.length)
       if (idx == null) return 'ignored'
       const facilityId = snapEntries[idx]?.facility.id
       if (!facilityId) return 'ignored'
+      // v1.4.2(listStabilityV1) — 목록 행 탭 직후 500ms 정렬 유예 기준 시각
+      this.listTapAt = this.now().getTime()
       // v1.4.1 — 인덱스 → 시설 ID 변환 뒤 검증하고 그 시설 ID 로만 연다(플래그 OFF 에서도 검증 유지)
       const opened = await this.openDetailByFacilityId(facilityId, snapEntries)
       return opened ? 'opened' : 'ignored'
@@ -5266,6 +5571,7 @@ export class ToiletGlassesPlugin {
     if (this.view !== 'loading' || !this.created || this.exitPending) return
     if (!this.lastSpec || this.lastSpec.kind !== 'loading') return
     this.loadingDotFrame = (this.loadingDotFrame + 1) % LOADING_DOTS_FRAMES.length
+    this.renderReason = 'loading'
     void this.requestRender()
   }
 
@@ -5310,9 +5616,43 @@ export class ToiletGlassesPlugin {
   private listSpec(opts: ViewOpts): PageSpec {
     // v0.5.4 BUG-10 — 화면에 그릴 인원 스냅샷(최대 5줄)을 함께 담아 두고, 탭 인덱스도 이 스냅샷으로 푼다
     // v0.9.4 — 절충안 `마지막 위치 기준` 목록: 헤더 옆 배지 + 상태 줄(y=212)을 위해 4줄까지만 보여 준다
+    const stableList = this.v142('listStabilityV1')
+    if (this.v142('staleLayoutStableV1')) {
+      // v1.4.2(staleLayoutStableV1) — 정상·stale 동일 컨테이너·행 수(5줄) · 상태 문구만 기존 텍스트로 갱신
+      //  → stale 진입/해제가 레이아웃 변경(rebuildPageContainer)을 만들지 않는다(textContainerUpgrade 만)
+      //  · 헤더 내용은 stale 이면 `마지막 위치 기준`, 아니면 기본 제목(컨테이너 기하 동일)
+      //  · 힌트 줄 = stale 이면 상태 문구(`위치 다시 잡는 중…` 등)로 내용만 바뀐다(캡처 없음 — G2 계약: 페이지당 이벤트 캡처는 목록 컨테이너 하나뿐)
+      //  · stale 수동 재시도는 OS 메뉴 `새로고침`(refresh → manualStaleRetry)으로 유지된다
+      const stale = this.lastLocationStale
+      const snapshot = this.entries.slice(0, LIST_MAX_ROWS)
+      const v = buildListView(stableList ? this.quantizeListSnapshot(snapshot) : snapshot, opts)
+      const status = stale ? buildLastLocationStatus(this.lang) : null
+      const headerText = stale ? fitLinePx(t(this.langOf(), 'lastLocationBadge'), 560) : v.header
+      const listHintText = status
+        ? fitLinePx(status.text, 560)
+        : this.v141('gesturePolicyV3')
+          ? fitLinePx(t(this.langOf(), 'hintListV3'), 560)
+          : v.hint
+      const texts: TextSpec[] = [
+        { id: CID.listHeader, name: 'listHeader', x: 0, y: 0, w: 576, h: 27, content: headerText, textColor: 4 },
+        { id: CID.listSep, name: 'listSep', x: 0, y: 27, w: 576, h: 27, content: v.separator, textColor: 2 },
+        { id: CID.listHint, name: 'listHint', x: 0, y: 252, w: 576, h: 27, content: listHintText, textColor: 2 },
+      ]
+      return {
+        kind: 'list',
+        listEntries: snapshot,
+        texts,
+        list: {
+          // v0.5.4 UX-06 — LIST_Y 56 → 48: 5줄 끝 y=248, 힌트 y=252 와 4px 간격
+          id: CID.list, name: 'list', x: 0, y: LIST_Y, w: 576, h: v.listHeight,
+          items: v.rows.map((r) => guardText(r, { maxBytes: 120, wrap: false })),
+          borderWidth: 1, borderColor: 8, borderRadius: 6, paddingLength: 4,
+        },
+      }
+    }
     const stale = this.lastLocationStale
     const snapshot = this.entries.slice(0, stale ? LIST_MAX_ROWS - 1 : LIST_MAX_ROWS)
-    const v = buildListView(snapshot, opts)
+    const v = buildListView(stableList ? this.quantizeListSnapshot(snapshot) : snapshot, opts)
     const badge = stale ? buildLastLocationBadge(this.lang) : null
     const status = stale ? buildLastLocationStatus(this.lang) : null
     const texts: TextSpec[] = [
@@ -5679,20 +6019,25 @@ export class ToiletGlassesPlugin {
    * 확인해 이전 화면의 늦은 작업이 새 화면을 덮지 못하게 한다. 전송이 실패하면 lastSpec=null 로
    * 실제 기기 화면과 내부 상태를 끊고 같은 화면을 다시 적용(전체 재구축)한다.
    */
-  async renderPage(): Promise<boolean> {
+  async renderPage(opts: { user?: boolean } = {}): Promise<boolean> {
     if (this.exitPending) {
       // v0.5.4 NEW-05 — 종료 확인 대화상자 동안 SDK 렌더 금지(취소되면 미뤄 둔 렌더를 한 번 보낸다)
       this.pendingRenderAfterExit = true
       return false
     }
-    return this.requestRender()
+    return this.requestRender(opts)
   }
 
   /** 렌더 요청 — 버전(renderEpoch)을 올려 최신 상태로 병합하고, 이 요청 이상의 렌더가 끝나면 resolve 된다 */
-  private requestRender(): Promise<boolean> {
+  private requestRender(opts: { retry?: boolean; user?: boolean } = {}): Promise<boolean> {
     this.renderEpoch++
     const want = this.renderEpoch
     this.renderDirty = true
+    // v1.4.2 — 이 요청의 성격(사용자 의도 · 재시도 타이머)을 세대와 함께 실는다
+    this.pendingRequestUser = opts.user === true || this.userIntentPending
+    this.pendingRequestRetry = opts.retry === true
+    this.userIntentPending = false
+    this.lastRequestReason = opts.retry ? 'retry' : this.renderReason
     const p = new Promise<boolean>((resolve) => this.renderWaiters.push({ epoch: want, resolve }))
     this.kickDrain()
     return p
@@ -5724,19 +6069,133 @@ export class ToiletGlassesPlugin {
     this.imageTimer = t
   }
 
-  /** rebuild·textContainerUpgrade 실패 뒤 한 번 더 같은 화면을 적용할 기회를 준다(전체 재구축) */
+  // ------------------------------------------------------------------------- v1.4.2 유한 지수 백오프 · 복구 게이트
+  private cancelRenderRetryTimer(): void {
+    if (this.renderRetryTimer) clearTimeout(this.renderRetryTimer)
+    this.renderRetryTimer = null
+  }
+
+  /** v1.4.2 — 사용자 의도 표시(새 입력이 실패한 이전 전환 의도를 대체·복구 게이트를 우회해 즉시 반영) */
+  private markUserIntent(): void {
+    this.pendingIntent = null
+    this.userIntentPending = true
+    this.renderReason = 'user'
+  }
+
+  /** v1.4.2 — 복구 게이트: 백오프·중단·SDK 무응답 중에는 자동 renderDirty(위치·로딩 점·이미지 배지)가 우회하지 못한다 */
+  private isRenderGateBlocked(): boolean {
+    if (!this.v142('rebuildRecoveryV1')) return false
+    if (this.sdkOpTimedOut) return true
+    if (this.recoveryState === 'backoff' || this.recoveryState === 'suspended') {
+      return !(this.pendingRequestUser || this.pendingRequestRetry)
+    }
+    return false
+  }
+
+  /** v1.4.2 — 사용자 의도·수동 새로고침·유효 resume·재시도 타이머로 게이트 통과 시 자동 복구 예산을 새로 연다 */
+  private resumeRecoveryCounters(): void {
+    this.cancelRenderRetryTimer()
+    this.recoveryGeneration++
+    this.renderRetryCount = 0
+    this.firstFailureAt = 0
+    this.rh.renderRetryCount = 0
+  }
+
+  /**
+   * rebuild·textContainerUpgrade 실패 뒤 같은 화면을 다시 적용할 기회를 준다.
+   * v1.4.2(renderBackoffV1): 300→600→1,200→2,400→4,800ms · 최대 추가 5회(총 6회 시도) · 예산 20초.
+   *  · 성공 시 commitAppliedScreen 이 타이머를 즉시 취소하고 연속 실패를 초기화한다.
+   *  · 상한·예산 도달 시 자동 재시도 중단(suspended) — 수동 새로고침·유효 resume·새 사용자 의도에서 재개.
+   *  · OFF(롤백)에서도 무한 재시도 금지 — 300ms 고정 재시도에 최소 안전 상한(20회·30초)을 둔다.
+   */
   private scheduleRenderRetry(): void {
-    if (this.renderRetryTimer) return
+    if (this.stopped || this.exitPending) return
+    const rh = this.rh
+    const nowMs = this.now().getTime()
+    const recoveryOn = this.v142('rebuildRecoveryV1')
+    const backoffOn = this.v142('renderBackoffV1')
+    if (this.firstFailureAt === 0) this.firstFailureAt = nowMs
+    this.consecutiveRenderFailures++
+    rh.consecutiveRenderFailures = this.consecutiveRenderFailures
+    const maxRetries = backoffOn ? RENDER_BACKOFF_MAX_RETRIES : RENDER_RETRY_LEGACY_MAX_RETRIES
+    const budget = backoffOn ? RENDER_RECOVERY_BUDGET_MS : RENDER_RETRY_LEGACY_BUDGET_MS
+    if (this.renderRetryCount >= maxRetries || nowMs - this.firstFailureAt > budget) {
+      this.recoveryState = 'suspended'
+      rh.recoveryState = 'suspended'
+      rh.renderRetryCount = this.renderRetryCount
+      this.publishDiag()
+      return
+    }
+    const delay = backoffOn
+      ? RENDER_BACKOFF_MS[Math.min(this.renderRetryCount, RENDER_BACKOFF_MS.length - 1)]
+      : Math.max(1, RENDER_RETRY_LEGACY_DELAY_MS)
+    this.renderRetryCount++
+    rh.renderRetryCount = this.renderRetryCount
+    this.recoveryState = 'backoff'
+    rh.recoveryState = 'backoff'
+    rh.displayConfidence = this.displayConfidence
+    const gen = this.recoveryGeneration
+    this.cancelRenderRetryTimer()
+    this.publishDiag()
     const t = setTimeout(() => {
       this.renderRetryTimer = null
+      if (gen !== this.recoveryGeneration) return // 세대 무효화(stop·종료·resume·성공)
+      if (this.stopped) return
       if (this.exitPending) {
         this.pendingRenderAfterExit = true
         return
       }
-      void this.requestRender()
-    }, Math.max(1, this.renderRetryDelayMs))
+      this.recoveryState = recoveryOn ? 'applying' : 'idle'
+      this.rh.recoveryState = this.recoveryState
+      this.renderReason = 'retry'
+      if (recoveryOn && this.pendingIntent) {
+        // 실패한 전환 의도의 재적용(롤백해 둔 논리 view 를 다시 목표 화면으로)
+        this.applyPendingIntent()
+        return
+      }
+      void this.requestRender({ retry: true })
+    }, Math.max(1, delay))
     ;(t as unknown as { unref?: () => void }).unref?.()
     this.renderRetryTimer = t
+  }
+
+  /** v1.4.2 — 실패한 전환 의도 재적용(백오프 타이머에서 호출). 다시 실패하면 applySpecForEpoch 가 같은 의도를 다시 보존한다 */
+  private applyPendingIntent(): void {
+    const it = this.pendingIntent
+    if (!it) {
+      void this.requestRender({ retry: true })
+      return
+    }
+    this.pendingIntent = null
+    if (it.kind === 'detail') {
+      if (it.facilityId) {
+        const e =
+          this.committedScreen?.entries.find((x) => x.facility.id === it.facilityId) ??
+          this.entries.find((x) => x.facility.id === it.facilityId) ??
+          null
+        if (e) {
+          void this.openDetailEntry(e)
+          return
+        }
+      }
+      if (this.view === 'move') {
+        void this.goBack()
+        return
+      }
+      void this.requestRender({ retry: true })
+      return
+    }
+    if (it.kind === 'move') {
+      void this.openMove()
+      return
+    }
+    if (it.kind === 'list') {
+      if (this.view === 'detail' || this.view === 'move') {
+        void this.goBack()
+        return
+      }
+    }
+    void this.requestRender({ retry: true })
   }
 
   /**
@@ -5750,8 +6209,20 @@ export class ToiletGlassesPlugin {
     try {
       while (!this.exitPending) {
         if (this.renderDirty) {
+          // v1.4.2 — 복구 게이트: 백오프·중단·SDK 무응답 중에는 자동 dirty 요청이 우회하지 못한다(renderDirty 유지)
+          if (this.isRenderGateBlocked()) break
           this.renderDirty = false
           const epoch = this.renderEpoch
+          const userReq = this.pendingRequestUser
+          const retryReq = this.pendingRequestRetry
+          this.pendingRequestUser = false
+          this.pendingRequestRetry = false
+          if (this.v142('rebuildRecoveryV1') && (this.recoveryState === 'backoff' || this.recoveryState === 'suspended')) {
+            // 사용자 의도·수동 새로고침·유효 resume·재시도 타이머로 게이트 통과 → 자동 복구 예산 새로 열기
+            if (userReq || retryReq) this.resumeRecoveryCounters()
+            this.recoveryState = 'applying'
+            this.rh.recoveryState = 'applying'
+          }
           let ok = false
           try {
             ok = await this.applySpecForEpoch(epoch)
@@ -5777,8 +6248,8 @@ export class ToiletGlassesPlugin {
       }
     } finally {
       this.sdkBusy = false
-      // 루프를 빠져나온 직후 새 렌더 요청이 들어온 경우만 이어서 처리한다
-      if (!this.exitPending && this.renderDirty) this.kickDrain()
+      // 루프를 빠져나온 직후 새 렌더 요청이 들어온 경우만 이어서 처리한다(복구 게이트에 막히면 타이머가 깨운다)
+      if (!this.exitPending && this.renderDirty && !this.isRenderGateBlocked()) this.kickDrain()
     }
   }
 
@@ -6002,7 +6473,10 @@ export class ToiletGlassesPlugin {
           this.lastSentRendererKind = task.rendererKind
           this.lastSentRendererPageEpoch = task.epoch ?? this.pageEpoch
           if (this.v141('badgeActualFrameV1') && (prevKind !== this.lastSentRendererKind || prevEpoch !== this.lastSentRendererPageEpoch)) {
-            if (this.view === 'move' && !this.exitPending) void this.renderPage()
+            if (this.view === 'move' && !this.exitPending) {
+              this.renderReason = 'imageBadge'
+              void this.renderPage()
+            }
           }
         }
       }
@@ -6022,19 +6496,129 @@ export class ToiletGlassesPlugin {
     }
   }
 
+  /**
+   * v1.4.2 — rebuildPageContainer 호출 + 결과 분류. 성공은 `true` 하나뿐(비불리언 반환은 계약 위반 → 실패 집계).
+   *  · renderWatchdogV1: Promise.race 타임아웃은 **장애 감지 전용** — rebuildTimeoutCount 증가·복구 상태 중단 표시만 한다.
+   *  · 원 Promise 가 끝나기 전에는 이 함수가 반환하지 않으므로 sdkBusy 가 유지되고 중복 rebuild 는 불가능하다.
+   */
+  private async callRebuildWithWatchdog(page: ReturnType<typeof toSdkPage>): Promise<{ kind: 'ok' | 'false' | 'exception' | 'invalid'; raw?: unknown }> {
+    const watchdogOn = this.v142('renderWatchdogV1')
+    let timedOut = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const op = this.bridge.rebuildPageContainer(new RebuildPageContainer(toPagePayload(page)))
+    if (watchdogOn) {
+      timer = setTimeout(() => {
+        timer = null
+        timedOut = true
+        this.rh.rebuildTimeoutCount++
+        this.sdkOpTimedOut = true
+        this.recoveryState = 'suspended'
+        this.rh.recoveryState = 'suspended'
+        this.publishDiag()
+      }, RENDER_WATCHDOG_TIMEOUT_MS)
+      ;(timer as unknown as { unref?: () => void }).unref?.()
+      this.watchdogTimer = timer
+    }
+    try {
+      const raw: unknown = await op
+      if (timedOut) this.sdkOpTimedOut = false
+      if (raw === true) return { kind: 'ok', raw }
+      if (raw === false) return { kind: 'false', raw }
+      return { kind: 'invalid', raw }
+    } catch (e) {
+      if (timedOut) this.sdkOpTimedOut = false
+      return { kind: 'exception', raw: e }
+    } finally {
+      if (timer) clearTimeout(timer)
+      if (this.watchdogTimer === timer) this.watchdogTimer = null
+    }
+  }
+
+  /**
+   * v1.4.2 — 화면 적용 실패 공통 처리(rebuild · textContainerUpgrade).
+   *  · rebuildRecoveryV1 ON: lastSpec(diff 기준)만 무효화 · committedScreen 보존 · displayConfidence uncertain ·
+   *    전환 실패(list→detail/move 등)면 논리 view 를 표시 화면으로 롤백하고 실패 의도를 pendingIntent 에 보존한다.
+   *  · OFF(v1.4.1 롤백): lastSpec·committedScreen 둘 다 폐기.
+   *  · 두 경우 모두 유한 재시도(백오프 또는 300ms 고정 + 안전 상한)를 예약한다.
+   */
+  private onApplyFailed(spec: PageSpec, failureKind: RenderFailureKind): void {
+    const rh = this.rh
+    const fromKind = this.committedScreen?.kind ?? null
+    rh.lastFailedFromKind = fromKind
+    rh.lastFailedToKind = spec.kind
+    rh.lastRenderFailureKind = failureKind
+    if (this.v142('rebuildRecoveryV1')) {
+      this.invalidateDiffBase()
+      this.markDisplayUncertain()
+      this.handleFailedIntentRollback(spec, fromKind)
+    } else {
+      this.lastSpec = null
+      this.committedScreen = null
+      this.displayConfidence = 'unavailable'
+    }
+    this.pushedImageKeys.clear()
+    this.pendingImages.clear()
+    this.stopLoadingDots()
+    this.scheduleRenderRetry()
+  }
+
+  /**
+   * v1.4.2 — 전환이 실패했을 때만 논리 view 를 기기에 남아 있는 화면(committedScreen.kind)으로 되돌린다.
+   *  · 목록→목록·상세→상세 같은 갱신 실패: 논리 상태는 표시 화면과 같다 → 의도 보존 불필요(재시도가 현재 상태를 다시 적용).
+   *  · 시작 로딩·안내 화면(message)에서의 실패: 롤백하지 않는다(재시도가 현재 의도를 그대로 재적용).
+   *  · 실패한 전환 의도(facilityId 포함)는 pendingIntent 에 보존 — 새 사용자 입력이 오면 폐기된다.
+   */
+  private handleFailedIntentRollback(spec: PageSpec, fromKind: PageSpec['kind'] | null): void {
+    const toKind = spec.kind
+    if (fromKind === toKind || fromKind == null) return
+    if (fromKind !== 'list' && fromKind !== 'detail' && fromKind !== 'move') return
+    const intentFacility = toKind === 'detail' || toKind === 'move' ? this.selectedId : null
+    this.pendingIntent = { kind: toKind, facilityId: intentFacility, at: this.now().getTime() }
+    this.rollbackLogicalViewTo(fromKind)
+  }
+
+  /** v1.4.2 — 논리 view·선택 시설·이동 세션 부수 효과를 마지막 성공 확인 화면 기준으로 되돌린다 */
+  private rollbackLogicalViewTo(fromKind: 'list' | 'detail' | 'move'): void {
+    const prev = this.lastGoodIntent
+    if (this.view === 'move' && fromKind !== 'move') {
+      // 이동 화면 진입·전환 실패 — 위치 세션·경로 요청·스냅샷 등 이동 부수 효과 취소
+      this.source.stopSession()
+      this.switchConfirm = null
+      this.urgentSketchPending = false
+      this.syncNavigationActivity()
+    }
+    if (fromKind === 'list' || fromKind === 'detail') {
+      if (prev) {
+        this.selectedId = prev.selectedId
+        this.selectedFacility = prev.selectedFacility
+      }
+    }
+    if (fromKind === 'list') {
+      this.navSnapshot = null
+      this.engine.resetTrip('straight')
+    }
+    this.view = fromKind
+  }
+
   /** 한 렌더 요청을 직렬로 적용한다 — 호출 직전마다 화면 세대(pageEpoch)를 확인한다 */
   private async applySpecForEpoch(epoch: number): Promise<boolean> {
     const spec = this.buildSpec()
     const page = toSdkPage(spec)
     if (epoch !== this.renderEpoch) return false
+    const rh = this.rh
+    rh.lastRenderReason = this.lastRequestReason
+    const recoveryOn = this.v142('rebuildRecoveryV1')
     // v0.9.3 — 사용자 조작(탭 보기 전환) 직후의 이번 렌더 1회만 글자 Fast 티어 보류를 우회한다(single-shot)
     // v1.1.0 — 임계 상태(BACKGROUND_RISK·RECOVERING) 글자는 Fast 티어(600ms) 보류를 건너뛰고 바로 보낸다
-    const userAction = this.userActionRender || this.criticalRender
+    // v1.4.2 — 사용자 의도(수동 새로고침·전환 재시도 등)도 즉시 반영한다
+    const userAction = this.userActionRender || this.criticalRender || (recoveryOn && this.userIntentPending)
     this.userActionRender = false
     this.criticalRender = false
+    if (recoveryOn) this.userIntentPending = false
     if (!this.created) {
       const ok = await this.createStartUpPage(page)
       if (!ok) return false
+      rh.startupSuccessCount++
       this.noteBleSendOk()
       this.pushedImageKeys.clear()
       this.commitAppliedScreen(spec)
@@ -6046,23 +6630,29 @@ export class ToiletGlassesPlugin {
     const listChanged = JSON.stringify(prev?.list?.items ?? null) !== JSON.stringify(spec.list?.items ?? null)
     if (layoutChanged || listChanged) {
       if (epoch !== this.renderEpoch) return false
-      let rebuilt: boolean | undefined
-      try {
-        rebuilt = await this.bridge.rebuildPageContainer(new RebuildPageContainer(toPagePayload(page)))
-      } catch (e) {
-        this.recordError('rebuildPageContainer', e)
-        rebuilt = false
-      }
-      if (rebuilt === false) {
-        // v0.5.4 NEW-07 — 실패를 성공으로 기록하지 않는다: lastSpec=null → 다음 적용은 전체 재구축
-        this.recordError('rebuildPageContainer', 'false 반환')
-        this.clearAppliedScreen()
-        this.pushedImageKeys.clear()
-        this.pendingImages.clear()
-        this.stopLoadingDots()
-        this.scheduleRenderRetry()
+      rh.rebuildAttemptCount++
+      const result = await this.callRebuildWithWatchdog(page)
+      if (result.kind !== 'ok') {
+        // v1.4.2 — 엄격한 반환값 검증(안전 불변조건 · 롤백 플래그 OFF 에서도 유지): true 만 성공, false/예외/비불리언은 실패
+        let failureKind: RenderFailureKind
+        if (result.kind === 'false') {
+          rh.rebuildFalseCount++
+          this.recordError('rebuildPageContainer', 'false 반환')
+          failureKind = 'false'
+        } else if (result.kind === 'invalid') {
+          rh.rebuildInvalidReturnCount++
+          const desc = result.raw === undefined ? 'undefined' : result.raw === null ? 'null' : typeof result.raw
+          this.recordError('rebuildPageContainer', `비불리언 반환(${desc})`)
+          failureKind = 'invalid'
+        } else {
+          rh.rebuildExceptionCount++
+          this.recordError('rebuildPageContainer', result.raw)
+          failureKind = 'exception'
+        }
+        this.onApplyFailed(spec, failureKind)
         return false
       }
+      rh.rebuildSuccessCount++
       // 기기에 새 레이아웃이 적용됐다 — 그 사이 화면이 또 바뀌었어도 lastSpec 은 실제 기기 상태로 기록한다
       this.noteBleSendOk()
       this.pushedImageKeys.clear()
@@ -6095,7 +6685,8 @@ export class ToiletGlassesPlugin {
         prev.pageEpoch = spec.pageEpoch
         prev.menu = spec.menu
         this.commitAppliedScreen(prev)
-        this.afterSpecApplied(spec)
+        rh.fastDeferredCount++
+        this.afterSpecApplied(spec, prev)
         return true
       }
       if (changed.length > 0) this.scheduler.markFastSent(nowMs)
@@ -6104,34 +6695,54 @@ export class ToiletGlassesPlugin {
         const old = prev.texts.find((o) => o.id === tx.id)
         if (epoch !== this.renderEpoch) {
           // 일부만 바뀐 기기 화면을 신뢰할 수 없다 → 다음 적용을 전체 재구축으로
-          this.clearAppliedScreen()
+          if (recoveryOn) {
+            this.invalidateDiffBase()
+            this.markDisplayUncertain()
+          } else {
+            this.clearAppliedScreen()
+          }
           this.pushedImageKeys.clear()
           return false
         }
-        let upgraded: boolean | undefined
+        rh.textUpgradeAttemptCount++
+        let upgradeKind: 'ok' | 'false' | 'exception' | 'invalid'
         try {
-          upgraded = await this.bridge.textContainerUpgrade(
+          const upgraded: unknown = await this.bridge.textContainerUpgrade(
             new TextContainerUpgrade({ containerID: tx.id, containerName: tx.name, content: tx.content }),
           )
+          // v1.4.2 — 엄격한 반환값 검증(안전 불변조건): true 만 성공
+          upgradeKind = upgraded === true ? 'ok' : upgraded === false ? 'false' : 'invalid'
         } catch (e) {
+          upgradeKind = 'exception'
           this.recordError('textContainerUpgrade', e)
-          upgraded = false
         }
-        if (upgraded === false) {
-          this.recordError('textContainerUpgrade', `${tx.name} false 반환`)
-          this.clearAppliedScreen()
-          this.pushedImageKeys.clear()
-          this.pendingImages.clear()
-          this.scheduleRenderRetry()
+        if (upgradeKind !== 'ok') {
+          let failureKind: RenderFailureKind
+          if (upgradeKind === 'false') {
+            rh.textUpgradeFalseCount++
+            this.recordError('textContainerUpgrade', `${tx.name} false 반환`)
+            failureKind = 'textFalse'
+          } else if (upgradeKind === 'invalid') {
+            rh.textUpgradeInvalidReturnCount++
+            this.recordError('textContainerUpgrade', `${tx.name} 비불리언 반환`)
+            failureKind = 'textInvalid'
+          } else {
+            rh.textUpgradeExceptionCount++
+            failureKind = 'textException'
+          }
+          this.onApplyFailed(spec, failureKind)
           return false
         }
+        rh.textUpgradeSuccessCount++
         if (old) old.content = tx.content
         sentTexts++
       }
       // v1.0.0(#9) — BLE 전송 성공 시각 기록(마지막 fix 수신 시각과 분리)
       if (sentTexts > 0) this.noteBleSendOk()
       if (epoch !== this.renderEpoch) {
-        this.clearAppliedScreen()
+        // 보낸 텍스트는 기기에 반영됐다(prev.texts 도 이미 갱신) — diff 기준은 유지하고 다음 요청이 이어서 적용
+        if (recoveryOn) this.markDisplayUncertain()
+        else this.clearAppliedScreen()
         this.pushedImageKeys.clear()
         return false
       }
@@ -6139,7 +6750,7 @@ export class ToiletGlassesPlugin {
       prev.pageEpoch = spec.pageEpoch
       prev.menu = spec.menu
       this.commitAppliedScreen(prev)
-      this.afterSpecApplied(spec)
+      this.afterSpecApplied(spec, prev)
       return true
     }
     this.commitAppliedScreen(spec)
@@ -6188,7 +6799,7 @@ export class ToiletGlassesPlugin {
   }
 
   /** 적용 성공 뒤 — 로딩 점·이미지 대기열·진단 갱신(화면 스냅샷 커밋은 commitAppliedScreen 이 먼저 한다) */
-  private afterSpecApplied(spec: PageSpec): void {
+  private afterSpecApplied(spec: PageSpec, appliedSpec?: PageSpec): void {
     // v1.4.1(K3) — 스냅샷 커밋을 쓰지 않는 rollback 경로에서만 옛 displayedEntries 갱신을 유지한다
     if (!this.v141('screenCommitV2') && spec.kind === 'list') this.displayedEntries = spec.listEntries ?? []
     if (spec.kind === 'loading' && this.created) this.startLoadingDots()
@@ -6198,7 +6809,17 @@ export class ToiletGlassesPlugin {
     if (loc) this.lastRenderedLoc = { lat: loc.latitude, lon: loc.longitude, heading: this.currentHeading() }
     this.diag.renderCount++
     this.diag.view = this.view
-    this.diag.glassesSummary = summarizeSpec(spec)
+    // v1.4.2(diagCountersV1) — Fast 티어 보류 경로는 기기에 prev 가 남아 있다 → 표시 요약은 committedScreen(실제 표시) 기준
+    const summarySpec = this.diagCountersOn() && this.committedScreen ? this.committedScreen.spec : appliedSpec ?? spec
+    this.diag.glassesSummary = summarizeSpec(summarySpec)
+    // v1.4.2(listStabilityV1) — 목록이 실제로 적용된 시각·억제 해제(자동 갱신 최소 간격 기준)
+    if (spec.kind === 'list') {
+      this.listLastAutoRefreshAt = this.now().getTime()
+      this.listSuppressSince = 0
+      this.listForceRefresh = false
+    }
+    this.rh.displayConfidence = this.displayConfidence
+    this.rh.recoveryState = this.recoveryState
     this.publishDiag()
   }
 

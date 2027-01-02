@@ -52,6 +52,19 @@ export interface DiagText {
   // ── 안경 화면
   glassesStartupFail: string
   glassesOk(view: string, summary: string, renderCount: number): string
+  /** v1.4.2(diagCountersV1) — 실제 전송+보류 합산 renderCount 를 `화면 적용 집계`로 정정한 문구 */
+  glassesOkApplied(view: string, summary: string, n: number): string
+  /** v1.4.2(diagCountersV1) — 하단 상세(화면 적용·복구) 라벨·문구 5개 국어 */
+  runtimeLabel: string
+  recoveryPhaseLabel(state: string): string
+  confidenceLabel(c: string): string
+  failureKindLabel(k: string | null): string
+  renderReasonLabel(r: string | null): string
+  rhApplyLine(startup: number, attempt: number, ok: number, wrong: number, exc: number, invalid: number, timeout: number): string
+  rhTextLine(attempt: number, ok: number, wrong: number, exc: number): string
+  rhOtherLine(fastDeferred: number, suppressed: number, staleIn: number, staleOut: number): string
+  rhRecoveryLine(retry: number, consecutive: number, state: string, confidence: string): string
+  rhLastFailLine(from: string, to: string, failure: string, reason: string): string
   // ── 이벤트
   eventsPending: string
   eventsOk(count: number, last: string): string
@@ -152,6 +165,22 @@ const KO: DiagText = {
   dataNoLocation: '위치가 없어 데이터를 요청하지 않았습니다',
   glassesStartupFail: '시작 화면 생성에 실패해 안경에 그리지 못했습니다',
   glassesOk: (view, summary, n) => `${view}${summary} · 화면 전송 ${n}회`,
+  glassesOkApplied: (view, summary, n) => `${view}${summary} · 화면 적용 집계 ${n}회`,
+  runtimeLabel: '화면 적용·복구',
+  recoveryPhaseLabel: (st) => (st === 'idle' ? '정상' : st === 'backoff' ? '재시도 중' : st === 'applying' ? '화면 복구 중' : st === 'suspended' ? '자동 복구 중단' : st),
+  confidenceLabel: (c) => (c === 'confirmed' ? '확인됨' : c === 'uncertain' ? '불확실' : c === 'unavailable' ? '없음' : c),
+  failureKindLabel: (k) =>
+    k === 'false' ? 'false 반환' : k === 'exception' ? '예외' : k === 'invalid' ? '비정상 반환' : k === 'timeout' ? '무응답 감지' : k === 'textFalse' ? '텍스트 false' : k === 'textException' ? '텍스트 예외' : k === 'textInvalid' ? '텍스트 비정상 반환' : '없음',
+  renderReasonLabel: (r) =>
+    r === 'location' ? '위치' : r === 'stale' ? '위치 끊김' : r === 'loading' ? '로딩' : r === 'user' ? '사용자' : r === 'resume' ? '복귀' : r === 'retry' ? '재시도' : r === 'imageBadge' ? '이미지 배지' : '-',
+  rhApplyLine: (startup, attempt, ok, wrong, exc, invalid, timeout) =>
+    `시작 화면 성공 ${startup}회 · rebuild 시도 ${attempt} / 성공 ${ok} / false ${wrong} / 예외 ${exc} / 비정상 반환 ${invalid} / 무응답 ${timeout}`,
+  rhTextLine: (attempt, ok, wrong, exc) => `텍스트 갱신 시도 ${attempt} / 성공 ${ok} / false ${wrong} / 예외 ${exc}`,
+  rhOtherLine: (fastDeferred, suppressed, staleIn, staleOut) =>
+    `Fast 보류 ${fastDeferred}회 · 목록 갱신 억제 ${suppressed}회 · stale 진입 ${staleIn} / 해제 ${staleOut}`,
+  rhRecoveryLine: (retry, consecutive, state, confidence) =>
+    `복구 재시도 ${retry}회 · 연속 실패 ${consecutive}회 · 복구 상태 ${state} · 표시 신뢰도 ${confidence}`,
+  rhLastFailLine: (from, to, failure, reason) => `마지막 실패: ${from}→${to} / ${failure} · 사유 ${reason}`,
   eventsPending: '아직 없음 (안경 탭 · 더블탭을 기다리는 중)',
   eventsOk: (n, last) => `${n}회 수신 · 마지막: ${last}`,
   lastUnknown: '알 수 없음',
@@ -255,6 +284,22 @@ const EN: DiagText = {
   dataNoLocation: 'No location — data was not requested',
   glassesStartupFail: 'Start screen creation failed — nothing was drawn on the glasses',
   glassesOk: (view, summary, n) => `${view}${summary} · ${n} screen sends`,
+  glassesOkApplied: (view, summary, n) => `${view}${summary} · ${n} screen apply events`,
+  runtimeLabel: 'Screen apply & recovery',
+  recoveryPhaseLabel: (st) => (st === 'idle' ? 'Normal' : st === 'backoff' ? 'Retrying' : st === 'applying' ? 'Screen recovery' : st === 'suspended' ? 'Auto-recovery paused' : st),
+  confidenceLabel: (c) => (c === 'confirmed' ? 'Confirmed' : c === 'uncertain' ? 'Uncertain' : c === 'unavailable' ? 'Unavailable' : c),
+  failureKindLabel: (k) =>
+    k === 'false' ? 'false return' : k === 'exception' ? 'exception' : k === 'invalid' ? 'invalid return' : k === 'timeout' ? 'no response' : k === 'textFalse' ? 'text false' : k === 'textException' ? 'text exception' : k === 'textInvalid' ? 'text invalid return' : 'None',
+  renderReasonLabel: (r) =>
+    r === 'location' ? 'location' : r === 'stale' ? 'stale fix' : r === 'loading' ? 'loading' : r === 'user' ? 'user' : r === 'resume' ? 'resume' : r === 'retry' ? 'retry' : r === 'imageBadge' ? 'image badge' : '-',
+  rhApplyLine: (startup, attempt, ok, wrong, exc, invalid, timeout) =>
+    `Startup OK ${startup} · rebuild attempts ${attempt} / ok ${ok} / false ${wrong} / exception ${exc} / invalid ${invalid} / timeout ${timeout}`,
+  rhTextLine: (attempt, ok, wrong, exc) => `Text upgrades attempts ${attempt} / ok ${ok} / false ${wrong} / exception ${exc}`,
+  rhOtherLine: (fastDeferred, suppressed, staleIn, staleOut) =>
+    `Fast deferred ${fastDeferred} · list updates suppressed ${suppressed} · stale enter ${staleIn} / exit ${staleOut}`,
+  rhRecoveryLine: (retry, consecutive, state, confidence) =>
+    `Recovery retries ${retry} · consecutive failures ${consecutive} · recovery ${state} · display ${confidence}`,
+  rhLastFailLine: (from, to, failure, reason) => `Last failure: ${from}→${to} / ${failure} · reason ${reason}`,
   eventsPending: 'None yet (waiting for a glasses tap · double-tap)',
   eventsOk: (n, last) => `${n} received · last: ${last}`,
   lastUnknown: 'unknown',
@@ -358,6 +403,22 @@ const JA: DiagText = {
   dataNoLocation: '位置がないためデータを要求しませんでした',
   glassesStartupFail: '開始画面の作成に失敗しグラスに描画できませんでした',
   glassesOk: (view, summary, n) => `${view}${summary} · 画面送信 ${n}回`,
+  glassesOkApplied: (view, summary, n) => `${view}${summary} · 画面適用 集計 ${n}回`,
+  runtimeLabel: '画面適用・復旧',
+  recoveryPhaseLabel: (st) => (st === 'idle' ? '正常' : st === 'backoff' ? '再試行中' : st === 'applying' ? '画面の復旧' : st === 'suspended' ? '自動復旧を停止' : st),
+  confidenceLabel: (c) => (c === 'confirmed' ? '確認済み' : c === 'uncertain' ? '不確実' : c === 'unavailable' ? 'なし' : c),
+  failureKindLabel: (k) =>
+    k === 'false' ? 'false 返却' : k === 'exception' ? '例外' : k === 'invalid' ? '不正な返却' : k === 'timeout' ? '応答なし' : k === 'textFalse' ? 'テキスト false' : k === 'textException' ? 'テキスト例外' : k === 'textInvalid' ? 'テキスト不正返却' : 'なし',
+  renderReasonLabel: (r) =>
+    r === 'location' ? '位置' : r === 'stale' ? '位置途絶' : r === 'loading' ? '読み込み' : r === 'user' ? 'ユーザー' : r === 'resume' ? '復帰' : r === 'retry' ? '再試行' : r === 'imageBadge' ? '画像バッジ' : '-',
+  rhApplyLine: (startup, attempt, ok, wrong, exc, invalid, timeout) =>
+    `開始画面 成功 ${startup}回 · rebuild 試行 ${attempt} / 成功 ${ok} / false ${wrong} / 例外 ${exc} / 不正返却 ${invalid} / 無応答 ${timeout}`,
+  rhTextLine: (attempt, ok, wrong, exc) => `テキスト更新 試行 ${attempt} / 成功 ${ok} / false ${wrong} / 例外 ${exc}`,
+  rhOtherLine: (fastDeferred, suppressed, staleIn, staleOut) =>
+    `Fast 保留 ${fastDeferred}回 · リスト更新抑制 ${suppressed}回 · stale 進入 ${staleIn} / 解除 ${staleOut}`,
+  rhRecoveryLine: (retry, consecutive, state, confidence) =>
+    `復旧再試行 ${retry}回 · 連続失敗 ${consecutive}回 · 復旧状態 ${state} · 表示信頼度 ${confidence}`,
+  rhLastFailLine: (from, to, failure, reason) => `最後の失敗: ${from}→${to} / ${failure} · 理由 ${reason}`,
   eventsPending: 'まだなし（グラスのタップ・ダブルタップ待ち）',
   eventsOk: (n, last) => `${n}回受信 · 最後: ${last}`,
   lastUnknown: '不明',
@@ -462,6 +523,22 @@ const ZH_HANS: DiagText = {
   dataNoLocation: '没有位置，未请求数据',
   glassesStartupFail: '启动画面创建失败，无法在眼镜上显示',
   glassesOk: (view, summary, n) => `${view}${summary} · 画面发送 ${n}次`,
+  glassesOkApplied: (view, summary, n) => `${view}${summary} · 屏幕应用计数 ${n}次`,
+  runtimeLabel: '屏幕应用与恢复',
+  recoveryPhaseLabel: (st) => (st === 'idle' ? '正常' : st === 'backoff' ? '正在重试' : st === 'applying' ? '屏幕恢复' : st === 'suspended' ? '自动恢复已暂停' : st),
+  confidenceLabel: (c) => (c === 'confirmed' ? '已确认' : c === 'uncertain' ? '不确定' : c === 'unavailable' ? '无' : c),
+  failureKindLabel: (k) =>
+    k === 'false' ? 'false 返回' : k === 'exception' ? '异常' : k === 'invalid' ? '异常返回' : k === 'timeout' ? '无响应' : k === 'textFalse' ? '文本 false' : k === 'textException' ? '文本异常' : k === 'textInvalid' ? '文本异常返回' : '无',
+  renderReasonLabel: (r) =>
+    r === 'location' ? '位置' : r === 'stale' ? '位置中断' : r === 'loading' ? '加载' : r === 'user' ? '用户' : r === 'resume' ? '回到前台' : r === 'retry' ? '重试' : r === 'imageBadge' ? '图像徽标' : '-',
+  rhApplyLine: (startup, attempt, ok, wrong, exc, invalid, timeout) =>
+    `启动画面成功 ${startup}次 · rebuild 尝试 ${attempt} / 成功 ${ok} / false ${wrong} / 异常 ${exc} / 异常返回 ${invalid} / 无响应 ${timeout}`,
+  rhTextLine: (attempt, ok, wrong, exc) => `文本更新 尝试 ${attempt} / 成功 ${ok} / false ${wrong} / 异常 ${exc}`,
+  rhOtherLine: (fastDeferred, suppressed, staleIn, staleOut) =>
+    `Fast 暂缓 ${fastDeferred}次 · 列表更新抑制 ${suppressed}次 · stale 进入 ${staleIn} / 解除 ${staleOut}`,
+  rhRecoveryLine: (retry, consecutive, state, confidence) =>
+    `恢复重试 ${retry}次 · 连续失败 ${consecutive}次 · 恢复状态 ${state} · 显示可信度 ${confidence}`,
+  rhLastFailLine: (from, to, failure, reason) => `最后失败: ${from}→${to} / ${failure} · 原因 ${reason}`,
   eventsPending: '暂无 (等待眼镜点按 · 双击)',
   eventsOk: (n, last) => `${n}次接收 · 最后: ${last}`,
   lastUnknown: '未知',
@@ -565,6 +642,22 @@ const ZH_HANT: DiagText = {
   dataNoLocation: '沒有位置，未請求資料',
   glassesStartupFail: '啟動畫面建立失敗，無法在眼鏡上顯示',
   glassesOk: (view, summary, n) => `${view}${summary} · 畫面傳送 ${n}次`,
+  glassesOkApplied: (view, summary, n) => `${view}${summary} · 畫面套用計數 ${n}次`,
+  runtimeLabel: '畫面套用與復原',
+  recoveryPhaseLabel: (st) => (st === 'idle' ? '正常' : st === 'backoff' ? '正在重試' : st === 'applying' ? '畫面復原' : st === 'suspended' ? '自動復原已暫停' : st),
+  confidenceLabel: (c) => (c === 'confirmed' ? '已確認' : c === 'uncertain' ? '不確定' : c === 'unavailable' ? '無' : c),
+  failureKindLabel: (k) =>
+    k === 'false' ? 'false 回傳' : k === 'exception' ? '例外' : k === 'invalid' ? '異常回傳' : k === 'timeout' ? '無回應' : k === 'textFalse' ? '文字 false' : k === 'textException' ? '文字例外' : k === 'textInvalid' ? '文字異常回傳' : '無',
+  renderReasonLabel: (r) =>
+    r === 'location' ? '位置' : r === 'stale' ? '位置中斷' : r === 'loading' ? '載入' : r === 'user' ? '使用者' : r === 'resume' ? '回到前景' : r === 'retry' ? '重試' : r === 'imageBadge' ? '圖像徽章' : '-',
+  rhApplyLine: (startup, attempt, ok, wrong, exc, invalid, timeout) =>
+    `啟動畫面成功 ${startup}次 · rebuild 嘗試 ${attempt} / 成功 ${ok} / false ${wrong} / 例外 ${exc} / 異常回傳 ${invalid} / 無回應 ${timeout}`,
+  rhTextLine: (attempt, ok, wrong, exc) => `文字更新 嘗試 ${attempt} / 成功 ${ok} / false ${wrong} / 例外 ${exc}`,
+  rhOtherLine: (fastDeferred, suppressed, staleIn, staleOut) =>
+    `Fast 暫緩 ${fastDeferred}次 · 列表更新抑制 ${suppressed}次 · stale 進入 ${staleIn} / 解除 ${staleOut}`,
+  rhRecoveryLine: (retry, consecutive, state, confidence) =>
+    `復原重試 ${retry}次 · 連續失敗 ${consecutive}次 · 復原狀態 ${state} · 顯示可信度 ${confidence}`,
+  rhLastFailLine: (from, to, failure, reason) => `最後失敗: ${from}→${to} / ${failure} · 原因 ${reason}`,
   eventsPending: '尚無 (等待眼鏡點按 · 雙擊)',
   eventsOk: (n, last) => `${n}次接收 · 最後: ${last}`,
   lastUnknown: '未知',

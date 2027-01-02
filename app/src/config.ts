@@ -385,6 +385,20 @@ export interface FeatureFlags {
   badgeActualFrameV1: boolean
   /** B6 — 정지 후 2~5m 출발 감지 시 재기준·dirty 를 함께 갱신해 첫 프레임 지연 해소. false → v1.4.0 시계만 초기화 */
   departureReanchorV1: boolean
+
+  // ------------------------------------------------------------------ v1.4.2 Beta — rebuild 실패 복구·목록 안정화·진단 확장 마스터 3분할 + 세부 3종
+  /** v1.4.2 마스터 ① — 스냅샷 분리 보존(committedScreen 유지·lastSpec 무효화·displayConfidence·pendingIntent·입력은 보이는 화면 기준·전환 실패 롤백). false → v1.4.1 복구 정책(실패 시 둘 다 폐기) · 안전 불변조건은 유지 */
+  rebuildRecoveryV1: boolean
+  /** v1.4.2 마스터 ② — 목록 전용 안정화(거리 양자화·적응형 이동 임계·최소 간격·최대 보류·안정 정렬·탭 유예 500ms). false → v1.4.1 목록 정책(8m·1m 표기·즉시 정렬) · 이동 화면 8m 정책은 항상 유지 */
+  listStabilityV1: boolean
+  /** v1.4.2 마스터 ③ — 진단 확장(renderHealth 카운터·하단 상세·`화면 적용 집계` 문구·Fast 보류 glassesSummary 정정). false → v1.4.1 표시 */
+  diagCountersV1: boolean
+  /** 세부 — 지수 백오프·상한·예산(300→600→1,200→2,400→4,800ms · 최대 추가 5회 · 총 6회 · 예산 20초) + drainSdkQueue 복구 게이트. false → 300ms 고정 재시도(안전 상한 유지) */
+  renderBackoffV1: boolean
+  /** 세부 — 무응답 감지 워치독(rebuildPageContainer 5초). 장애 감지 전용(원 Promise 종료 전 sdkBusy 해제·중복 rebuild 금지). false → 타임아웃 감지 없음 */
+  renderWatchdogV1: boolean
+  /** 세부 — stale 레이아웃 안정화(정상·stale 동일 컨테이너·행 수 → 상태 문구만 텍스트 갱신 · stale 30초 진입 유지). false → v1.4.1 배지·상태 줄·4행 레이아웃 */
+  staleLayoutStableV1: boolean
 }
 export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   largeArrow: true,
@@ -470,6 +484,13 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   initWatchdogV1: true,
   badgeActualFrameV1: true,
   departureReanchorV1: true,
+  // v1.4.2 rebuild 복구·목록 안정화·진단 확장 — 기본 ON(마스터 3분할 + 세부 3종)
+  rebuildRecoveryV1: true,
+  listStabilityV1: true,
+  diagCountersV1: true,
+  renderBackoffV1: true,
+  renderWatchdogV1: true,
+  staleLayoutStableV1: true,
 }
 
 /** Arrival thresholds — never claims "at the entrance"; shows "Arrived · look around" */
@@ -481,7 +502,7 @@ export const NEARBY_SEARCH_RADIUS_M = 1500
 export const EXPANDED_SEARCH_RADIUS_M = 5000
 
 /** App version shown on the phone diagnostic page (matches app.json / package.json). */
-export const APP_VERSION = '1.4.1'
+export const APP_VERSION = '1.4.2'
 
 /** v0.5.4 UX-07 — `주변에 없음` 화면에서 자동 재검색: 마지막 검색 위치에서 이만큼 이동하고 이 시간이 지나면 1회 */
 export const NO_NEARBY_RESEARCH_MOVE_M = 100
@@ -1269,3 +1290,42 @@ export const SKETCH_FRAME_CACHE_SCOPE = 'tripFacilityEpoch' as const
 
 // --------------------------------------------------------------------------- K1 한글 라벨 글리프 — v1.4.0 롤백 시 허용하던 한글 14자
 export const LEGACY_KO_LABEL_GLYPHS = '길대동로면문번서앙역전중천화' as const
+
+// =========================================================================== v1.4.2 Beta — rebuild 실패 복구·목록 안정화·진단 확장
+// --------------------------------------------------------------------------- renderBackoffV1 — 유한 지수 백오프·상한·예산
+/** 재시도 지연(ms) — 1차 300 → 600 → 1,200 → 2,400 → 4,800. 최초 호출 포함 최대 6회 시도, 누적 대기 9.3초 */
+export const RENDER_BACKOFF_MS: readonly number[] = [300, 600, 1200, 2400, 4800] as const
+/** 자동 추가 재시도 최대 횟수(=RENDER_BACKOFF_MS 길이). 최초 시도 포함 총 6회 */
+export const RENDER_BACKOFF_MAX_RETRIES = RENDER_BACKOFF_MS.length
+/** 전체 자동 복구 시간 예산(ms) — 첫 실패 시각부터 이 시간을 넘기면 자동 재시도를 멈춘다 */
+export const RENDER_RECOVERY_BUDGET_MS = 20_000
+/** renderBackoffV1 OFF(레거시 300ms 고정)에서도 유지하는 최소 안전 상한 — 무한 재시도 금지 */
+export const RENDER_RETRY_LEGACY_DELAY_MS = 300
+export const RENDER_RETRY_LEGACY_MAX_RETRIES = 20
+export const RENDER_RETRY_LEGACY_BUDGET_MS = 30_000
+/** renderWatchdogV1 — rebuildPageContainer 무응답 감지(장애 감지 전용 · 원 Promise 종료 전 재호출 금지) */
+export const RENDER_WATCHDOG_TIMEOUT_MS = 5000
+
+// --------------------------------------------------------------------------- listStabilityV1 — 목록 전용 안정화(이동 화면 8m 정책 유지)
+/** 목록 자동 갱신 이동 임계 = max(15, min(30, accuracyM)) — accuracy 누락·비유효 시 기본 15m */
+export const LIST_REDRAW_MIN_M = 15
+export const LIST_REDRAW_MAX_M = 30
+export const LIST_REDRAW_DEFAULT_ACC_M = 15
+/** 목록 자동 갱신 최소 간격(ms) */
+export const LIST_REDRAW_MIN_INTERVAL_MS = 2000
+/** 새 유효 fix 가 억제된 경우 최대 보류(ms) — 무변화 강제 타이머 금지(새 fix 가 왔을 때만 판정) */
+export const LIST_MAX_SUPPRESS_MS = 10_000
+/** 큰 이동 — 보류보다 우선 갱신(정확도와 무관하게 이 이상 이동하면 즉시) */
+export const LIST_LARGE_MOVE_M = 100
+/** 안정 정렬 — 더 가까운 시설이 이만큼 이상 앞설 때만 순서를 바꾼다 */
+export const LIST_SORT_HYSTERESIS_M = 15
+/** 목록 행 탭 직후 정렬 유예(ms) */
+export const LIST_SORT_HOLD_AFTER_TAP_MS = 500
+/** 거리 표시 양자화 눈금 — 30m 이내 1m · 30~100m 미만 5m · 100~1,000m 미만 10m + 경계 히스테리시스 */
+export const LIST_DIST_NEAR_M = 30
+export const LIST_DIST_MID_M = 100
+export const LIST_DIST_NEAR_STEP_M = 1
+export const LIST_DIST_MID_STEP_M = 5
+export const LIST_DIST_FAR_STEP_M = 10
+export const LIST_DIST_ZONE_HYST_M = 3
+export const LIST_DIST_VALUE_HYST_M = 1
